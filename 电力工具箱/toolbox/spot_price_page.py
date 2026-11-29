@@ -65,39 +65,19 @@ class SpotPriceUpdatePage(ToolPage):
             label="更新日期",
         )
 
-        self.guihu_button = add_path_row(
-            form,
-            row=1,
-            label="归湖工作簿",
-            variable=self.guihu_workbook,
-            command=lambda: self.choose_workbook("归湖", self.guihu_workbook, "spot-price.guihu_workbook"),
-            button_text="选择文件",
-        )
-        self.tuolian_button = add_path_row(
-            form,
-            row=2,
-            label="鮀莲工作簿",
-            variable=self.tuolian_workbook,
-            command=lambda: self.choose_workbook("鮀莲", self.tuolian_workbook, "spot-price.tuolian_workbook"),
-            button_text="选择文件",
-        )
-        self.haifeng_button = add_path_row(
-            form,
-            row=3,
-            label="海风工作簿",
-            variable=self.haifeng_workbook,
-            command=lambda: self.choose_workbook("海风", self.haifeng_workbook, "spot-price.haifeng_workbook"),
-            button_text="选择文件",
-        )
-
-        stations = ttk.Frame(form)
-        stations.grid(row=4, column=0, columnspan=5, sticky="w", pady=(5, 0))
-        ttk.Label(stations, text="更新场站：").pack(side="left")
         self.station_checkbuttons = []
-        for label, variable in self.selected_stations.items():
-            button = OptionCheckbutton(stations, text=label, variable=variable)
-            button.pack(side="left", padx=(0, 12))
-            self.station_checkbuttons.append(button)
+        for row, (key, name) in enumerate((("guihu", "归湖"), ("tuolian", "鮀莲"), ("haifeng", "海风")), 1):
+            variable = self.station_workbooks[name]
+            check = OptionCheckbutton(form, text=name, variable=self.selected_stations[name])
+            self.station_checkbuttons.append(check)
+            button = add_path_row(
+                form, row=row, label=name + "工作簿", variable=variable, leading=check,
+                command=lambda station=name, value=variable, file_key=key: self.choose_workbook(
+                    station, value, f"spot-price.{file_key}_workbook"
+                ),
+                button_text="选择文件",
+            )
+            setattr(self, key + "_button", button)
 
         options = ttk.Frame(form)
         options.grid(row=5, column=0, columnspan=5, sticky="w", pady=(5, 0))

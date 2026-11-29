@@ -117,6 +117,10 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
     }}
     .threshold-reset:hover {{ border-color:var(--cyan); color:var(--cyan); }}
     .threshold-count {{ font-size:11px; font-weight:700; color:var(--accent); white-space:nowrap; }}
+    .map-filter-context {{
+      display:flex; align-items:center; gap:8px; font-size:12px; font-variant-numeric:tabular-nums;
+      color:var(--muted); white-space:nowrap;
+    }}
     .toggle {{
       border: 1px solid var(--line); background: var(--soft); color: var(--ink);
       border-radius: 8px; padding: 6px 9px; font-size: 12px; cursor: pointer;
@@ -527,6 +531,10 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
           <span class="threshold-unit" id="gapThresholdHint">元/MWh</span>
           <button class="threshold-reset" id="gapThresholdReset" type="button" title="恢复生成时的默认阈值">重置</button>
           <span class="threshold-count" id="thresholdCount" role="status" aria-live="polite">0 条断面</span>
+        </div>
+        <div class="map-filter-context">
+          <span id="mapTimeContext">时点 00:00</span>
+          <span id="mapFilterCount" hidden></span>
         </div>
         <div class="zoom-controls" role="group" aria-label="地图操作">
           <button class="toggle" id="toggleAnalysis" type="button" aria-pressed="false" aria-controls="analysisControls">分析模式</button>
@@ -1699,6 +1707,9 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
       const list = document.getElementById('sectionList');
       list.innerHTML = '';
       document.getElementById('visibleCount').textContent = `${{filtered.length}} 条`;
+      const filterCount = document.getElementById('mapFilterCount');
+      filterCount.hidden = !query;
+      filterCount.textContent = `筛选后 ${{filtered.length}} 条`;
       if (!filtered.length) {{
         list.innerHTML = '<div class="empty-list">没有匹配的断面</div>';
         return;
@@ -1746,6 +1757,7 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
       slider.parentElement.style.setProperty('--time-progress', String(topologyTimeSlot / 95));
       slider.setAttribute('aria-valuetext', time);
       document.getElementById('topologyTimeLabel').textContent = time;
+      document.getElementById('mapTimeContext').textContent = `时点 ${{time}}`;
       syncTimeAxisLabels(slider, document.getElementById('topologyTimeLabel'), topologyTimeSlot);
       if (nodePriceHover) {{
         const {{node, edge, element, clientX, clientY}} = nodePriceHover;

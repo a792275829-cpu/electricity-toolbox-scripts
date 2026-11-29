@@ -390,6 +390,7 @@ def interactive_login(config: Config) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="抓取7天风力预测并生成日期横向、小时纵向的表格 PNG")
     parser.add_argument("date", nargs="?", help="运行日，格式 YYYY-MM-DD")
+    parser.add_argument("--artifact", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--login", action="store_true", help="登录并保存本模块独立会话")
     args = parser.parse_args()
     config = load_config()
@@ -398,7 +399,10 @@ def main() -> int:
             interactive_login(config)
             return 0
         run_date = validate_date(args.date or datetime.now().strftime("%Y-%m-%d"))
-        generate_screenshot(run_date, config)
+        output = generate_screenshot(run_date, config)
+        if args.artifact:
+            from toolbox_shared.cli_login import emit_artifacts
+            emit_artifacts([output])
         return 0
     except ForecastDataUnavailable as exc:
         log(f"无数据：运行日期 {run_date}。原因：{exc}")

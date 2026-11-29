@@ -182,6 +182,14 @@ export async function choosePath(
 
 const iso = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+export function shiftDate(value: string, offset: number): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
+  const day = new Date(`${value}T12:00:00`);
+  if (!Number.isFinite(day.getTime()) || iso(day) !== value) return "";
+  day.setDate(day.getDate() + offset);
+  return iso(day);
+}
+
 const parsed = (value: string) =>
   /^\d{4}-\d{2}-\d{2}$/.test(value)
     ? new Date(`${value}T12:00:00`)

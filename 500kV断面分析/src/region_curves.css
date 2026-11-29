@@ -125,3 +125,10 @@ button,input,select,output,svg text { font-family:inherit; }
 #topologyTime::-webkit-slider-thumb { margin-top:-3px; }
 #topologyTime::-moz-range-track { background:var(--congestion-gradient, var(--line)); height:8px; }
 #topologyTime::-moz-range-progress { background:transparent; }
+
+.analysis-switch .view-button[aria-pressed="true"] {
+  background: var(--cyan);
+  color: var(--panel);
+  border-color: var(--cyan);
+  font-weight: 700;
+}

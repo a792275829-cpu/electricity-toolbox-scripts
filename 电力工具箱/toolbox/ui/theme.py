@@ -7,11 +7,11 @@ from PIL import Image, ImageDraw, ImageTk
 
 BACKGROUND = "#ffffff"
 SURFACE = "#ffffff"
-TEXT = "#262626"
-MUTED = "#777772"
-ACCENT = "#292929"
-SIDEBAR = "#f7f7f5"
-BORDER = "#e8e8e5"
+TEXT = "#202c36"
+MUTED = "#556572"
+ACCENT = "#214f70"
+SIDEBAR = "#f2f5f7"
+BORDER = "#dce3e9"
 
 
 def _rounded_element(style: ttk.Style, name: str, fill: str, *, outline: str | None = None,
@@ -181,15 +181,15 @@ def _choice_styles(style: ttk.Style) -> None:
 def configure_theme(style: ttk.Style) -> None:
     style.theme_use("clam")
     family = font.nametofont("TkDefaultFont", root=style.master).actual("family")
-    style.configure(".", font=(family, 11, "normal"), background=BACKGROUND, foreground=TEXT)
+    style.configure(".", font=(family, 12, "normal"), background=BACKGROUND, foreground=TEXT)
     style.configure("TFrame", background=BACKGROUND)
     style.configure("TLabel", background=BACKGROUND, foreground=TEXT)
     _button_style(style, "TButton", SURFACE, TEXT, outline=BORDER, hover="#f5f5f2", pressed="#eaeae6")
-    _button_style(style, "Primary.TButton", ACCENT, SURFACE, hover="#41413e", pressed="#151515")
+    _button_style(style, "Primary.TButton", ACCENT, SURFACE, hover="#285f85", pressed="#193c56")
     _button_style(style, "Quiet.TButton", BACKGROUND, MUTED, hover="#f4f4f1", pressed="#eaeae6", padding=(10, 5))
     _button_style(style, "Link.TButton", SURFACE, TEXT, hover="#f5f5f2", pressed="#eaeae6", padding=(0, 4), anchor="w")
     _button_style(style, "Nav.TButton", SIDEBAR, "#50504c", hover="#eeeeea", pressed="#e5e5e0", padding=(10, 6), anchor="w")
-    _button_style(style, "NavSelected.TButton", "#e9e9e4", TEXT, hover="#e4e4de", pressed="#ddddd7", padding=(10, 6), anchor="w")
+    _button_style(style, "NavSelected.TButton", "#e4eef5", ACCENT, hover="#dcebf4", pressed="#cee1ee", padding=(10, 6), anchor="w")
     _button_style(style, "NavUpdate.TButton", "#d92d20", "#ffffff", hover="#b42318", pressed="#912018", padding=(10, 3))
     style.configure("NavUpdate.TButton", font=(family, 11, "bold"))
     style.configure("Link.TButton", font=(family, 12, "normal"))
@@ -206,7 +206,7 @@ def configure_theme(style: ttk.Style) -> None:
     style.configure("Search.TEntry", background=SIDEBAR)
     style.map("TEntry", fieldbackground=[("focus", SURFACE)])
     style.configure("TLabelframe", bordercolor=BORDER, lightcolor=BORDER, darkcolor=BORDER, borderwidth=1, relief="solid")
-    style.configure("TLabelframe.Label", foreground=MUTED, font=(family, 10, "normal"))
+    style.configure("TLabelframe.Label", foreground=MUTED, font=(family, 11, "normal"))
     style.configure("TCheckbutton", padding=(0, 3), indicatorbackground=SURFACE, indicatorforeground=TEXT)
     style.configure("TRadiobutton", padding=(0, 3), indicatorbackground=SURFACE, indicatorforeground=TEXT)
     _choice_styles(style)
@@ -222,7 +222,7 @@ def configure_theme(style: ttk.Style) -> None:
     style.configure("TSeparator", background=BORDER, lightcolor=BORDER, darkcolor=BORDER)
     style.configure("TScrollbar", background="#dadad4", troughcolor=BACKGROUND, bordercolor=BACKGROUND,
                     lightcolor="#dadad4", darkcolor="#dadad4", arrowcolor=MUTED, arrowsize=10)
-    style.configure("PageTitle.TLabel", font=(family, 18, "bold"))
+    style.configure("PageTitle.TLabel", font=(family, 20, "bold"))
     style.configure("Hero.TLabel", font=(family, 25, "normal"))
     style.configure("PanelTitle.TLabel", font=(family, 12, "bold"))
     style.configure("Muted.TLabel", foreground=MUTED)
@@ -230,7 +230,7 @@ def configure_theme(style: ttk.Style) -> None:
     style.configure("Sidebar.TFrame", background=SIDEBAR)
     style.configure("AppTitle.TLabel", background=SIDEBAR, foreground=TEXT, font=(family, 14, "bold"))
     style.configure("SidebarMuted.TLabel", background=SIDEBAR, foreground=MUTED, font=(family, 10, "normal"))
-    style.configure("Section.TLabel", background=SIDEBAR, foreground="#93938c", font=(family, 10, "normal"))
+    style.configure("Section.TLabel", background=SIDEBAR, foreground=MUTED, font=(family, 11, "bold"))
     card = _rounded_element(style, "Card", SURFACE, outline=BORDER, radius=10)
     style.layout("Card.TFrame", [(card, {"sticky": "nsew", "children": [
         ("Frame.padding", {"sticky": "nsew"}),
@@ -248,7 +248,7 @@ def configure_theme(style: ttk.Style) -> None:
     style.configure("Success.Metric.TLabel", foreground=TEXT)
     style.configure("Failure.Metric.TLabel", foreground=TEXT)
     style.configure("DiagnosticStatus.TLabel", font=(family, 10, "normal"), foreground="#62625c")
-    style.configure("Status.TLabel", background=BACKGROUND, foreground="#9a9a94", font=(family, 10, "normal"))
+    style.configure("Status.TLabel", background=BACKGROUND, foreground=MUTED, font=(family, 10, "normal"))
     style.configure("Status.TFrame", background=BACKGROUND)
     for widget in ("Text", "Listbox"):
         for option, value in (("background", SURFACE), ("foreground", TEXT),

@@ -99,15 +99,6 @@
   min-height: 25px;
   margin-bottom: 12px;
 }
-.tool-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  flex-shrink: 0;
-  margin-bottom: 12px;
-  white-space: nowrap;
-}
 .tool-page input,
 .tb-modal input,
 .tb-modal select,
@@ -242,10 +233,7 @@
 .tb-frame.compact > .frame-body {
   padding: 8px;
 }
-.tb-frame.single-row > .frame-body {
-  padding: 14px;
-}
-.single-row .form-row {
+.form-row {
   min-height: 30px;
 }
 .form-row {
@@ -349,7 +337,7 @@
   min-width: 48px;
 }
 .tb-segments label.selected {
-  background: #292929;
+  background: var(--accent);
   color: #fff;
   border-radius: 7px;
 }
@@ -399,17 +387,6 @@
   white-space: pre-wrap;
   line-height: 14px !important;
 }
-.mapping-text {
-  overflow: auto;
-  white-space: pre-wrap;
-  line-height: 16px;
-  font-size: 11px;
-  flex: 1;
-  padding: 4px;
-}
-.mapping-text > div {
-  margin-bottom: 2px;
-}
 .file-list-container {
   display: flex;
   flex-direction: column;
@@ -430,28 +407,8 @@
   padding: 2px 4px;
   min-height: 18px;
 }
-.file-selection {
-  white-space: pre-wrap;
-  margin-top: 8px !important;
-  overflow-wrap: anywhere;
-}
-.report-form {
-  --label-width: 159px;
-}
-.report-form > .form-row:first-child > .form-row {
-  flex: 1;
-}
-.report-form > .form-row:first-child > .tb-button {
-  margin-left: auto;
-}
-.report-form .form-row > input {
-  min-width: 0;
-}
-.report-form .path-row > .file-button {
-  margin-right: 100px;
-}
 .guangdong-price .frame-body {
-  --label-width: 70px;
+  --label-width: 105px;
 }
 .guangdong-price .form-row > .muted {
   margin-left: 10px;
@@ -471,52 +428,13 @@
   margin-top: 12px;
   flex-shrink: 0;
 }
-.cancel-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  justify-content: flex-end;
-  height: 28px;
-}
-.cancel-line progress {
-  flex: 1;
-  height: 6px;
-  accent-color: #292929;
-}
-.module-status {
-  min-height: 18px;
-  margin-top: 5px;
-  line-height: 18px;
-  white-space: pre-wrap;
-}
 .log-toolbar {
-  height: 28px;
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 8px;
-  margin-bottom: 4px;
-  color: #777772;
-}
-.log-text {
-  margin: 0;
-  border: 1px solid #deded9;
-  box-shadow: inset 0 0 0 6px #fafaf8;
-  padding: 7px 8px;
-  font:
-    11px/13px ui-monospace,
-    Menlo,
-    monospace;
-  height: 132px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: #262626;
-  background: #fff;
-  user-select: text;
-}
-.wps-log .log-text {
-  height: 64px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  color: var(--muted);
 }
 .wps-log {
   margin: 10px 10px 0;
@@ -1035,21 +953,12 @@
     border-left: 1px solid var(--border);
     box-shadow: -8px 0 24px #202c361a;
   }
-  .tool-toolbar {
-    flex-wrap: wrap;
-    white-space: normal;
-  }
   .tool-page {
     overflow: auto;
   }
   .toolbox-status {
     gap: 8px;
   }
-}
-
-/* Match the original compact date label width in one-line settings. */
-.single-row {
-  --label-width: 46px;
 }
 
 .task-results {
@@ -1071,10 +980,6 @@
 }
 .tool-page[data-tool="online-energy"] .page-content {
   flex: 0 0 auto;
-}
-.tool-page:is([data-tool="online-energy"], [data-tool="market-table"])
-  .log-text {
-  height: 68px;
 }
 .market-workbook > span {
   flex: 1;
@@ -1169,4 +1074,112 @@
 }
 .wps-targets ul {
   padding-left: 22px;
+}
+
+.file-field,
+.file-value {
+  min-width: 0;
+}
+.file-value {
+  flex: 1;
+}
+.file-value summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-block: 6px;
+  cursor: pointer;
+}
+.file-value input {
+  width: 100%;
+}
+.file-context,
+.date-context,
+.input-notice {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.input-notice {
+  padding-block: 5px;
+}
+.station-setting {
+  display: grid;
+  align-items: start;
+  grid-template-columns: 82px minmax(0, 1fr);
+  gap: 8px;
+  padding-block: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.station-setting .file-field {
+  --label-width: 74px;
+}
+.workflow-details {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+}
+.workflow-details > summary {
+  cursor: pointer;
+}
+.workflow-details .verbatim {
+  margin-top: 6px;
+}
+.work-file-list,
+.upload-plan-group {
+  margin-block: 8px;
+  overflow-wrap: anywhere;
+}
+.work-file-list {
+  max-height: 180px;
+  overflow: auto;
+  padding-inline-start: 22px;
+}
+.upload-plan-group h3 {
+  margin: 0;
+  font-size: 13px;
+}
+.trade-analysis .file-list,
+.section-analysis .file-list {
+  height: auto;
+  max-height: 140px;
+  margin-top: 8px;
+}
+.tool-page[data-tool="wind-forecast"] .page-content {
+  flex: 0 1 auto;
+}
+.tool-page[data-tool="wind-forecast"] .task-results {
+  max-height: none;
+}
+.wind-thumbnail {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 225px;
+  border: 1px solid var(--border);
+  object-fit: contain;
+}
+.log-toolbar > span:first-child {
+  white-space: nowrap;
+}
+.log-summary {
+  flex: 1;
+  min-width: 0;
+  margin-inline: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-feedback:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.task-feedback progress {
+  flex: 1;
+  height: 6px;
+  accent-color: var(--accent);
+}
+.station-result {
+  grid-column: 2;
+  justify-self: start;
 }

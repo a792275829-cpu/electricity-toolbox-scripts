@@ -5,7 +5,7 @@ from . import commands
 import tkinter as tk
 from toolbox_shared.choices import SettingCheckbutton
 
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -76,6 +76,13 @@ class TransactionInfoUpdatePage(ToolPage):
         SettingCheckbutton(options, text="写入前生成时间戳备份",
                            variable=self.create_backup).pack(side="left", padx=(16, 0))
 
+        self.date_preview = ttk.Label(form, style="Muted.TLabel",
+                                      wraplength=520, justify="left")
+        self.date_preview.grid(row=3, column=0, columnspan=3, sticky="w", pady=(7, 0))
+        self.start_date.trace_add("write", self._show_date_preview)
+        self.end_date.trace_add("write", self._show_date_preview)
+        self._show_date_preview()
+
         mapping = ttk.LabelFrame(self.content, text="更新口径", padding=12)
         mapping.grid(row=1, column=0, sticky="ew", pady=(10, 0))
         ttk.Label(
@@ -102,6 +109,19 @@ class TransactionInfoUpdatePage(ToolPage):
             self.workbook_button, self.update_button
         )
         self.append_log("本模块使用独立的登录态、锁文件和浏览器 profile。")
+
+    def _show_date_preview(self, *_args) -> None:
+        try:
+            end = parse_date_input(self.end_date.get())
+            start = parse_date_input(self.start_date.get()) if self.start_date.get().strip() else None
+        except ValueError:
+            self.date_preview.configure(text="")
+            return
+        if start is None:
+            text = f"日前截至 {end}，实际截至 {end - timedelta(days=3)}。起日按表内待补组或表尾接续。"
+        else:
+            text = f"日前 {start} 至 {end}；实际 {start - timedelta(days=3)} 至 {end - timedelta(days=3)}。"
+        self.date_preview.configure(text=text)
 
     def choose_workbook(self) -> None:
         selected = filedialog.askopenfilename(

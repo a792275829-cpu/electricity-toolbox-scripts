@@ -24,3 +24,8 @@ main.hasSelection{grid-template-columns:clamp(340px,27vw,460px) minmax(300px,1fr
 
 .node.candidate circle {stroke:#925400;stroke-dasharray:4 3;fill-opacity:.55}
 #candidateForm{padding:10px;border:2px dashed #ad760d;border-radius:8px} #candidateInfo{overflow-wrap:anywhere}
+
+.editor-feedback{display:flex;align-items:baseline;flex-wrap:wrap;background:#edf4fc}
+.editor-feedback #notice{flex:1;min-width:240px;padding-inline-start:10px}
+#saveState{padding:9px 0 9px 14px;font-weight:700;color:#214f70}
+#saveState[data-dirty=true]{color:#855600}

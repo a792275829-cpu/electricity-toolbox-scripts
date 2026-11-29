@@ -104,7 +104,38 @@ class WebUI:
                 target_date, uploads = module.prepare_upload_files(paths)
                 return dict(files=[str(item.path) for item in uploads if item.kind == "能销"],_summary=f"已识别日期：{target_date}；目标省份：广东省",_selection="\n".join(f"{module.UPLOAD_TYPES[item.kind]['name']}：{item.path.name}" for item in uploads))
             except Exception as exc:
-                return dict(files=[str(path) for path in paths],_summary=f"文件校验失败：{exc}")
+                return dict(files=[str(path) for path in paths], _selection="", _summary=f"文件校验失败：{exc}")
+        if method == "ui.trade.match":
+            from .file_rules import clearing_file_date
+            matched = self.service.call("auto_match", {"tool_id": "trade-analysis"})
+            by_date = {clearing_file_date(Path(path)): path for path in matched["files"]}
+            today = date.today()
+            return dict(matched, _match_rows=[
+                dict(date=day.isoformat(), path=by_date.get(day, ""))
+                for day in (today, today - timedelta(days=2))
+            ])
+        if method == "ui.report.match":
+            from .file_rules import clearing_file_date
+            day = normalize_date_input(params["report_date"])
+            matched = self.service.call("auto_match", {"tool_id": "report", "report_date": day})
+            existing = {
+                field: dict(path=path, date=parsed.isoformat())
+                for field, path in params.get("paths", {}).items()
+                if path and (parsed := clearing_file_date(Path(path)))
+            }
+            return dict(day=day, matched=matched, existing=existing)
+        if method == "ui.daily.date":
+            path = Path(params["path"]).expanduser()
+            if path.suffix.lower() != ".pdf" or not path.is_file():
+                return ""
+            parser = load_module(
+                "gd_pdf_tool.parser", self.paths.daily_pdf_parser_dir / "gd_pdf_tool" / "parser.py",
+            )
+            stamp = parser.extract_report_date(path)
+            try:
+                return datetime.strptime(stamp, "%Y%m%d").date().isoformat()
+            except ValueError:
+                return ""
         if method == "ui.daily.output":
             return str(default_output_for_pdf(params["path"]))
         if method == "ui.business.directory":

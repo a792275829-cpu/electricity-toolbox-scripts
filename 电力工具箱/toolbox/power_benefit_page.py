@@ -43,20 +43,18 @@ class PowerBenefitUpdatePage(ToolPage):
             form, row=0, start_variable=self.start_date, end_variable=self.end_date,
             label="日期范围", hint="结束日期为 D", start_optional=True)
         buttons = []
-        for index, station in enumerate(("归湖", "鮀莲", "海风")):
-            buttons.append(add_path_row(
-                form, row=1 + index, label=f"{station}工作簿", variable=self.workbooks[index],
-                command=lambda i=index: self.choose_workbook(i), button_text="选择文件"))
-        stations = ttk.Frame(form)
-        stations.grid(row=4, column=0, columnspan=3, sticky="w", pady=(5, 0))
-        ttk.Label(stations, text="更新场站：").pack(side="left")
         self.station_checkbuttons = []
         for index, station in enumerate(("归湖", "鮀莲", "海风")):
-            button = OptionCheckbutton(stations, text=station, variable=self.selected[index])
-            button.pack(side="left", padx=(0, 12))
-            self.station_checkbuttons.append(button)
-        ttk.Label(stations, text="海风覆盖必须填写开始日期；其他场站留空检查历史空白",
-                  style="Muted.TLabel").pack(side="left", padx=(16, 0))
+            check = OptionCheckbutton(form, text=station, variable=self.selected[index])
+            self.station_checkbuttons.append(check)
+            buttons.append(add_path_row(
+                form, row=1 + index, label=f"{station}工作簿", variable=self.workbooks[index],
+                command=lambda i=index: self.choose_workbook(i), button_text="选择文件", leading=check))
+        self.haifeng_hint = ttk.Label(form, style="Muted.TLabel")
+        self.haifeng_hint.grid(row=4, column=0, columnspan=3, sticky="w", pady=(5, 0))
+        self.selected[2].trace_add("write", self._show_haifeng_hint)
+        self.start_date.trace_add("write", self._show_haifeng_hint)
+        self._show_haifeng_hint()
         options = ttk.Frame(form)
         options.grid(row=5, column=0, columnspan=3, sticky="w", pady=(5, 0))
         SettingCheckbutton(options, text="覆盖非空单元格", variable=self.overwrite).pack(side="left")
@@ -80,6 +78,15 @@ class PowerBenefitUpdatePage(ToolPage):
         # 816 px against ~790 px of space. Two fewer lines keep it in view.
         self.log_text.configure(height=8)
         self.register_busy_widgets(*buttons, *self.station_checkbuttons, self.update_button)
+
+    def _show_haifeng_hint(self, *_args) -> None:
+        if not self.selected[2].get():
+            text = "归湖、鮀莲开始日期留空时检查历史空白。"
+        elif not self.start_date.get().strip():
+            text = "海风已选，请填写开始日期；本次会覆盖目标列的值及公式。"
+        else:
+            text = "海风将覆盖所选日期内目标列的值及公式。"
+        self.haifeng_hint.configure(text=text)
 
     def choose_workbook(self, index: int) -> None:
         key = f"power-benefit.{WORKBOOK_FIELDS[index]}"

@@ -8,6 +8,19 @@ import runpy
 import sys
 
 ERROR_PREFIX = "TOOLBOX_ERROR="
+ARTIFACT_PREFIX = "TOOLBOX_ARTIFACTS="
+
+
+def emit_artifacts(paths) -> None:
+    payload = [str(Path(path).resolve()) for path in paths]
+    print(ARTIFACT_PREFIX + json.dumps(payload, ensure_ascii=False), flush=True)
+
+
+def read_artifacts(line: str) -> list[Path] | None:
+    if not line.startswith(ARTIFACT_PREFIX):
+        return None
+    return [Path(value) for value in json.loads(line.removeprefix(ARTIFACT_PREFIX))]
+
 
 
 def emit_login_error(exc) -> None:

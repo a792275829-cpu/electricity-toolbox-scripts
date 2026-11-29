@@ -4,7 +4,7 @@ import tkinter as tk
 import json
 import queue
 import threading
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -63,6 +63,20 @@ class MarketReportPage(ToolPage):
                 command=lambda field=key, callback=hook: self.choose_file(field, callback),
                 button_text="选择文件",
             ))
+
+        for offset in range(3):
+            value = ttk.Label(form, style="Muted.TLabel")
+            value.grid(row=offset + 1, column=3, sticky="w", padx=(8, 0))
+
+            def show_date(*_args, label=value, days=offset):
+                try:
+                    day = parse_date_input(self.report_date.get())
+                except ValueError:
+                    label.configure(text="")
+                else:
+                    label.configure(text=(day - timedelta(days=days)).isoformat())
+
+            self.report_date.trace_add("write", show_date)
 
         self.run_button = ttk.Button(self.actions, text="生成日报", command=self.start_report)
         self.run_button.pack(side="left")

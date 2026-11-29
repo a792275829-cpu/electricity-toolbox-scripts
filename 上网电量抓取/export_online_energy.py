@@ -716,6 +716,7 @@ def main() -> int:
     parser.add_argument("date", nargs="?", help="单一运行日，格式 YYYY-MM-DD")
     parser.add_argument("--start-date", help="开始日期，格式 YYYY-MM-DD")
     parser.add_argument("--end-date", help="结束日期，格式 YYYY-MM-DD")
+    parser.add_argument("--artifact", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--login", action="store_true", help="登录并保存会话")
     args = parser.parse_args()
 
@@ -747,6 +748,9 @@ def main() -> int:
                 paths = [export_online_energy(start_date, config)]
             else:
                 paths = export_online_energy_range(start_date, end_date, config)
+        if args.artifact:
+            from toolbox_shared.cli_login import emit_artifacts
+            emit_artifacts(paths)
         if len(paths) == 1:
             log(f"\n完成：{paths[0]}")
         else:

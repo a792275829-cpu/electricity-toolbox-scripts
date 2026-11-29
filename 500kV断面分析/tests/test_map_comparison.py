@@ -108,6 +108,7 @@ class MapComparisonTests(unittest.TestCase):
         from playwright.sync_api import expect
         self.page.locator('#topologyTime').fill('5')
         expect(self.page.locator('#analysisTooltipTime')).to_contain_text('01:15')
+        expect(self.page.locator('#mapTimeContext')).to_have_text('时点 01:15')
         self.assertEqual(self.page.locator('#analysisLegend [data-node="丙"]').inner_text(), '暂无数据')
         self.page.locator('#topologyTime').fill('6')
         expect(self.page.locator('#analysisTooltipTime')).to_contain_text('01:30')
@@ -116,6 +117,9 @@ class MapComparisonTests(unittest.TestCase):
         self.page.locator('#gapThreshold').press('Tab')
         self.assertEqual(self.series(), ['丙', '丁'])
         self.assertEqual(self.page.locator('#analysisLegend [data-node="丁"]').inner_text(), '暂无数据')
+        self.page.locator('#toggleAnalysis').click()
+        self.page.locator('#sectionSearch').fill('无匹配的断面')
+        expect(self.page.locator('#mapFilterCount')).to_have_text('筛选后 0 条')
 
     def test_analysis_layout_floats_chart_and_restores_sidebar(self):
         side = self.page.locator('.side')

@@ -24,6 +24,8 @@ node scripts/upload-private-data.mjs --plan --source "$HOME/Desktop/复盘/5-12"
 
 ## 批量上传模式
 
+工具箱把上传单元、账单类型、回读选项和待上传文件放在同一区域，供执行前核对。
+
 ```sh
 node scripts/upload-private-data.mjs --batch --unit 汕头 \
   --file "/path/日前,修订.xlsx" --file "/path/实时.xlsx"

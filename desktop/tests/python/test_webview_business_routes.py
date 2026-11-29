@@ -127,6 +127,63 @@ class BusinessRoutesTests(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertIn('SyntaxError',result.stderr)
 
+    def test_summary_preview_returns_the_real_uploader_plan(self):
+        source = self.root / "复盘"
+        station = source / "海风"
+        station.mkdir(parents=True)
+        candidate = station / "日报.xlsx"
+        candidate.write_bytes(b"preview only scans file names")
+        result = execute(self.service.paths, "summary-upload", "preview",
+                         {"input_dir": str(source), "mode": "upload"})
+        groups = result["upload_preview"]["groups"]
+        self.assertEqual(result["upload_preview"]["source"], str(source))
+        self.assertEqual([(group["unit"], group["files"]) for group in groups],
+                         [("海风", [str(candidate)])])
+        self.assertEqual(candidate.read_bytes(), b"preview only scans file names")
+
+    def test_output_stream_preserves_exact_export_paths_and_wind_preview(self):
+        from base64 import b64decode
+        from io import BytesIO
+        from PIL import Image
+        from toolbox.workflows import script_outputs, wind_result
+        screenshot = self.root / "风力预测.png"
+        Image.new("RGB", (1120, 720), "white").save(screenshot)
+        book = self.root / "上网电量汇总_2026-11-15_120000.xlsx"
+        script = self.root / "reported_artifacts.py"
+        script.write_text(
+            "from toolbox_shared.cli_login import emit_artifacts\n"
+            f"emit_artifacts([{str(screenshot)!r}, {str(book)!r}])\n", encoding="utf-8",
+        )
+        self.assertEqual(script_outputs([sys.executable, str(script)], self.root), [screenshot, book])
+        result = wind_result([screenshot])
+        self.assertEqual(result["outputs"], [str(screenshot)])
+        encoded = result["thumbnail"].removeprefix("data:image/jpeg;base64,")
+        with Image.open(BytesIO(b64decode(encoded))) as thumbnail:
+            self.assertEqual(thumbnail.size, (560, 360))
+        self.assertEqual(wind_result([])["outputs"], [])
+
+    def test_report_match_preserves_the_dates_of_unmatched_existing_paths(self):
+        from toolbox.web_ui import WebUI
+        existing = str(self.root / "出清情况2026-10-22.xlsx")
+        ui = WebUI(self.service)
+        with patch("toolbox.file_rules.find_workbook_for_day", return_value=None):
+            result = ui.call("ui.report.match", {
+                "report_date": "2026-11-5",
+                "paths": {"online_workbook": existing},
+            })
+        self.assertEqual(result, dict(
+            day="2026-11-05", matched={},
+            existing={"online_workbook": {"path": existing, "date": "2026-10-22"}},
+        ))
+
+    def test_pdf_date_inspection_uses_the_parser_report_date(self):
+        from toolbox.web_ui import WebUI
+        sample = self.root / "广东电力现货市场运行日报2026（11.15）.pdf"
+        sample.touch()
+        ui = WebUI(self.service)
+        self.assertEqual(ui.call("ui.daily.date", {"path": str(sample)}), "2026-11-15")
+        self.assertEqual(ui.call("ui.daily.date", {"path": str(self.pdf)}), "")
+
 def route_test(tool, action):
     def test(self):self.verify_route(tool,action)
     return test

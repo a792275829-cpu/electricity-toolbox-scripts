@@ -88,7 +88,7 @@ class WindForecastOutputTests(unittest.TestCase):
                 self.assertEqual(image.format, "PNG")
                 self.assertEqual(image.size, (1842, 1980))
 
-    def test_desktop_task_returns_configured_output_directory(self):
+    def test_desktop_task_returns_the_screenshot_under_the_configured_directory(self):
         from toolbox import workflows
 
         with tempfile.TemporaryDirectory() as folder:
@@ -99,10 +99,13 @@ class WindForecastOutputTests(unittest.TestCase):
             (paths.wind_forecast_dir / "config.json").write_text(
                 json.dumps({"outputDir": str(output)}), encoding="utf-8",
             )
-            with mock.patch.object(workflows.subprocess, "run") as run:
+            screenshot = paths.wind_forecast_output_dir / "风力预测_20261025_至_20261031.png"
+            Image.new("RGB", (80, 60), "white").save(screenshot)
+            with mock.patch.object(workflows, "script_outputs", return_value=[screenshot]) as run:
                 result = workflows.execute(paths, "wind-forecast", "run", {"run_date": "2026-10-25"})
             run.assert_called_once()
-            self.assertEqual(result["outputs"], [str(output)])
+            self.assertEqual(result["outputs"], [str(output / screenshot.name)])
+            self.assertTrue(result["thumbnail"].startswith("data:image/jpeg;base64,"))
 
 
 if __name__ == "__main__":

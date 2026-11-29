@@ -377,10 +377,21 @@ function TaskResults({ task }: { task?: Task }) {
     ),
   ];
   const missing: string[] = task?.result?.missing ?? [];
-  if (!outputs.length && !missing.length) return null;
+  const thumbnail = task?.result?.thumbnail;
+  const caption = task?.result?.message;
+  if (!outputs.length && !missing.length && !caption) return null;
   return (
     <section className="task-results" aria-label="本次结果">
       <span className="muted">本次结果</span>
+      {caption && !outputs.length && <span role="status">{caption}</span>}
+      {typeof thumbnail === "string" &&
+        thumbnail.startsWith("data:image/jpeg;base64,") && (
+          <img
+            className="wind-thumbnail"
+            src={thumbnail}
+            alt="本次风力预测截图预览"
+          />
+        )}
       {outputs.map((path) => (
         <Button
           key={path}
@@ -421,44 +432,32 @@ function LogConsole({
   const [expanded, setExpanded] = useState(false);
   const [query, setQuery] = useState("");
   const [copied, setCopied] = useState(false);
-  const pre = useRef<HTMLPreElement>(null);
   const last = useRef("");
-  useEffect(() => {
-    if (
-      pre.current &&
-      pre.current.scrollTop + pre.current.clientHeight >=
-        pre.current.scrollHeight - 100
-    )
-      pre.current.scrollTop = pre.current.scrollHeight;
-  }, [text]);
   const header = `模块：${tool.name}  版本：${version}  开始时间：${new Date().toLocaleString("sv-SE")}\n`;
   if (!last.current) last.current = header;
   const contents = last.current + text;
+  const summary = text.trimEnd().split("\n").at(-1) || "暂无运行日志";
   return (
     <div
       className={`task-console ${tool.id === "wps-writer" ? "wps-log" : ""}`}
     >
-      {(tool.id !== "wps-writer" || busy || status) && (
-        <>
-          <div className="cancel-line">
-            {busy && <progress aria-label="任务进度" />}
-            <Button disabled={!cancellable} run={cancel}>
-              取消任务
-            </Button>
-          </div>
-          <div
-            id={`${tool.id}-status`}
-            className="module-status"
-            role="status"
-            aria-live="polite"
-          >
-            {status}
-          </div>
-        </>
-      )}
+      <div className="task-feedback" hidden={!busy && !status}>
+        <span id={`${tool.id}-status`} role="status" aria-live="polite">
+          {status}
+        </span>
+        {busy && <progress aria-label="任务进度" />}
+        {busy && (
+          <Button disabled={!cancellable} run={cancel}>
+            取消任务
+          </Button>
+        )}
+      </div>
       <div className="log-toolbar">
         <span>运行日志</span>
-        <span className="toolbar-spacer" />
+        <span className="log-summary" title={summary}>
+          {summary}
+        </span>
+
         <Button
           run={() => {
             const errors = contents
@@ -476,14 +475,6 @@ function LogConsole({
         </Button>
         <Button run={() => setExpanded(true)}>展开</Button>
       </div>
-      <pre
-        ref={pre}
-        aria-label={`${tool.name}运行日志`}
-        tabIndex={0}
-        className="log-text"
-      >
-        {contents}
-      </pre>
       {expanded && (
         <Modal title="运行日志" wide onClose={() => setExpanded(false)}>
           <div className="table-toolbar">
@@ -1058,19 +1049,47 @@ export function ToolboxApp({
   }
   async function autoMatch() {
     try {
-      update(
-        await call("auto_match", {
-          tool_id: current,
-          report_date:
-            document.querySelector<HTMLInputElement>(
-              '[data-field="report_date"]',
-            )?.value ?? values.report_date,
-        }),
-      );
+      if (current === "trade-analysis") {
+        update(await call("ui.trade.match"));
+        return;
+      }
+      const day =
+        document.querySelector<HTMLInputElement>('[data-field="report_date"]')
+          ?.value ?? values.report_date;
+      const result = await call<{
+        day: string;
+        matched: Values;
+        existing: Values;
+      }>("ui.report.match", {
+        report_date: day,
+        paths: {
+          online_workbook: values.online_workbook,
+          day_ahead_workbook: values.day_ahead_workbook,
+          daily_workbook: values.daily_workbook,
+        },
+      });
+      setForms((previous) => {
+        const form = previous[current];
+        if (form.report_date !== day && form.report_date !== result.day)
+          return previous;
+        return {
+          ...previous,
+          [current]: {
+            ...form,
+            ...result.matched,
+            _report_match: result.matched,
+            _report_existing_dates: result.existing,
+            _match_date: result.day,
+          },
+        };
+      });
     } catch (error) {
       await message(String(error), { title: "自动匹配失败", kind: "error" });
     }
   }
+  const inlineResults = ["online-energy", "wind-forecast"].includes(current);
+  const uploadPreview =
+    current === "summary-upload" && recentTask?.result?.upload_preview;
   return (
     <div className={`toolbox-app ${rail ? "with-rail" : ""}`}>
       <aside className="toolbox-sidebar">
@@ -1184,7 +1203,7 @@ export function ToolboxApp({
                   update({
                     day_report: path,
                     _report_date: day,
-                    ...(day !== values._report_date
+                    ...(day !== values._manual_report_date
                       ? { manual_market: "" }
                       : {}),
                   });
@@ -1197,31 +1216,43 @@ export function ToolboxApp({
                   }),
                 );
             }}
-            results={
-              current === "online-energy" && <TaskResults task={recentTask} />
+            results={inlineResults && <TaskResults task={recentTask} />}
+            resultPaths={
+              !busy && recentTask?.state === "succeeded"
+                ? recentTask.result?.outputs
+                : undefined
             }
-            reportDate={(path) => {
+            uploadPreview={uploadPreview || undefined}
+            reportDate={(path, reportError = true) => {
+              if (!path.trim()) return;
               void call<string>("ui.market.report_date", { path })
-                .then((day) =>
-                  update({
-                    _report_date: day,
-                    ...(day !== values._report_date
-                      ? { manual_market: "" }
-                      : {}),
-                  }),
-                )
-                .catch((error) =>
-                  message(String(error), {
-                    title: "报告日期识别失败",
-                    kind: "error",
-                  }),
-                );
+                .then((day) => {
+                  setForms((previous) => {
+                    const report = previous["market-report"];
+                    if (report.day_report !== path) return previous;
+                    return {
+                      ...previous,
+                      "market-report": {
+                        ...report,
+                        _report_date: day,
+                        ...(day !== report._manual_report_date
+                          ? { manual_market: "" }
+                          : {}),
+                      },
+                    };
+                  });
+                })
+                .catch((error) => {
+                  if (reportError)
+                    void message(String(error), {
+                      title: "报告日期识别失败",
+                      kind: "error",
+                    });
+                });
             }}
           />
         )}
-        {current !== "report" && current !== "online-energy" && (
-          <TaskResults task={recentTask} />
-        )}
+        {!inlineResults && <TaskResults task={recentTask} />}
         <LogConsole
           key={current}
           tool={tool}
@@ -1321,13 +1352,14 @@ export function ToolboxApp({
           重启源码版
         </Button>
       </footer>
-      {manual && (
+      {manual && current === "market-report" && (
         <ManualMarket
           reportDate={values._report_date}
           initial={values.manual_market ? JSON.parse(values.manual_market) : {}}
           onClose={() => setManual(false)}
           onSave={(data) => {
             update({
+              _manual_report_date: values._report_date,
               manual_market: Object.keys(data).length
                 ? JSON.stringify(data)
                 : "",

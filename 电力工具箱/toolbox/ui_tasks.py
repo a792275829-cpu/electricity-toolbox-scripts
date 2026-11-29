@@ -145,12 +145,14 @@ class RemoteTaskRegistry(TaskRegistry):
         def worker(token):
             result = self.execute_remote(tool_id, action, values, token, page.append_log)
             if process:
-                return 0
+                return result if tool_id in {"online-energy", "wind-forecast"} and action == "run" else 0
             if tool_id == "trade-analysis":
                 return [Path(v) for v in result.get("outputs", [])]
             if tool_id == "guangdong-price":
                 return {k: Path(v) for k, v in result.get("values", {}).items()}
             if tool_id == "summary-upload":
+                if action == "preview":
+                    return result.get("upload_preview", {}).get("groups", [])
                 page._remote_missing = tuple(result.get("missing", []))
                 return Path(result["outputs"][0]) if result.get("outputs") else None
             if tool_id == "report":

@@ -41,20 +41,12 @@ class DailyPdfParserPage(ToolPage):
         self.output_path = tk.StringVar(master=self, value=output)
         self.mode = tk.StringVar(master=self, value="both")
 
-        self.run_button = ttk.Button(self.actions, text="解析并上传", command=self.start_parse)
-        self.run_button.pack(side="left")
-        self.open_button = ttk.Button(
-            self.actions, text="打开输出目录", command=self.open_output_directory
-        )
-        self.open_button.pack(side="left", padx=(8, 0))
-
         settings = ttk.LabelFrame(self.content, padding=12)
         settings.grid(row=0, column=0, sticky="ew")
         ttk.Label(settings, text="执行功能").grid(row=0, column=0, sticky="w", pady=8)
         modes = SegmentedGroup(settings, variable=self.mode, choices=(("both", "解析并上传"), ("parse", "仅解析"), ("upload", "仅上传")))
         modes.grid(row=0, column=1, columnspan=2, sticky="w")
         mode_buttons = modes.buttons
-        self.mode.trace_add("write", self._update_mode)
 
         pdf_button = add_path_row(
             settings,
@@ -72,6 +64,20 @@ class DailyPdfParserPage(ToolPage):
             command=self.choose_output,
             button_text="选择位置",
         )
+        self.output_label = settings.grid_slaves(row=2, column=0)[0]
+        self.mode_detail = ttk.Label(settings, style="Muted.TLabel")
+        self.mode_detail.grid(row=3, column=0, columnspan=3, sticky="w")
+        actions = ttk.Frame(settings)
+        actions.grid(row=4, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        self.run_button = ttk.Button(actions, text="解析并上传", command=self.start_parse)
+        self.run_button.pack(side="left")
+        self.open_button = ttk.Button(
+            actions, text="打开输出目录", command=self.open_output_directory
+        )
+        self.open_button.pack(side="left", padx=(8, 0))
+
+        self.mode.trace_add("write", self._update_mode)
+        self._update_mode()
         notes = ttk.LabelFrame(self.content, text="输出说明", padding=10)
         notes.grid(row=1, column=0, sticky="ew", pady=(10, 0))
         # A fixed wraplength wider than the viewport adds a horizontal scrollbar,
@@ -115,7 +121,14 @@ class DailyPdfParserPage(ToolPage):
             self._notes_label.configure(wraplength=wraplength)
 
     def _update_mode(self, *_args) -> None:
-        self.run_button.configure(text={"both": "解析并上传", "parse": "开始解析", "upload": "上传已有文件"}[self.mode.get()])
+        mode = self.mode.get()
+        self.run_button.configure(text={"both": "解析并上传", "parse": "开始解析", "upload": "上传已有文件"}[mode])
+        self.output_label.configure(text="已有报价容量 Excel" if mode == "upload" else "输出 Excel")
+        self.mode_detail.configure(text={
+            "both": "解析后上传源 PDF 和报价容量 Excel。",
+            "parse": "生成本地报价容量 Excel。",
+            "upload": "上传源 PDF 和已生成的报价容量 Excel，日期从 PDF 识别。",
+        }[mode])
 
     def choose_pdf(self) -> None:
         selected = filedialog.askopenfilename(
@@ -136,6 +149,16 @@ class DailyPdfParserPage(ToolPage):
 
     def choose_output(self) -> None:
         current = self.output_path.get().strip()
+        if self.mode.get() == "upload":
+            selected = filedialog.askopenfilename(
+                title="选择已生成的报价容量 Excel",
+                initialdir=str(self.file_dialogs.initial_directory("daily-pdf-parser.output_path", current)),
+                filetypes=[("Excel 工作簿", "*.xlsx")], parent=self,
+            )
+            if selected:
+                self.output_path.set(selected)
+                self.file_dialogs.remember_file("daily-pdf-parser.output_path", selected)
+            return
         selected = filedialog.asksaveasfilename(
             title="保存解析结果",
             initialdir=str(self.file_dialogs.initial_directory("daily-pdf-parser.output_path", current)),

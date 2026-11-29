@@ -13,6 +13,7 @@ import tkinter as tk
 from toolbox_shared.choices import OptionCheckbutton, SettingCheckbutton
 from toolbox_shared.file_button import FileSelectButton
 from toolbox_shared.accessibility import describe
+from toolbox_shared.cli_login import read_artifacts
 
 from collections.abc import Mapping
 from datetime import date, timedelta
@@ -46,6 +47,7 @@ from .page_support import (
     default_review_folder_for_date,
     default_review_root,
     open_directory as _open_directory,
+    open_local_path,
 )
 
 
@@ -90,7 +92,8 @@ class OnlineEnergyPage(ToolPage):
             describe(entry, name=label, role="Entry", variable=variable,
                      help_text="格式 YYYY-MM-DD；向下键打开日历，Esc 关闭日历。")
 
-        actions = self.actions
+        actions = ttk.Frame(form)
+        actions.grid(row=1, column=1, sticky="w", padx=(8, 0), pady=(8, 0))
         self.export_button = ttk.Button(
             actions, text="开始导出", command=self.start_export
         )
@@ -107,11 +110,41 @@ class OnlineEnergyPage(ToolPage):
             describe(button, name=label, role="Button", invoke=True)
         describe(self.status_label, name="导出任务状态", role="Label",
                  variable=self.status_var)
+        self.outputs: list[Path] = []
+        self.results = ttk.Frame(form)
+        self.results.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         self.register_busy_widgets(self.export_button)
         self.append_log("请选择日期范围后开始导出。")
 
     def build_export_command(self, start_date: str, end_date: str) -> list[str]:
         return commands.dated_range_script(self.paths.online_energy, start_date, end_date)
+
+    def append_log(self, text: str) -> None:
+        artifacts = read_artifacts(text)
+        if artifacts is not None:
+            self.outputs = artifacts
+        else:
+            super().append_log(text)
+
+    def _show_outputs(self, result) -> None:
+        files = [Path(path) for path in result.get("outputs", [])] if isinstance(result, dict) else self.outputs
+        if not files:
+            return
+        ttk.Label(self.results, text=f"本次生成 {len(files)} 个工作簿").pack(anchor="w")
+        listbox = tk.Listbox(self.results, height=min(4, len(files)))
+        listbox.pack(fill="x", pady=4)
+        for path in files:
+            listbox.insert("end", path.name)
+        listbox.selection_set(0)
+
+        def open_selected(_event=None):
+            indexes = listbox.curselection()
+            if indexes:
+                open_local_path(files[indexes[0]])
+
+        ttk.Button(self.results, text="打开所选工作簿", command=open_selected).pack(anchor="w")
+        listbox.bind("<Double-1>", open_selected)
+        listbox.bind("<Return>", open_selected)
 
     def start_export(self) -> None:
         try:
@@ -127,6 +160,9 @@ class OnlineEnergyPage(ToolPage):
                 "日期范围错误", "结束日期不能早于开始日期。", parent=self
             )
             return
+        self.outputs = []
+        for widget in self.results.winfo_children():
+            widget.destroy()
         self.clear_log()
         status = (
             f"正在导出 {start_date} 上网电量..."
@@ -134,12 +170,9 @@ class OnlineEnergyPage(ToolPage):
             else f"正在导出 {start_date} 至 {end_date} 上网电量..."
         )
         self.run_process(
-            self.build_export_command(start_date, end_date),
+            [*self.build_export_command(start_date, end_date), "--artifact"],
             action='run', cwd=self.paths.online_energy_dir,
-            status=status,
-            on_success=lambda _code: messagebox.showinfo(
-                "完成", "上网电量导出已完成。", parent=self
-            ),
+            status=status, on_success=self._show_outputs,
         )
 
     def start_login(self) -> None:
@@ -183,6 +216,8 @@ class TradeAnalysisPage(ToolPage):
         list_frame.columnconfigure(0, weight=1)
         list_frame.rowconfigure(0, weight=1)
         self.content.rowconfigure(1, weight=1)
+        self.file_state = ttk.Label(self.content, style="Muted.TLabel", justify="left")
+        self.file_state.grid(row=0, column=0, sticky="w")
         self.listbox = tk.Listbox(list_frame, selectmode=tk.EXTENDED, height=8)
         self.listbox.grid(row=0, column=0, sticky="nsew")
         scroll = ttk.Scrollbar(
@@ -223,21 +258,22 @@ class TradeAnalysisPage(ToolPage):
         self.files = list(paths)
         self.listbox.delete(0, "end")
         for path in self.files:
-            self.listbox.insert("end", str(path))
+            self.listbox.insert("end", path.name)
+        self._show_file_state()
+
+    def _show_file_state(self) -> None:
+        text = f"已选 {len(self.files)} 个文件" if self.files else "添加出清表，或自动匹配 D 和 D-2。"
+        self.file_state.configure(text=text)
 
     def auto_match_files(self) -> None:
-        matches = self.find_clearing_files_for_dates(date.today())
-        if not matches:
-            messagebox.showwarning(
-                "未找到文件",
-                "Downloads 中未找到 D 和 D-2 的出清情况 Excel。",
-                parent=self,
-            )
-            return
-        self.set_files(matches)
-        self.append_log("自动匹配文件：")
-        for path in matches:
-            self.append_log(str(path))
+        today = date.today()
+        matches = self.find_clearing_files_for_dates(today)
+        if matches:
+            self.set_files(matches)
+        by_date = {file_rules.clearing_file_date(path): path.name for path in matches}
+        self.file_state.configure(text="\n".join(
+            f"{day}　{by_date.get(day, '未匹配')}" for day in (today, today - timedelta(days=2))
+        ))
 
     def add_files(self) -> None:
         selected = filedialog.askopenfilenames(
@@ -251,8 +287,9 @@ class TradeAnalysisPage(ToolPage):
             path = Path(item)
             if path.resolve() not in existing:
                 self.files.append(path)
-                self.listbox.insert("end", str(path))
+                self.listbox.insert("end", path.name)
                 existing.add(path.resolve())
+        self._show_file_state()
         if selected:
             self.file_dialogs.remember_files("trade-analysis.files", self.files, chosen=selected[0])
 
@@ -260,11 +297,13 @@ class TradeAnalysisPage(ToolPage):
         for index in reversed(self.listbox.curselection()):
             del self.files[index]
             self.listbox.delete(index)
+        self._show_file_state()
         self.file_dialogs.remember_files("trade-analysis.files", self.files)
 
     def clear_files(self) -> None:
         self.files.clear()
         self.listbox.delete(0, "end")
+        self._show_file_state()
         self.file_dialogs.remember_files("trade-analysis.files", self.files)
 
     def choose_output_dir(self) -> None:
@@ -381,7 +420,8 @@ class ReportPage(ToolPage):
             options, text="生成 Word 报告", variable=self.generate_word
         ).pack(side="left", padx=(16, 0))
 
-        actions = self.actions
+        actions = ttk.Frame(self.content)
+        actions.grid(row=3, column=0, sticky="w", pady=(8, 0))
         self.run_button = ttk.Button(
             actions, text="开始生成", command=self.start_report
         )
@@ -394,6 +434,18 @@ class ReportPage(ToolPage):
         self.register_busy_widgets(
             self.run_button, auto_button, *browse_buttons
         )
+
+        self.match_state = ttk.Label(self.content, style="Muted.TLabel", justify="left")
+        self.match_state.grid(row=2, column=0, sticky="w", pady=(5, 0))
+        self.report_date.trace_add("write", lambda *_: self.match_state.configure(text=""))
+        self.fetch_data.trace_add("write", self._update_output_label)
+        self.generate_word.trace_add("write", self._update_output_label)
+        self._update_output_label()
+
+    def _update_output_label(self, *_args) -> None:
+        outputs = [name for enabled, name in ((self.fetch_data.get(), "Excel"),
+                                               (self.generate_word.get(), "Word")) if enabled]
+        self.run_button.configure(text="生成" + " 和 ".join(outputs) if outputs else "选择输出后生成")
 
     @staticmethod
     def source_dates(value: str) -> tuple[date, date, date]:
@@ -427,19 +479,21 @@ class ReportPage(ToolPage):
             self.day_ahead_workbook,
             self.daily_workbook,
         )
-        missing: list[str] = []
-        for variable, target_day in zip(variables, target_dates):
+        rows = []
+        for variable, target_day, label in zip(variables, target_dates, ("上网电量", "日前电量/价格", "日清数据")):
             workbook = self.find_workbook_for_day(target_day)
             if workbook is None:
-                missing.append(target_day.isoformat())
+                source = variable.get()
+                file_day = file_rules.clearing_file_date(Path(source)) if source else None
+                if file_day and file_day != target_day:
+                    state = f"日期不符，文件名日期 {file_day}"
+                else:
+                    state = "未匹配，已保留原选择" if source else "未匹配"
             else:
                 variable.set(str(workbook))
-        if missing:
-            messagebox.showwarning(
-                "部分文件未找到",
-                "Downloads 中未找到日期：" + "、".join(missing),
-                parent=self,
-            )
+                state = workbook.name
+            rows.append(f"{label} {target_day}　{state}")
+        self.match_state.configure(text="\n".join(rows))
 
     def choose_excel(self, field: str) -> None:
         variable = getattr(self, field)
@@ -589,7 +643,8 @@ class GroupUploadPage(ToolPage):
             style="Muted.TLabel",
         ).pack(anchor="w", pady=(8, 0))
 
-        actions = self.actions
+        actions = ttk.Frame(panel)
+        actions.pack(fill="x", pady=(8, 0))
         self.choose_button = FileSelectButton(
             actions, text="选择文件", command=self.choose_files
         )
@@ -817,11 +872,16 @@ class MarketTableUpdatePage(ToolPage):
         )
         self.mapping_scrollbar.grid(row=0, column=1, sticky="ns")
         self.mapping_text.configure(yscrollcommand=self.mapping_scrollbar.set)
+        self.mapping_text.tag_configure("heading", spacing1=5, spacing3=3, foreground="#214f70")
         for index, description in enumerate(self.MAPPING_DESCRIPTIONS, start=1):
+            if index in {1, 7}:
+                sheet = "2026年市场情况" if index == 1 else "2026年运行方式及成本"
+                self.mapping_text.insert("end", f"{sheet}\n", "heading")
             self.mapping_text.insert("end", f"{index}. {description}\n")
         self.mapping_text.configure(state="disabled")
 
-        actions = self.actions
+        actions = ttk.Frame(form)
+        actions.grid(row=3, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.update_button = ttk.Button(
             actions, text="开始更新", command=self.start_update
         )
@@ -986,19 +1046,28 @@ class GuangdongPricePage(ToolPage):
             style="Muted.TLabel",
         ).grid(row=4, column=2, columnspan=3, sticky="w", padx=(8, 0), pady=3)
 
+        update_actions = ttk.Frame(form)
+        update_actions.grid(row=3, column=0, columnspan=5, sticky="w", pady=(8, 0))
         self.update_button = ttk.Button(
-            self.actions, text="补齐数据总表", command=self.start_update
+            update_actions, text="补齐数据总表", command=self.start_update, style="Primary.TButton"
         )
         self.update_button.pack(side="left")
+        predict_actions = ttk.Frame(prediction)
+        predict_actions.grid(row=6, column=0, columnspan=5, sticky="w", pady=(8, 0))
         self.predict_button = ttk.Button(
-            self.actions, text="运行日前预测", command=self.start_prediction
+            predict_actions, text="运行日前预测", command=self.start_prediction, style="Primary.TButton"
         )
-        self.predict_button.pack(side="left", padx=(8, 0))
+        self.predict_button.pack(side="left")
         ttk.Button(
-            self.actions,
+            predict_actions,
             text="打开预测目录",
             command=lambda: self.open_business_directory(self.prediction_output_dir.get()),
         ).pack(side="left", padx=(8, 0))
+        self.forecast_range = ttk.Label(prediction, style="Muted.TLabel")
+        self.forecast_range.grid(row=5, column=0, columnspan=5, sticky="w")
+        self.run_date.trace_add("write", self._show_forecast_range)
+        self.forecast_days.trace_add("write", self._show_forecast_range)
+        self._show_forecast_range()
         self.register_busy_widgets(
             self.update_button,
             self.predict_button,
@@ -1006,6 +1075,19 @@ class GuangdongPricePage(ToolPage):
             prediction_dir_button,
         )
         self.append_log("运行预测前会先按运行日补齐近一年总表，再按设定的预测天数生成每日 96 点电价；账号使用右侧统一账号。")
+
+    def _show_forecast_range(self, *_args) -> None:
+        try:
+            day = parse_date_input(self.run_date.get())
+            days = self.forecast_days.get()
+            if not 1 <= days <= 15:
+                raise ValueError
+        except (tk.TclError, ValueError):
+            self.forecast_range.configure(text="")
+            return
+        first = day + timedelta(days=1)
+        last = day + timedelta(days=days)
+        self.forecast_range.configure(text=f"本次预测 {first}" + (f" 至 {last}" if last != first else ""))
 
     def resolve_business_path(self, text: str) -> Path:
         if not text.strip():

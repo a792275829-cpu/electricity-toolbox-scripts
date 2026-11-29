@@ -1043,8 +1043,26 @@ class WpsWriterFrame(ttk.Frame):
         root.rowconfigure(1, weight=4, minsize=DOCUMENT_CONFIGS_MIN_HEIGHT)
         root.rowconfigure(2, weight=1)
 
-        file_frame = ttk.LabelFrame(root, text="浏览器连接")
-        file_frame.grid(row=0, column=0, sticky="ew")
+        browser_panel = ttk.Frame(root)
+        browser_panel.grid(row=0, column=0, sticky="ew")
+        browser_panel.columnconfigure(0, weight=1)
+        connection = ttk.Frame(browser_panel)
+        connection.grid(row=0, column=0, sticky="ew")
+        file_frame = ttk.Frame(browser_panel)
+        file_frame.grid(row=1, column=0, sticky="ew")
+        file_frame.grid_remove()
+
+        def toggle_connection():
+            if file_frame.winfo_manager():
+                file_frame.grid_remove()
+                connection_button.configure(text="展开浏览器连接")
+            else:
+                file_frame.grid()
+                connection_button.configure(text="收起浏览器连接")
+
+        connection_button = ttk.Button(connection, text="展开浏览器连接", command=toggle_connection)
+        connection_button.pack(side="left")
+        ttk.Label(connection, textvariable=self.login_status, style="Muted.TLabel").pack(side="left", padx=(8, 0))
 
         ttk.Label(file_frame, text="连接方式").grid(row=0, column=0, padx=8, pady=8, sticky="w")
         mode_frame = SegmentedGroup(file_frame, variable=self.browser_mode, choices=(
@@ -1157,40 +1175,13 @@ class WpsWriterFrame(ttk.Frame):
         tree_frame.rowconfigure(0, weight=1)
         tree_frame.columnconfigure(0, weight=1)
 
-        columns = ("name", "source_type", "source", "kdocs_url", "region_count", "summary")
-        self.tree = ttk.Treeview(tree_frame, columns=columns, show="headings", height=8)
-        self.tree.heading("name", text="配置名称")
-        self.tree.heading("source_type", text="数据来源")
-        self.tree.heading("source", text="来源文件或链接")
-        self.tree.heading("kdocs_url", text="目标表格链接")
-        self.tree.heading("region_count", text="区域数量")
-        self.tree.heading("summary", text="首个写入区域")
-        # Match the reference image: compact names/counts, wider source and summary.
-        column_widths = (145, 115, 470, 320, 125, 495)
-        for column, width in zip(columns, column_widths):
-            self.tree.heading(column, anchor="center")
-            self.tree.column(column, width=width // 2, anchor="center", stretch=False)
-
-        configured_width = None
-
-        def resize_config_columns(event) -> None:
-            nonlocal configured_width
-            # Keep all six columns visible at normal sizes, with horizontal
-            # scrolling available when the window is too narrow.
-            available = max(840, event.width - 2)
-            if available == configured_width:
-                return
-            configured_width = available
-            remaining = available
-            for index, (column, width) in enumerate(zip(columns, column_widths)):
-                actual_width = (
-                    remaining if index == len(columns) - 1
-                    else round(available * width / sum(column_widths))
-                )
-                self.tree.column(column, width=actual_width)
-                remaining -= actual_width
-
-        self.tree.bind("<Configure>", resize_config_columns)
+        self.tree = ttk.Treeview(tree_frame, columns=("name", "target", "count"),
+                                 show="headings", height=8)
+        for column, label, width in (("name", "配置名称", 175),
+                                     ("target", "目标表格", 225),
+                                     ("count", "区域数量", 72)):
+            self.tree.heading(column, text=label, anchor="w")
+            self.tree.column(column, width=width, anchor="w", stretch=column != "count")
         self.tree.grid(row=0, column=0, sticky="nsew")
 
         scrollbar = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree.yview)
@@ -1216,6 +1207,10 @@ class WpsWriterFrame(ttk.Frame):
         ttk.Button(
             self.execution_toolbar, text="预览", command=self.preview
         ).pack(side="right", padx=(0, 6))
+
+        self.scope_button = ttk.Button(self.execution_toolbar, text="查看写入范围",
+                                       command=self.show_write_scope, state="disabled")
+        self.scope_button.pack(side="right", padx=(0, 6))
 
         self.cancel_button = ttk.Button(
             self.execution_toolbar, text="取消任务", command=self.cancel_current_task, state="disabled"
@@ -1365,43 +1360,47 @@ class WpsWriterFrame(ttk.Frame):
         self.update_selection_status()
 
     def update_selection_status(self) -> None:
-        indexes = self.selected_config_indexes()
-        if not indexes:
+        configs = [self.configs[index] for index in self.selected_config_indexes()]
+        self.scope_button.state(["!disabled"] if configs else ["disabled"])
+        if not configs:
             self.selection_status.set("请先选择配置，再预览或写入。")
-        elif len(indexes) == 1:
-            self.selection_status.set(f"已选择：{self.configs[indexes[0]].name}")
         else:
-            self.selection_status.set(f"已选择 {len(indexes)} 项配置。")
+            total = sum(len(config.regions) for config in configs)
+            self.selection_status.set(f"已选 {len(configs)} 项配置、{total} 个区域")
+
+    def show_write_scope(self) -> None:
+        window = tk.Toplevel(self)
+        window.title("本次写入范围")
+        window.transient(self.winfo_toplevel())
+        container = ttk.Frame(window, padding=14)
+        container.pack(fill="both", expand=True)
+        ttk.Label(container, text="写入会覆盖目标区域的已有数据和公式。").pack(anchor="w")
+        body = ttk.Frame(container)
+        body.pack(fill="both", expand=True, pady=8)
+        text = tk.Text(body, width=62, height=14, wrap="word")
+        scroll = ttk.Scrollbar(body, command=text.yview)
+        scroll.pack(side="right", fill="y")
+        text.pack(side="left", fill="both", expand=True)
+        text.configure(yscrollcommand=scroll.set)
+        for index in self.selected_config_indexes():
+            config = self.configs[index]
+            text.insert("end", f"{config.name}\n{config.kdocs_url}\n")
+            for region in config.regions:
+                text.insert("end", f"  {region.target_sheet}!{region.target_start}:{region.target_end}\n")
+            text.insert("end", "\n")
+        text.configure(state="disabled")
+        ttk.Button(container, text="关闭", command=window.destroy).pack(anchor="e")
+        window.bind("<Escape>", lambda _: window.destroy())
 
     def refresh_tree(self) -> None:
         for item in self.tree.get_children():
             self.tree.delete(item)
         for config in self.configs:
-            first = config.regions[0] if config.regions else None
-            summary = ""
-            if first:
-                try:
-                    summary = (
-                        f"{first.source_sheet}!{range_from_cells(first.source_start, first.source_end)} -> "
-                        f"{first.target_sheet}!{range_from_cells(first.target_start, first.target_end)}"
-                    )
-                except Exception:
-                    summary = (
-                        f"{first.source_sheet}!{first.source_start}:{first.source_end} -> "
-                        f"{first.target_sheet}!{first.target_start}:{first.target_end}"
-                    )
-            self.tree.insert(
-                "",
-                "end",
-                values=(
-                    config.name,
-                    "金山文档" if config.source_type == "kdocs" else "本地表格",
-                    config.source_url if config.source_type == "kdocs" else config.local_file,
-                    config.kdocs_url,
-                    len(config.regions),
-                    summary,
-                ),
-            )
+            self.tree.insert("", "end", values=(
+                config.name,
+                self.document_titles.get(config.kdocs_url) or config.kdocs_url or "未设置目标",
+                len(config.regions),
+            ))
         self.update_selection_status()
 
     def log(self, message: str) -> None:

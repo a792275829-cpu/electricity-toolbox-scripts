@@ -390,7 +390,7 @@ class LogConsoleTests(unittest.TestCase):
             frame = module.WpsWriterFrame(self.root)
             frame.task_registry = registry
             try:
-                with patch.object(frame, "selected_config_indexes", return_value=[0]), patch.object(frame, "current_runtime_config", return_value={}), patch.object(frame, "save_current_config"):
+                with patch.object(frame, "selected_config_indexes", return_value=[0]), patch.object(frame, "current_runtime_config", return_value={}), patch.object(frame, "save_current_config"), patch.object(module.messagebox, "askyesno", return_value=True):
                     frame.write()
                 snapshot = frame._task_done.get(timeout=2)
                 frame._task_done.put(snapshot)

@@ -54,11 +54,7 @@ class SectionAnalysisPage(ToolPage):
         self.remove_button.pack(side="left", padx=(8, 0))
         self.clear_button = ttk.Button(self.actions, text="清空列表", command=self.clear_files)
         self.clear_button.pack(side="left", padx=(8, 0))
-        self.browser_editor_button = ttk.Button(self.actions, text="浏览器编辑", command=self.open_browser_editor)
-        self.browser_editor_button.pack(side="left", padx=(8, 0))
-        self.login_button = ttk.Button(self.actions, text='检修登录', command=self.start_login)
-        self.login_button.pack(side='left', padx=(8, 0))
-        self.run_button = ttk.Button(self.actions, text="开始分析", command=self.start_analysis)
+        self.run_button = ttk.Button(self.actions, text="开始分析", command=self.start_analysis, style="Primary.TButton")
         self.run_button.pack(side="left", padx=(16, 0))
         self.open_output_button = ttk.Button(
             self.actions,
@@ -97,6 +93,13 @@ class SectionAnalysisPage(ToolPage):
             command=self.choose_output_root,
             button_text="选择目录",
         )
+        maintenance = ttk.Frame(settings)
+        maintenance.grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
+        ttk.Label(maintenance, text="拓扑与检修", style="Muted.TLabel").pack(side="left")
+        self.browser_editor_button = ttk.Button(maintenance, text="浏览器编辑", command=self.open_browser_editor)
+        self.browser_editor_button.pack(side="left", padx=(8, 0))
+        self.login_button = ttk.Button(maintenance, text="检修登录", command=self.start_login)
+        self.login_button.pack(side="left", padx=(8, 0))
         self.register_busy_widgets(
             self.login_button,
             self.add_button,
@@ -157,7 +160,7 @@ class SectionAnalysisPage(ToolPage):
         self.files = list(paths)
         self.listbox.delete(0, "end")
         for path in self.files:
-            self.listbox.insert("end", str(path))
+            self.listbox.insert("end", path.name)
 
     def add_files(self) -> None:
         selected = filedialog.askopenfilenames(
@@ -171,7 +174,7 @@ class SectionAnalysisPage(ToolPage):
             path = Path(item)
             if path.resolve() not in existing:
                 self.files.append(path)
-                self.listbox.insert("end", str(path))
+                self.listbox.insert("end", path.name)
                 existing.add(path.resolve())
         if selected:
             self.file_dialogs.remember_files("section-analysis.files", self.files, chosen=selected[0])

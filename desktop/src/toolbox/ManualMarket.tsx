@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { call } from "../api";
-import { Button, Modal } from "./controls";
+import { Button, Modal, shiftDate } from "./controls";
 import type { Values } from "./types";
 
 export function ManualMarket({
@@ -95,11 +95,11 @@ export function ManualMarket({
       setSaving(false);
     }
   }
-  const shift = (days: number) => {
-    const day = new Date(reportDate + "T12:00:00");
-    day.setDate(day.getDate() + days);
-    return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
-  };
+  const filled = fields.filter(({ key }) =>
+    ["value", "comparison"].some((type) =>
+      String(data[period]?.[key]?.[type] ?? "").trim(),
+    ),
+  ).length;
   return (
     <Modal title="手动填写数据" wide onClose={onClose}>
       <div className="tb-tabs" role="tablist">
@@ -141,10 +141,19 @@ export function ManualMarket({
           <p role="status">正在加载填写字段…</p>
         )}
         <p className="muted">
-          当前：{period === "day_ahead" ? reportDate : shift(-2)}{" "}
+          当前：
+          {period === "day_ahead" ? reportDate : shiftDate(reportDate, -2)}{" "}
           {period === "day_ahead" ? "日前" : "实时"}　 对比：
-          {period === "day_ahead" ? shift(-1) : shift(-2)} 日前
+          {period === "day_ahead"
+            ? shiftDate(reportDate, -1)
+            : shiftDate(reportDate, -2)}{" "}
+          日前
         </p>
+        {!!fields.length && (
+          <p role="status">
+            已补录 {filled} / {fields.length} 项
+          </p>
+        )}
         <table
           key={period}
           aria-label={period === "day_ahead" ? "日前市场数据" : "实时市场数据"}

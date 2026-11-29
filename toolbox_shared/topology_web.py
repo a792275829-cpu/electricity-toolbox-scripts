@@ -42,6 +42,18 @@ class BrowserEditor:
         self.server.server_close()
         self.thread.join(timeout=2)
 
+    @staticmethod
+    def is_applied(data):
+        path = model.applied_path()
+        if not path.is_file():
+            return False
+        try:
+            saved = model.load_catalog(path)
+        except (OSError, ValueError):
+            return False
+        return ({k: v for k, v in saved.items() if k != 'revision'}
+                == {k: v for k, v in data.items() if k != 'revision'})
+
     def state(self):
         imported_initial = self.initial_data is not None
         data = self.initial_data if imported_initial else model.load_catalog()
@@ -59,10 +71,12 @@ class BrowserEditor:
             self.input_path = None
             self.dirty = True
             self.initial_data = None
-            return dict(data=data, dirty=True)
+            return dict(data=data, dirty=True, applied=False, has_draft=model.catalog_path().is_file())
         self.initial_data = None
         self.dirty = imported_initial
-        return dict(data=data, dirty=imported_initial)
+        return dict(data=data, dirty=imported_initial,
+                    applied=not imported_initial and self.is_applied(data),
+                    has_draft=model.catalog_path().is_file())
 
     def action(self, name, body):
         if name == 'status':
@@ -95,11 +109,11 @@ class BrowserEditor:
                 nodes, edges = model.analysis_selection(data)
             saved = model.save_catalog(data)
             self.dirty = False
-            result = dict(data=saved)
+            result = dict(data=saved, applied=name != 'apply' and self.is_applied(saved))
             if name == 'apply':
                 model.save_catalog(saved, model.applied_path(), check_revision=False)
                 self.applied.put(model.applied_path())
-                result.update(nodes=len(nodes), edges=len(edges))
+                result.update(nodes=len(nodes), edges=len(edges), applied=True)
             return result
         raise ValueError('未知编辑操作')
 

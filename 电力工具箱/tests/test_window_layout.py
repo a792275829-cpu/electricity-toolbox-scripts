@@ -59,11 +59,12 @@ class MinimumWindowLayoutTests(unittest.TestCase):
         app = self.app
         skip_if_window_does_not_fit(self, app)
         page = app.pages[app.current_page]
-        form = ttk.Frame(page, width=1050, height=1100)
+        viewport_width = app.page_viewport.canvas.winfo_width()
+        form = ttk.Frame(page, width=viewport_width + 150, height=1100)
         form.grid(row=10, column=0)
         form.grid_propagate(False)
         button = ttk.Button(form, text="底部操作")
-        button.place(x=900, y=1030)
+        button.place(x=viewport_width + 20, y=1030)
         app.update()
         view = app.page_viewport
         view._reveal_focus(type("Event", (), {"widget": button})())

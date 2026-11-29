@@ -18,6 +18,8 @@
 
 ## 独立运行
 
+工具箱根据模式显示要生成或要上传的 Excel。仅上传仍需提供源 PDF 与已有报价容量 Excel；WebView 在选择 PDF 后显示报告日期识别结果。
+
 ```bash
 ../.venv/bin/python run_daily_pdf_parser.py "/path/to/运行日报.pdf"
 ```

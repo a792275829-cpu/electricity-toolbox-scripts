@@ -133,7 +133,9 @@ class SectionAnalysisPageTests(unittest.TestCase):
 
         actions = [widget.cget("text") for widget in page.actions.winfo_children()]
         self.assertNotIn("拓扑编辑", actions)
-        self.assertIn("浏览器编辑", actions)
+        self.assertNotIn("浏览器编辑", actions)
+        self.assertEqual(page.browser_editor_button.cget("text"), "浏览器编辑")
+        self.assertEqual(page.browser_editor_button.winfo_manager(), "pack")
         self.assertEqual(actions[-2:], ["开始分析", "打开结果目录"])
         self.assertFalse(hasattr(page, "open_latest_button"))
         self.assertFalse(hasattr(page, "threshold"))

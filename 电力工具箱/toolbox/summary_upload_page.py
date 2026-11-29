@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shlex
 import queue
 import threading
@@ -69,10 +70,17 @@ class SummaryUploadPage(ToolPage):
             command=self.choose_input_dir, button_text="选择文件夹",
         )
 
-        self.run_button = ttk.Button(self.actions, command=self.start_selected)
+        actions = ttk.Frame(form)
+        actions.grid(row=3, column=0, columnspan=3, sticky="w", pady=(7, 0))
+        self.mode_detail = ttk.Label(form, style="Muted.TLabel")
+        self.mode_detail.grid(row=2, column=0, columnspan=3, sticky="w")
+        self.run_button = ttk.Button(actions, command=self.start_selected)
         self.run_button.pack(side="left")
-        self.preview_button = ttk.Button(self.actions, text="预览上传文件", command=self.preview_upload)
-        self.open_button = ttk.Button(self.actions, text="打开输出目录", command=self.open_output_dir)
+        self.preview_button = ttk.Button(actions, text="预览上传文件", command=self.preview_upload)
+        self.open_button = ttk.Button(actions, text="打开输出目录", command=self.open_output_dir)
+        self.preview_summary = ttk.Label(form, style="Muted.TLabel")
+        self.preview_summary.grid(row=4, column=0, columnspan=3, sticky="w")
+        self.preview_summary.grid_remove()
         self.register_busy_widgets(
             browse, self.run_button, self.preview_button, self.open_button,
             *mode_buttons,
@@ -120,6 +128,7 @@ class SummaryUploadPage(ToolPage):
 
     def _input_changed(self, *_args) -> None:
         self._input_edited = True
+        self.preview_summary.grid_remove()
         default_output = str(self.default_output_for(Path(self.input_dir.get().strip()).expanduser()))
         if self.output_file.get() in ("", self._previous_default_output):
             self.output_file.set(default_output)
@@ -133,6 +142,11 @@ class SummaryUploadPage(ToolPage):
             self.preview_button.pack(side="left", padx=(8, 0))
         if mode != "upload":
             self.open_button.pack(side="left", padx=(8, 0))
+        self.mode_detail.configure(text={
+            "summary": "生成本地汇总工作簿。",
+            "upload": "按单元上传归类后的文件，可先预览清单。",
+            "both": "先生成本地汇总工作簿，再上传各单元文件。",
+        }[mode])
         self.run_button.configure(text={
             "summary": "开始汇总", "upload": "开始上传", "both": "开始汇总并上传",
         }[mode])
@@ -170,21 +184,57 @@ class SummaryUploadPage(ToolPage):
         if source is None:
             return
         excluded = (Path(self.output_file.get()).expanduser(),)
-        command = self.build_upload_command("--plan", source)
+        command = self.build_upload_command("--plan-json", source)
+        self.preview_summary.grid_remove()
         self.clear_log()
 
-        def worker(token: CancellationToken) -> None:
+        def worker(token: CancellationToken) -> list[dict]:
             prepared = prepare_review_folder(source, logger=self.append_log, token=token, excluded=excluded)
             preview_command = [*command[:-1], str(prepared)]
             self.append_log(f"> {shlex.join(preview_command)}")
+            output = []
             ProcessRunner().run(
                 preview_command, cwd=self.paths.private_uploader_dir, env=utf8_environment(),
-                token=token, on_output=self.append_log, cooperative=True,
+                token=token, on_output=output.append, cooperative=True,
             )
+            return json.loads("".join(output)) if output else []
 
         self.run_in_thread(
             worker, action='preview', status="正在归类并预览上传文件...",
+            on_success=self._show_upload_preview,
         )
+
+    def _show_upload_preview(self, groups: list[dict]) -> None:
+        count = sum(len(group["files"]) for group in groups)
+        detail = f"预览 {count} 个待上传文件"
+        self.preview_summary.configure(text=detail)
+        self.preview_summary.grid()
+        if not groups:
+            self.preview_summary.configure(text="未找到可上传文件，请核对复盘目录。")
+            return
+        window = tk.Toplevel(self)
+        window.title("待上传文件预览")
+        window.transient(self.winfo_toplevel())
+        content = ttk.Frame(window, padding=14)
+        content.pack(fill="both", expand=True)
+        ttk.Label(content, text=detail).pack(anchor="w")
+        body = ttk.Frame(content)
+        body.pack(fill="both", expand=True, pady=8)
+        text = tk.Text(body, width=66, height=15, wrap="word")
+        scrollbar = ttk.Scrollbar(body, command=text.yview)
+        scrollbar.pack(side="right", fill="y")
+        text.pack(side="left", fill="both", expand=True)
+        text.configure(yscrollcommand=scrollbar.set)
+        for group in groups:
+            text.insert("end", f"{group['unit']} → {group['target']}\n")
+            for file in group["files"]:
+                text.insert("end", f"  {Path(file).name}\n")
+            if group["duplicates"]:
+                text.insert("end", "  同类文件可能覆盖：" + "、".join(group["duplicates"]) + "\n")
+            text.insert("end", "\n")
+        text.configure(state="disabled")
+        ttk.Button(content, text="关闭", command=window.destroy).pack(anchor="e")
+        window.bind("<Escape>", lambda _: window.destroy())
 
     def start_selected(self) -> None:
         if self.busy:

@@ -5,7 +5,7 @@ const token = location.hash.slice(1);
 let data, selected = null, edge = null, source = null, pending = null, mode = 'select';
 let step = 'diagram', mapIdentity = null, mapURL = null;
 const skipped = new Set();
-let dirty = false, busy = false, undo = [], redo = [], drag = null, gesture = null;
+let dirty = false, applied = false, hasDraft = false, busy = false, undo = [], redo = [], drag = null, gesture = null;
 let view = {x: 0, y: 0, k: .12}, fitScale = .12, autoFit = true, drawQueued = false, lastPoint;
 const checked = new Set(), measure = document.createElement('canvas').getContext('2d');
 measure.font = '18px sans-serif';
@@ -47,6 +47,10 @@ async function transaction(change) {
   catch(e){notice(e.message);return false;}finally{busy=false;renderButtons();}
 }
 function renderButtons() {
+  const state = $('saveState');
+  state.dataset.dirty = String(dirty);
+  state.textContent = !data ? '正在读取状态…' : dirty ? '有未保存修改' :
+    applied ? '已应用到分析' : hasDraft ? '草稿已保存，待应用' : '当前为初始拓扑';
   for(const id of ['autoLabel','nextCandidate','acceptCandidate','rejectCandidate','save','apply','importPrices','importJson','reload','importMap','stepMap','stepReview','stepDiagram'])$(id).disabled=busy || !data;
   $('undo').disabled=busy || !undo.length;$('redo').disabled=busy || !redo.length;
   $('delete').disabled=busy || !(selected || edge);
@@ -190,7 +194,7 @@ function validateConnection(){const invalid=pending&&node(pending.a).voltage!==n
 async function commitNode(){const n=node(selected);if(!n)return true;const patch={name:$('name').value.trim(),city:$('city').value.trim(),voltage:$('voltage').value?Number($('voltage').value):null};if(Object.entries(patch).every(([k,v])=>n[k]===v))return true;return transaction(d=>{const target=d.nodes.find(o=>o.id===n.id);if(!('source_voltage'in target))target.source_voltage=target.voltage;Object.assign(target,patch,{voltage_override:patch.voltage});if(d.base_map)d.schematic_generated=false;});}
 async function save(apply=false) {
   if(busy||!await commitNode())return;busy=true;renderButtons();
-  try{const result=await api(apply?'apply':'save',{data});data=result.data;dirty=false;render();notice(apply?`已应用到分析：${result.nodes}个500kV节点、${result.edges}条线路。`:'草稿已保存，可关闭页面。');}
+  try{const result=await api(apply?'apply':'save',{data});data=result.data;dirty=false;applied=result.applied;hasDraft=true;render();notice(apply?`已应用到分析：${result.nodes}个500kV节点、${result.edges}条线路。`:'草稿已保存，可关闭页面。');}
   catch(e){notice(e.message);}finally{busy=false;renderButtons();}
 }
 svg.addEventListener('wheel',event=>{event.preventDefault();if(!data||gesture)return;const p=point(event),unit=event.deltaMode===1?16:event.deltaMode===2?svg.clientHeight:1;
@@ -353,7 +357,7 @@ $('mapFile').onchange=async()=>{
     proposed.base_map=metadata;await api('validate',{data:proposed});remember();data=proposed;selected=null;edge=null;step='map';mode='select';skipped.clear();$('filter').value='unmarked';mapIdentity=null;markDirty();render();fit();notice('底图已载入；请选择左侧站名，再在图中点选位置。');
   }catch(e){notice(e.message);}finally{busy=false;$('mapFile').value='';renderButtons();}
 };
-async function load(){const result=await api('state');data=result.data;mapIdentity=null;dirty=result.dirty;undo=[];redo=[];selected=null;edge=null;source=null;pending=null;mode='select';step=data.base_map?'map':'diagram';$('filter').value=data.base_map?'unmarked':'all';render();fit();notice(data.base_map?'先选左侧站名，再点底图位置；完成标点后核对连接、生成简图。':'双指捏合可缩放，双指滑动可平移；选两端后需确认才连线。');}
+async function load(){const result=await api('state');data=result.data;mapIdentity=null;dirty=result.dirty;applied=result.applied;hasDraft=result.has_draft;undo=[];redo=[];selected=null;edge=null;source=null;pending=null;mode='select';step=data.base_map?'map':'diagram';$('filter').value=data.base_map?'unmarked':'all';render();fit();notice(data.base_map?'先选左侧站名，再点底图位置；完成标点后核对连接、生成简图。':'双指捏合可缩放，双指滑动可平移；选两端后需确认才连线。');}
 $('reload').onclick=()=>{if(!dirty||confirm('放弃未保存修改并重新加载？'))load().catch(e=>notice(e.message));};
 window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
 window.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('connectionDialog').open)cancelConnect();if(/INPUT|SELECT|TEXTAREA/.test(event.target.tagName))return;if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='s'){event.preventDefault();save();}if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='z'){event.preventDefault();$(event.shiftKey?'redo':'undo').click();}});

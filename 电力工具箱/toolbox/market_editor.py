@@ -23,6 +23,7 @@ class MarketEditor(tk.Toplevel):
         self.kernel = market_module()
         self.values = {}
         self.deltas = {}
+        self.filled = {}
         self._refresh_id = None
         self.title("手动填写数据")
         self.geometry("820x610")
@@ -59,7 +60,11 @@ class MarketEditor(tk.Toplevel):
                 delta = tk.StringVar(self, value="—")
                 self.deltas[period][field.key] = delta
                 ttk.Label(page, textvariable=delta, width=13, anchor="e").grid(row=row, column=3, sticky="e")
-            ttk.Button(page, text="清空本页", command=lambda p=period: self.clear(p)).grid(row=11, column=0, sticky="w", pady=(14, 0))
+            footer = ttk.Frame(page)
+            footer.grid(row=len(self.kernel.MARKET_FIELDS) + 2, column=0, columnspan=4, sticky="ew", pady=(14, 0))
+            ttk.Button(footer, text="清空本页", command=lambda p=period: self.clear(p)).pack(side="left")
+            self.filled[period] = ttk.Label(footer, style="Muted.TLabel")
+            self.filled[period].pack(side="right")
         self.status = tk.StringVar(self)
         self.status_label = ttk.Label(body, textvariable=self.status, wraplength=740)
         actions = ttk.Frame(body)
@@ -84,8 +89,13 @@ class MarketEditor(tk.Toplevel):
         if self._refresh_id is not None:
             self.after_cancel(self._refresh_id)
         self._refresh_id = None
+        snapshot = self.snapshot()
+        for period, label in self.filled.items():
+            fields = snapshot[period]
+            count = sum(any(value.strip() for value in pair.values()) for pair in fields.values())
+            label.configure(text=f"已补录 {count} / {len(fields)} 项")
         try:
-            result = self.kernel.preview_manual_market(self.snapshot(), self.report_date)
+            result = self.kernel.preview_manual_market(snapshot, self.report_date)
             for period, fields in self.deltas.items():
                 for key, var in fields.items():
                     delta = result["deltas"][period][key]

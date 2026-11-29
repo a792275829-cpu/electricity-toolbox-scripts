@@ -40,6 +40,7 @@ DEFAULT_WINDOW_HEIGHT = 900
 MIN_WINDOW_WIDTH = 1280
 MIN_WINDOW_HEIGHT = 720
 SCREEN_EDGE_MARGIN = 80
+RAIL_COLLAPSE_WIDTH = 1320
 PAGE_LOAD_DELAY_MS = 35
 
 
@@ -116,6 +117,8 @@ class ToolboxApp(tk.Tk):
             for button in self.nav_buttons.values():
                 self.surface_cache.track(button)
         self._fit_initial_window()
+        self._narrow_window = None
+        self.bind("<Configure>", self._update_rail_layout, add="+")
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     def _configure_style(self) -> None:
@@ -256,8 +259,19 @@ class ToolboxApp(tk.Tk):
         return "break"
 
     def toggle_right_rail(self) -> None:
-        self.right_rail_visible = not self.right_rail_visible
-        if self.right_rail_visible:
+        self._show_right_rail(not self.right_rail_visible)
+
+    def _update_rail_layout(self, event) -> None:
+        if event.widget is not self:
+            return
+        narrow = event.width <= RAIL_COLLAPSE_WIDTH
+        if narrow != self._narrow_window:
+            self._narrow_window = narrow
+            self._show_right_rail(not narrow)
+
+    def _show_right_rail(self, visible: bool) -> None:
+        self.right_rail_visible = visible
+        if visible:
             self.right_rail.grid()
         else:
             self.right_rail.grid_remove()

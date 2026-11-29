@@ -235,13 +235,13 @@ class CalendarInputTests(unittest.TestCase):
                         with patch.object(page, "run_process") as run:
                             page.start_export()
                         command = run.call_args.args[0]
-                        self.assertEqual(command[-4:], ["--start-date", "2026-05-03",
-                                                        "--end-date", "2026-05-06"])
+                        self.assertEqual(command[-5:], ["--start-date", "2026-05-03",
+                                                        "--end-date", "2026-05-06", "--artifact"])
                     elif page_type is WindForecastPage:
                         page.run_date.set("2026-5-3")
                         with patch.object(page, "run_process") as run:
                             page.start_generate()
-                        self.assertEqual(run.call_args.args[0][-1], "2026-05-03")
+                        self.assertEqual(run.call_args.args[0][-2:], ["2026-05-03", "--artifact"])
                     elif page_type is MarketReportPage:
                         # 报告日期只读展示，由 D 日收益表自动识别。
                         form = next(child for child in page.content.winfo_children()

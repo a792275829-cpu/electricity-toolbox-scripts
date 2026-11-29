@@ -15,12 +15,16 @@ from toolbox_shared.date_input import DateInput, DateRangeInput
 from toolbox_shared.file_button import FileSelectButton
 
 
-def open_directory(path: Path) -> None:
-    path.mkdir(parents=True, exist_ok=True)
+def open_local_path(path: Path) -> None:
     if sys.platform == "darwin":
         subprocess.run(["open", str(path)], check=False)
     else:
         subprocess.run(["xdg-open", str(path)], check=False)
+
+
+def open_directory(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    open_local_path(path)
 
 
 def default_review_root() -> Path:
@@ -68,9 +72,21 @@ def add_date_row(parent: ttk.Frame, *, row: int, start_variable: tk.StringVar,
     return line
 
 
-def add_path_row(parent: ttk.Frame, *, row: int, label: str, variable: tk.StringVar, command, button_text: str = "浏览") -> ttk.Button:
-    ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=5)
-    ttk.Entry(parent, textvariable=variable).grid(row=row, column=1, sticky="ew", pady=5)
+def add_path_row(parent: ttk.Frame, *, row: int, label: str, variable: tk.StringVar, command, button_text: str = "浏览", leading: ttk.Widget | None = None) -> ttk.Button:
+    (leading if leading is not None else ttk.Label(parent, text=label)).grid(
+        row=row, column=0, sticky="w", padx=(0, 8), pady=5,
+    )
+    entry = ttk.Entry(parent, textvariable=variable)
+    entry.grid(row=row, column=1, sticky="ew", pady=5)
+
+    def show_name(_event=None):
+        if entry.focus_get() is not entry:
+            entry.xview_moveto(1)
+
+    entry.bind("<Configure>", show_name, add="+")
+    entry.bind("<FocusOut>", show_name, add="+")
+    trace = variable.trace_add("write", lambda *_: show_name())
+    entry.bind("<Destroy>", lambda _: variable.trace_remove("write", trace), add="+")
     button = FileSelectButton(parent, text=button_text, command=command)
     button.grid(row=row, column=2, padx=(8, 0), pady=5, sticky="w")
     parent.columnconfigure(1, weight=1)

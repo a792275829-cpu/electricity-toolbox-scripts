@@ -65,11 +65,14 @@ class PrivateBatchUploadPage(ToolPage):
         self.summary_var.trace_add("write", lambda *_: self._toggle_summary())
 
         self.monthly_buttons = monthly_types.buttons
-        self.choose_button = FileSelectButton(self.actions, text="选择文件", command=self.choose_files)
+        actions = ttk.Frame(form)
+        actions.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self.choose_button = FileSelectButton(actions, text="选择文件", command=self.choose_files)
         self.choose_button.pack(side="left")
-        self.run_button = ttk.Button(self.actions, text="开始上传", command=self.confirm_upload)
-        self.run_button.pack(side="left", padx=(8, 0))
-        SettingCheckbutton(self.actions, text="上传后回读数据状态", variable=self.verify).pack(side="right")
+        self.run_button = ttk.Button(actions, text="开始上传", command=self.confirm_upload,
+                                     style="Primary.TButton")
+        self.run_button.pack(side="right", padx=(8, 0))
+        SettingCheckbutton(actions, text="上传后回读数据状态", variable=self.verify).pack(side="right")
         self.register_busy_widgets(
             self.choose_button, self.run_button, *units.buttons, *monthly_types.buttons,
         )

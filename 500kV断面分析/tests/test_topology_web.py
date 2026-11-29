@@ -197,6 +197,7 @@ class BrowserTests(unittest.TestCase):
             self.assertAlmostEqual(sizes()[field], after[field]*.8, places=4, msg=field)
         self.page.locator('#save').click()
         self.page.locator('#notice').filter(has_text='草稿已保存').wait_for()
+        self.assertEqual(self.page.locator('#saveState').inner_text(), '草稿已保存，待应用')
         saved = model.load_catalog()
         self.assertEqual(saved['nodes'], self.data['nodes'])
         self.assertEqual(saved['edges'], self.data['edges'])
@@ -262,8 +263,10 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(saved['nodes'][0]['anchor'], self.data['nodes'][0]['anchor'])
         self.page.get_by_role('button', name='应用到分析', exact=True).click()
         self.page.locator('#notice').filter(has_text='已应用到分析').wait_for()
+        self.assertEqual(self.page.locator('#saveState').inner_text(), '已应用到分析')
         self.assertEqual(model.load_catalog(model.applied_path())['nodes'][0]['name'], '甲站新名称')
         self.page.reload(); self.page.wait_for_selector('.node')
+        self.assertEqual(self.page.locator('#saveState').inner_text(), '已应用到分析')
         self.choose(0)
         self.assertEqual(self.page.locator('#name').input_value(), '甲站新名称')
 

@@ -69,6 +69,7 @@ function parseArgs(argv) {
   for (let i = 2; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--plan') args.mode = 'plan';
+    else if (arg === '--plan-json') args.mode = 'plan-json';
     else if (arg === '--execute') args.mode = 'execute';
     else if (arg === '--login') args.mode = 'login';
     else if (arg === '--batch') {
@@ -788,6 +789,13 @@ async function main() {
   }
 
   const plan = await collectPlan(config.sourceDir);
+  if (args.mode === 'plan-json') {
+    log(JSON.stringify(plan.map(({ target, files, duplicates }) => ({
+      unit: target.key, target: target.company, files, duplicates,
+    }))));
+    return;
+  }
+
   printPlan(plan);
 
   if (args.mode === 'plan') {

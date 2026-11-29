@@ -10,7 +10,7 @@ from pathlib import Path
 from toolbox_shared.task_cancellation import EXIT_CANCELLED, cancellation_checkpoint
 from toolbox_shared.dates import normalize_date_input, parse_date_input
 from toolbox_shared.storage import data_path
-from toolbox_shared.cli_login import script_command
+from toolbox_shared.cli_login import read_artifacts, script_command
 from . import commands
 from .file_rules import default_output_for_pdf
 from .runtime import load_module, node_executable, python_executable
@@ -241,6 +241,12 @@ def run_command(command, cwd):
 def execute(paths, tool_id, action, p):
     """Run in an owned worker process; its children share its process group."""
     command_list = plan(paths, tool_id, action, p)
+    if tool_id in {"wind-forecast", "online-energy"} and action == "run":
+        command, cwd = command_list[0]
+        outputs = script_outputs(command, cwd)
+        if tool_id == "wind-forecast":
+            return wind_result(outputs)
+        return dict(outputs=[str(path) for path in outputs])
     for command, cwd in command_list:
         run_command(command, cwd)
     if command_list:
@@ -256,8 +262,6 @@ def execute(paths, tool_id, action, p):
             if not all(Path(v).is_file() for v in outputs):
                 raise RuntimeError("分析进程已结束，但部分分析网页未生成，请核对日志")
         directories = {
-            "online-energy": paths.online_energy_output_dir if tool_id == "online-energy" else None,
-            "wind-forecast": paths.wind_forecast_output_dir if tool_id == "wind-forecast" else None,
             "report": data_path(paths.report_root / "输出"),
             "market-report": paths.market_report_output_dir,
         }
@@ -304,13 +308,65 @@ def execute(paths, tool_id, action, p):
             module = load_module("toolbox_summary", paths.summary)
             result = module.run_summary(input_dir=prepared, output_path=output, logger=log)
             outputs.append(str(result))
-        if action == "preview" or p["mode"] != "summary":
-            run_command([node_executable(), str(paths.private_uploader), "--plan" if action == "preview" else "--execute",
+        if action == "preview":
+            cancellation_checkpoint()
+            command = [node_executable(), str(paths.private_uploader),
+                       "--plan-json", "--source", str(prepared)]
+            result = subprocess.run(command, cwd=paths.private_uploader_dir, stdout=subprocess.PIPE,
+                                    text=True, encoding="utf-8")
+            if result.returncode == EXIT_CANCELLED:
+                cancellation_checkpoint()
+            result.check_returncode()
+            groups = json.loads(result.stdout)
+            for group in groups:
+                log(f"{group['unit']} → {group['target']}：{len(group['files'])} 个文件")
+                for filename in group["files"]:
+                    log(f"  {Path(filename).name}")
+                if group["duplicates"]:
+                    log("同类文件可能覆盖：" + "、".join(group["duplicates"]))
+            return dict(outputs=[], missing=list(missing), upload_preview=dict(source=p["input_dir"], groups=groups))
+        if p["mode"] != "summary":
+            run_command([node_executable(), str(paths.private_uploader), "--execute",
                          "--source", str(prepared)], paths.private_uploader_dir)
         return dict(outputs=outputs, missing=list(missing))
     elif tool_id == "wps-writer":
         return execute_wps(paths, action, p, log)
     return dict(message="任务已完成")
+
+
+def script_outputs(command, cwd):
+    cancellation_checkpoint()
+    outputs = []
+    with subprocess.Popen(script_command([*command, "--artifact"]), cwd=cwd,
+                          stdout=subprocess.PIPE, text=True, encoding="utf-8") as process:
+        for line in process.stdout:
+            artifacts = read_artifacts(line)
+            if artifacts is None:
+                print(line, end="", flush=True)
+            else:
+                outputs.extend(artifacts)
+        code = process.wait()
+    if code == EXIT_CANCELLED:
+        cancellation_checkpoint()
+    if code:
+        raise subprocess.CalledProcessError(code, command)
+    return outputs
+
+
+def wind_result(outputs):
+    if not outputs:
+        return dict(message="所选运行日期暂无截图，请查看日志", outputs=[])
+    from base64 import b64encode
+    from io import BytesIO
+    from PIL import Image
+
+    output = outputs[0]
+    thumbnail = BytesIO()
+    with Image.open(output) as picture:
+        picture.thumbnail((560, 360), Image.Resampling.LANCZOS)
+        picture.convert("RGB").save(thumbnail, format="JPEG", quality=85)
+    return dict(outputs=[str(output)],
+                thumbnail="data:image/jpeg;base64," + b64encode(thumbnail.getvalue()).decode("ascii"))
 
 
 def execute_wps(paths, action, p, log):

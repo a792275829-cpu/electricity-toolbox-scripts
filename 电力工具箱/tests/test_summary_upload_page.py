@@ -277,7 +277,7 @@ class SummaryUploadPageTests(unittest.TestCase):
         ):
             self.page.preview_upload()
             run.call_args.args[0](CancellationToken())
-        self.assertEqual(runner.return_value.run.call_args.args[0][-3:], ["--plan", "--source", str(self.folder.resolve())])
+        self.assertEqual(runner.return_value.run.call_args.args[0][-3:], ["--plan-json", "--source", str(self.folder.resolve())])
         self.assertEqual(runner.return_value.run.call_args.kwargs["cwd"], self.page.paths.private_uploader_dir)
 
     def test_flat_workbooks_are_classified_before_summary_and_upload(self) -> None:
