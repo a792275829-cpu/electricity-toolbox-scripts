@@ -307,8 +307,17 @@ class PageAdapterTests(unittest.TestCase):
         from toolbox.pages import MarketTableUpdatePage
 
         page = MarketTableUpdatePage(self.root, self.paths, self.registry)
-        text = page.mapping_text.get("1.0", "end")
+        mapping = page.mapping_text.master
+        actions = page.update_button.master
+        toggle = next(button for button in actions.winfo_children()
+                      if button.cget("text") == "查看写入映射")
+        self.assertEqual(mapping.winfo_manager(), "")
+        toggle.invoke()
+        self.assertEqual(mapping.winfo_manager(), "grid")
+        toggle.invoke()
+        self.assertEqual(mapping.winfo_manager(), "")
 
+        text = page.mapping_text.get("1.0", "end")
         self.assertEqual(page.mapping_text.cget("state"), "disabled")
         self.assertEqual(page.mapping_text.cget("wrap"), "word")
         self.assertTrue(page.mapping_text.cget("yscrollcommand"))

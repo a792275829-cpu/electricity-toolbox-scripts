@@ -71,15 +71,13 @@ class SummaryUploadPage(ToolPage):
         )
 
         actions = ttk.Frame(form)
-        actions.grid(row=3, column=0, columnspan=3, sticky="w", pady=(7, 0))
-        self.mode_detail = ttk.Label(form, style="Muted.TLabel")
-        self.mode_detail.grid(row=2, column=0, columnspan=3, sticky="w")
+        actions.grid(row=2, column=0, columnspan=3, sticky="w", pady=(7, 0))
         self.run_button = ttk.Button(actions, command=self.start_selected)
         self.run_button.pack(side="left")
         self.preview_button = ttk.Button(actions, text="预览上传文件", command=self.preview_upload)
         self.open_button = ttk.Button(actions, text="打开输出目录", command=self.open_output_dir)
         self.preview_summary = ttk.Label(form, style="Muted.TLabel")
-        self.preview_summary.grid(row=4, column=0, columnspan=3, sticky="w")
+        self.preview_summary.grid(row=3, column=0, columnspan=3, sticky="w")
         self.preview_summary.grid_remove()
         self.register_busy_widgets(
             browse, self.run_button, self.preview_button, self.open_button,
@@ -142,11 +140,6 @@ class SummaryUploadPage(ToolPage):
             self.preview_button.pack(side="left", padx=(8, 0))
         if mode != "upload":
             self.open_button.pack(side="left", padx=(8, 0))
-        self.mode_detail.configure(text={
-            "summary": "生成本地汇总工作簿。",
-            "upload": "按单元上传归类后的文件，可先预览清单。",
-            "both": "先生成本地汇总工作簿，再上传各单元文件。",
-        }[mode])
         self.run_button.configure(text={
             "summary": "开始汇总", "upload": "开始上传", "both": "开始汇总并上传",
         }[mode])

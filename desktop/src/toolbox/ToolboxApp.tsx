@@ -631,10 +631,7 @@ export function ToolboxApp({
         history.filter(terminal).forEach((task) => ended.current.add(task.id));
         setWps(config);
         cursor.current = batch.cursor;
-        setLogs({
-          "online-energy": `[${stamp()}] 请选择日期范围后开始导出。\n`,
-          ...restoreTaskLogs(history, batch),
-        });
+        setLogs(restoreTaskLogs(history, batch));
       })
       .catch((error) => setError(String(error)));
   }, []);
@@ -1269,7 +1266,6 @@ export function ToolboxApp({
       <aside id="toolbox-rail" className="toolbox-rail" hidden={!rail}>
         <section className="task-center">
           <h2>任务中心</h2>
-          <p className="muted small">最近的运行记录</p>
           <div className="task-list" role="listbox" aria-label="最近的运行记录">
             {!tasks.length ? (
               <span className="empty-records">暂无运行记录</span>
@@ -1322,7 +1318,6 @@ export function ToolboxApp({
         <Diagnostics navigation={navigation} />
       </aside>
       <footer className="toolbox-status">
-        <span>当前功能：{tool.name}</span>
         <span className="toolbar-spacer" />
         <span className="sample-indicator">
           {sample ? "离线样例" : "真实业务模式"}

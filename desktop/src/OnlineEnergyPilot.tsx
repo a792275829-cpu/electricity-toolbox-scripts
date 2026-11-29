@@ -212,9 +212,7 @@ export function OnlineEnergyPilot({ fixture }: { fixture: boolean }) {
           <span className="brand-mark" aria-hidden="true">
             电
           </span>
-          <span>
-            电力工作台<small>工具箱 · 界面试用</small>
-          </span>
+          <span>电力工作台</span>
         </div>
         <nav aria-label="工具模块">
           <p className="nav-category">数据采集</p>
@@ -226,21 +224,10 @@ export function OnlineEnergyPilot({ fixture }: { fixture: boolean }) {
             导出上网电量 <span aria-hidden="true">↗</span>
           </a>
         </nav>
-        <p className="sidebar-note">
-          一个模块，一次验证。
-          <br />
-          其余工具继续使用现有界面。
-        </p>
       </aside>
       <main id="export-page" className="pilot-main">
         <header className="pilot-header">
-          <div>
-            <p className="pilot-breadcrumb">数据采集 / 导出上网电量</p>
-            <h1>导出上网电量</h1>
-            <p className="pilot-subtitle">
-              按运行日期逐日导出，每天生成一个汇总工作簿。
-            </p>
-          </div>
+          <h1>导出上网电量</h1>
           <span className={`connection ${connected ? "ready" : ""}`}>
             {connected ? "业务服务已连接" : "正在连接业务服务"}
           </span>
@@ -272,7 +259,7 @@ export function OnlineEnergyPilot({ fixture }: { fixture: boolean }) {
                   ref={startInput}
                   defaultValue={start}
                   disabled={!connected || busy}
-                  aria-describedby="date-help"
+                  placeholder="YYYY-MM-DD"
                 />
               </div>
               <span className="date-separator" aria-hidden="true">
@@ -290,13 +277,10 @@ export function OnlineEnergyPilot({ fixture }: { fixture: boolean }) {
                   ref={endInput}
                   defaultValue={end}
                   disabled={!connected || busy}
-                  aria-describedby="date-help"
+                  placeholder="YYYY-MM-DD"
                 />
               </div>
             </div>
-            <p id="date-help" className="field-help">
-              格式 YYYY-MM-DD。包含开始日和结束日，默认导出昨天。
-            </p>
             <div className="pilot-actions">
               <button
                 id="online-export"

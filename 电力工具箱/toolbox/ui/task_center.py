@@ -12,7 +12,6 @@ class TaskCenter(ttk.Frame):
         super().__init__(parent, padding=12)
         self.registry = registry
         ttk.Label(self, text="任务中心", style="PanelTitle.TLabel").pack(anchor="w", pady=(0, 4))
-        ttk.Label(self, text="最近的运行记录", style="Small.TLabel").pack(anchor="w", pady=(0, 10))
         self.listbox = tk.Listbox(self, width=28, height=12, borderwidth=0, activestyle="none", exportselection=False)
         self.listbox.pack(fill="both", expand=True)
         self.empty_label = ttk.Label(self.listbox, text="暂无运行记录", style="CardMuted.TLabel", justify="center")

@@ -1363,7 +1363,7 @@ class WpsWriterFrame(ttk.Frame):
         configs = [self.configs[index] for index in self.selected_config_indexes()]
         self.scope_button.state(["!disabled"] if configs else ["disabled"])
         if not configs:
-            self.selection_status.set("请先选择配置，再预览或写入。")
+            self.selection_status.set("")
         else:
             total = sum(len(config.regions) for config in configs)
             self.selection_status.set(f"已选 {len(configs)} 项配置、{total} 个区域")

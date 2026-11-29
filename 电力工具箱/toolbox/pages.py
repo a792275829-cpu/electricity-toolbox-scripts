@@ -114,7 +114,6 @@ class OnlineEnergyPage(ToolPage):
         self.results = ttk.Frame(form)
         self.results.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         self.register_busy_widgets(self.export_button)
-        self.append_log("请选择日期范围后开始导出。")
 
     def build_export_command(self, start_date: str, end_date: str) -> list[str]:
         return commands.dated_range_script(self.paths.online_energy, start_date, end_date)
@@ -262,7 +261,7 @@ class TradeAnalysisPage(ToolPage):
         self._show_file_state()
 
     def _show_file_state(self) -> None:
-        text = f"已选 {len(self.files)} 个文件" if self.files else "添加出清表，或自动匹配 D 和 D-2。"
+        text = f"已选 {len(self.files)} 个文件" if self.files else "未选择文件"
         self.file_state.configure(text=text)
 
     def auto_match_files(self) -> None:
@@ -628,25 +627,24 @@ class GroupUploadPage(ToolPage):
         self.file_dialogs = _file_dialog_state(paths)
         self.selected_paths: list[Path] = []
         self.selection_var = tk.StringVar(master=self, value="未选择文件")
-        self.summary_var = tk.StringVar(
-            master=self, value="请选择能销数据；省内数据使用内置模板自动生成。"
-        )
+        self.summary_var = tk.StringVar(master=self)
         self.force = tk.BooleanVar(master=self, value=False)
 
         panel = ttk.LabelFrame(self.content, text="待上传文件", padding=12)
         panel.grid(row=0, column=0, sticky="ew")
-        ttk.Label(panel, textvariable=self.summary_var).pack(anchor="w")
-        ttk.Label(
+        self.selection_label = ttk.Label(
             panel,
             textvariable=self.selection_var,
             justify="left",
             style="Muted.TLabel",
-        ).pack(anchor="w", pady=(8, 0))
+        )
+        self.selection_label.pack(anchor="w")
+        self.summary_label = ttk.Label(panel, textvariable=self.summary_var)
 
         actions = ttk.Frame(panel)
         actions.pack(fill="x", pady=(8, 0))
         self.choose_button = FileSelectButton(
-            actions, text="选择文件", command=self.choose_files
+            actions, text="选择能销文件", command=self.choose_files
         )
         self.choose_button.pack(side="left")
         self.upload_button = ttk.Button(
@@ -676,6 +674,7 @@ class GroupUploadPage(ToolPage):
         return file_rules.find_latest_energy_file_for_date(today, upload_dir)
 
     def apply_selected_paths(self, paths: list[Path]) -> None:
+        self.summary_label.pack(anchor="w", before=self.selection_label)
         try:
             module = load_module("toolbox_group_upload", self.paths.group_upload)
             target_date, uploads = module.prepare_upload_files(paths)
@@ -851,8 +850,7 @@ class MarketTableUpdatePage(ToolPage):
                            variable=self.create_backup).pack(side="left", padx=(16, 0))
 
         self.content.rowconfigure(1, weight=1)
-        mapping = ttk.LabelFrame(self.content, text="当前已实现映射", padding=8)
-        mapping.grid(row=1, column=0, sticky="nsew", pady=(10, 0))
+        mapping = ttk.LabelFrame(self.content, text="写入映射", padding=8)
         mapping.columnconfigure(0, weight=1)
         mapping.rowconfigure(0, weight=1)
 
@@ -886,8 +884,18 @@ class MarketTableUpdatePage(ToolPage):
             actions, text="开始更新", command=self.start_update
         )
         self.update_button.pack(side="left")
+
+        def toggle_mapping():
+            if mapping.winfo_manager():
+                mapping.grid_remove()
+                mapping_button.configure(text="查看写入映射")
+            else:
+                mapping.grid(row=1, column=0, sticky="nsew", pady=(10, 0))
+                mapping_button.configure(text="收起写入映射")
+
+        mapping_button = ttk.Button(actions, text="查看写入映射", command=toggle_mapping)
+        mapping_button.pack(side="left", padx=(8, 0))
         self.register_busy_widgets(browse, self.update_button)
-        self.append_log("请选择日前日期范围和市场 Excel 后开始更新。")
 
     def build_update_command(
         self, start_date: date, workbook: Path, *, end_date: date | None = None
@@ -1000,11 +1008,6 @@ class GuangdongPricePage(ToolPage):
             command=lambda: self.open_business_directory(self.master_workbook.get(), workbook=True),
             button_text="打开目录",
         )
-        ttk.Label(
-            form,
-            text="仅保留并补齐截至 D 日的近一年数据，范围外日期截断；每天 96 个时点。",
-            style="Muted.TLabel",
-        ).grid(row=2, column=0, columnspan=5, sticky="w", pady=(4, 0))
 
         prediction = ttk.LabelFrame(self.content, text="2. 使用总表预测 D+1 至 D+15", padding=10)
         prediction.grid(row=1, column=0, sticky="ew", pady=(8, 0))
@@ -1023,28 +1026,18 @@ class GuangdongPricePage(ToolPage):
             command=self.choose_prediction_output_dir,
             button_text="选择目录",
         )
-        ttk.Label(prediction, text="滚动训练月数").grid(
+        ttk.Label(prediction, text="滚动训练月数（0 为自动）").grid(
             row=3, column=0, sticky="w", pady=3
         )
         ttk.Spinbox(
             prediction, from_=0, to=24, textvariable=self.training_months, width=8
         ).grid(row=3, column=1, sticky="w", pady=3)
-        ttk.Label(
-            prediction,
-            text="0 自动：当日供需核验通过用 12 个月，历史回退用 6 个月。",
-            style="Muted.TLabel",
-        ).grid(row=3, column=2, columnspan=3, sticky="w", padx=(8, 0), pady=3)
-        ttk.Label(prediction, text="预测天数").grid(
+        ttk.Label(prediction, text="预测天数（1–15）").grid(
             row=4, column=0, sticky="w", pady=3
         )
         ttk.Spinbox(
             prediction, from_=1, to=15, textvariable=self.forecast_days, width=8
         ).grid(row=4, column=1, sticky="w", pady=3)
-        ttk.Label(
-            prediction,
-            text="1 只输出 D+1，15 输出 D+1 至 D+15；D+2 起没有已发布供需，误差随天数放大。",
-            style="Muted.TLabel",
-        ).grid(row=4, column=2, columnspan=3, sticky="w", padx=(8, 0), pady=3)
 
         update_actions = ttk.Frame(form)
         update_actions.grid(row=3, column=0, columnspan=5, sticky="w", pady=(8, 0))
@@ -1074,7 +1067,6 @@ class GuangdongPricePage(ToolPage):
             master_button,
             prediction_dir_button,
         )
-        self.append_log("运行预测前会先按运行日补齐近一年总表，再按设定的预测天数生成每日 96 点电价；账号使用右侧统一账号。")
 
     def _show_forecast_range(self, *_args) -> None:
         try:

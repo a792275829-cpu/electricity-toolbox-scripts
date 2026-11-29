@@ -95,9 +95,8 @@ class SectionAnalysisPage(ToolPage):
         )
         maintenance = ttk.Frame(settings)
         maintenance.grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
-        ttk.Label(maintenance, text="拓扑与检修", style="Muted.TLabel").pack(side="left")
         self.browser_editor_button = ttk.Button(maintenance, text="浏览器编辑", command=self.open_browser_editor)
-        self.browser_editor_button.pack(side="left", padx=(8, 0))
+        self.browser_editor_button.pack(side="left")
         self.login_button = ttk.Button(maintenance, text="检修登录", command=self.start_login)
         self.login_button.pack(side="left", padx=(8, 0))
         self.register_busy_widgets(
@@ -110,8 +109,6 @@ class SectionAnalysisPage(ToolPage):
             topology_button,
             output_button,
         )
-        self.append_log("请添加日前或实时节点电价 Excel 后开始分析。")
-        self.append_log('检修：按 Excel 标题 D / D−1 自动在线读取。')
 
     def confirm_close(self) -> bool:
         browser = getattr(self, '_browser_editor', None)

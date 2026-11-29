@@ -46,16 +46,9 @@ def default_review_folder_for_date(today: date, review_root: Path | None = None)
 
 
 
-
-DATE_ROW_GAP = 20
-# 提示文字按固定宽度换行：字体更宽的机器上只会多占一行（日志面板会让出行数），
-# 不会把日期行撑到比视口还宽。
-DATE_HINT_WRAP = 150
-
-
 def add_date_row(parent: ttk.Frame, *, row: int, start_variable: tk.StringVar,
                  end_variable: tk.StringVar, label: str = "日期范围",
-                 hint: str = "", start_optional: bool = False) -> ttk.Frame:
+                 start_optional: bool = False) -> ttk.Frame:
     """Single-line 开始日期/结束日期 row starting at the path entry column.
 
     开始与结束横向排在同一行（``[开始] 至 [结束]``），点任一日期框弹出左右双月历，
@@ -66,9 +59,6 @@ def add_date_row(parent: ttk.Frame, *, row: int, start_variable: tk.StringVar,
     line.grid(row=row, column=1, sticky="w", pady=3)
     DateRangeInput(line, start_variable=start_variable, end_variable=end_variable,
                    start_optional=start_optional).pack(side="left")
-    if hint:
-        ttk.Label(line, text=hint, style="Muted.TLabel", wraplength=DATE_HINT_WRAP).pack(
-            side="left", padx=(DATE_ROW_GAP, 0))
     return line
 
 

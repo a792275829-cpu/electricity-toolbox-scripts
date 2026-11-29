@@ -190,7 +190,13 @@ function chooseNode(id,fromCanvas=false) {
   if(step==='map')notice(`已选 ${label(n)}；${mode==='mark'?'在底图点一下标注位置，拖动空白仍可平移。':'可拖动标记调整位置。'}`);
 }
 function chooseEdge(value) {if(step==='map'){step='review';$('filter').value='all';}if(mode==='connect'){notice('请选节点作为终点，或先取消连线。');return;}edge=value;selected=null;mode='select';render();if(data.base_map)locateSelection();}
-function validateConnection(){const invalid=pending&&node(pending.a).voltage!==node(pending.b).voltage&&$('connectionKind').value==='line';$('confirmConnection').disabled=invalid;$('connectionHint').textContent=invalid?'两端电压不同，请核对并选择“站内变压器”。':'点击确认才新增线路，取消不会修改拓扑。';}
+function validateConnection(){
+  const invalid=pending&&node(pending.a).voltage!==node(pending.b).voltage&&$('connectionKind').value==='line';
+  $('confirmConnection').disabled=invalid;
+  const hint=$('connectionHint');
+  hint.hidden=!invalid;
+  hint.textContent=invalid?'两端电压不同，请核对并选择“站内变压器”。':'';
+}
 async function commitNode(){const n=node(selected);if(!n)return true;const patch={name:$('name').value.trim(),city:$('city').value.trim(),voltage:$('voltage').value?Number($('voltage').value):null};if(Object.entries(patch).every(([k,v])=>n[k]===v))return true;return transaction(d=>{const target=d.nodes.find(o=>o.id===n.id);if(!('source_voltage'in target))target.source_voltage=target.voltage;Object.assign(target,patch,{voltage_override:patch.voltage});if(d.base_map)d.schematic_generated=false;});}
 async function save(apply=false) {
   if(busy||!await commitNode())return;busy=true;renderButtons();

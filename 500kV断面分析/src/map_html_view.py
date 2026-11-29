@@ -543,7 +543,7 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
           <button id="zoomOut" type="button" aria-label="缩小地图" title="缩小地图">−</button>
           <button id="zoomReset" type="button" aria-label="重置地图缩放" title="重置地图缩放">⌂</button>
         </div>
-        <input class="node-search" id="nodeSearch" type="search" placeholder="搜索节点，回车或移开焦点定位" aria-label="搜索节点">
+        <input class="node-search" id="nodeSearch" type="search" placeholder="搜索节点" aria-label="搜索节点" title="回车或移开焦点定位">
         </div>
         <svg id="map" viewBox="0 0 {SVG_W} {SVG_H}" role="group" aria-label="{map_label}">
           <g id="mapBackground" aria-hidden="true">{substrate if diagram_mode else ''}</g>

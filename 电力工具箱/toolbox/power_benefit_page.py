@@ -41,7 +41,7 @@ class PowerBenefitUpdatePage(ToolPage):
         form.columnconfigure(1, weight=1)
         add_date_row(
             form, row=0, start_variable=self.start_date, end_variable=self.end_date,
-            label="日期范围", hint="结束日期为 D", start_optional=True)
+            label="日期范围", start_optional=True)
         buttons = []
         self.station_checkbuttons = []
         for index, station in enumerate(("归湖", "鮀莲", "海风")):
@@ -60,15 +60,6 @@ class PowerBenefitUpdatePage(ToolPage):
         SettingCheckbutton(options, text="覆盖非空单元格", variable=self.overwrite).pack(side="left")
         SettingCheckbutton(options, text="写入前生成时间戳备份",
                            variable=self.create_backup).pack(side="left", padx=(16, 0))
-        mapping = ttk.LabelFrame(self.content, text="更新口径", padding=8)
-        mapping.grid(row=1, column=0, sticky="ew", pady=(8, 0))
-        ttk.Label(mapping, text=(
-            "归湖/鮀莲：C 原始功率；J 申报功率；K 日前电量；L 日前电价；M 上网电量；N 实时电价。\n"
-            "海风：C 原始功率；R 申报功率；L 日前电量；N 上网电量；M 日前电价；O 实时电价。覆盖所选日期内六列的值及公式。\n"
-            "均按运行日期匹配 0–23 点，每列 24 个数。归湖、鮀莲默认只补空白；勾选“覆盖非空单元格”后覆盖已有数值，公式单元格仍跳过。\n"
-            "模板缺少所选日期或月份时，列出缺失日期并停止，不会仅更新部分日期。\n"
-            "保留模板格式及其他收益公式；未发布字段保留原值，后续运行继续更新。"),
-            justify="left").grid(row=0, column=0, sticky="w")
         self.update_button = ttk.Button(self.actions, text="抓取并更新", command=self.start_update)
         self.update_button.pack(side="left")
         ttk.Button(self.actions, text="打开工作簿目录", command=lambda: open_directory(
@@ -81,12 +72,14 @@ class PowerBenefitUpdatePage(ToolPage):
 
     def _show_haifeng_hint(self, *_args) -> None:
         if not self.selected[2].get():
-            text = "归湖、鮀莲开始日期留空时检查历史空白。"
+            self.haifeng_hint.grid_remove()
+            return
         elif not self.start_date.get().strip():
             text = "海风已选，请填写开始日期；本次会覆盖目标列的值及公式。"
         else:
             text = "海风将覆盖所选日期内目标列的值及公式。"
         self.haifeng_hint.configure(text=text)
+        self.haifeng_hint.grid()
 
     def choose_workbook(self, index: int) -> None:
         key = f"power-benefit.{WORKBOOK_FIELDS[index]}"

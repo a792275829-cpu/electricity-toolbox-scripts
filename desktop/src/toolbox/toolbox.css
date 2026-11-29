@@ -372,16 +372,9 @@
   padding: 0 0;
   line-height: 18px;
 }
-.inline-hint {
-  margin-left: 12px;
-  max-width: 220px;
-}
 .muted {
   color: #777772;
   font-size: 11px;
-}
-.small {
-  font-size: 10px;
 }
 .verbatim {
   white-space: pre-wrap;
@@ -408,14 +401,7 @@
   min-height: 18px;
 }
 .guangdong-price .frame-body {
-  --label-width: 105px;
-}
-.guangdong-price .form-row > .muted {
-  margin-left: 10px;
-  flex: 1;
-}
-.guangdong-price .form-row:has(input[type="number"]) > input {
-  margin-right: 100px;
+  --label-width: 150px;
 }
 .toolbar-spacer {
   flex: 1;
@@ -458,10 +444,6 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-}
-.task-center > .small {
-  margin-top: 4px;
-  margin-bottom: 10px;
 }
 .task-list {
   position: relative;

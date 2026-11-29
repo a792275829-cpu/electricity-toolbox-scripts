@@ -80,15 +80,13 @@ export function TextField({
   );
 }
 
-export const notes: Record<string, string> = {
+const notes: Record<string, string> = {
   "spot-price":
     "华能（潮州潮安）新能源有限责任公司 → 归湖；华能（汕头金平）新能源有限责任公司 → 鮀莲。\n华能广东汕头海上风电有限责任公司（广澳海风场）→ 海风。\n日前出清电价 → 日前价格 B:Y；实时出清电价 → 实时价格 B:Y。\n超出表尾时连续接续日期行并沿用格式；已有日期按覆盖设置处理。\n日前、实时逐日独立更新；缺少完整 24 点的数据跳过，详情见日志。",
   "transaction-info":
     "日前 D，实际 D-3，按日期接续更新 Sheet1。\n左侧日前：统调、B类、A类、地方电、粤港联络线；西电行保留但数值留空。\n日前 B 类直接取网站数值，不扣减实际西电。\n右侧实际：写入六类数据。每类依次为最大、最小、平均、总电量。",
   "power-benefit":
     "归湖/鮀莲：C 原始功率；J 申报功率；K 日前电量；L 日前电价；M 上网电量；N 实时电价。\n海风：C 原始功率；R 申报功率；L 日前电量；N 上网电量；M 日前电价；O 实时电价。覆盖所选日期内六列的值及公式。\n均按运行日期匹配 0–23 点，每列 24 个数。归湖、鮀莲默认只补空白；勾选“覆盖非空单元格”后覆盖已有数值，公式单元格仍跳过。\n模板缺少所选日期或月份时，列出缺失日期并停止，不会仅更新部分日期。\n保留模板格式及其他收益公式；未发布字段保留原值，后续运行继续更新。",
-  "daily-pdf-parser":
-    "容量按图像估算，细小分段可能有误差。\nPDF → 现货交易日报；Excel → 报价容量数据，均按 PDF 报告日期匹配。",
 };
 const marketMappings = [
   {
@@ -238,7 +236,6 @@ export function PageForms(props: Props) {
     label: string,
     single?: string,
     optional = false,
-    hint = "",
   ) => (
     <div className="form-row">
       <label>{label}</label>
@@ -256,7 +253,6 @@ export function PageForms(props: Props) {
           )
         }
       />
-      {hint && <span className="muted inline-hint">{hint}</span>}
     </div>
   );
   async function choose(
@@ -482,8 +478,8 @@ export function PageForms(props: Props) {
           {options}
           <div className="page-actions">{businessAction("开始更新")}</div>
         </Frame>
-        <Frame title="写入映射">
-          <p className="muted">D 为基准日期。数据写入工作表中对应日期的行。</p>
+        <details className="workflow-details">
+          <summary>写入映射</summary>
           {marketMappings.map(({ sheet, rows }) => (
             <table className="market-mapping" key={sheet}>
               <caption>{sheet}</caption>
@@ -505,7 +501,7 @@ export function PageForms(props: Props) {
               </tbody>
             </table>
           ))}
-        </Frame>
+        </details>
       </>
     );
   } else if (["spot-price", "power-benefit", "transaction-info"].includes(id)) {
@@ -521,17 +517,12 @@ export function PageForms(props: Props) {
             <>
               {path("workbook", "目标工作簿")}
               {dates("日前日期范围", undefined, true)}
-              <p className="muted date-context">
-                起日留空时，先补最早不完整的日期组。没有待补组时，从表尾次日接续。
-                {shiftDate(end, -3) && (
-                  <>
-                    {" "}
-                    日前 {start || "按表接续"} 至 {end}，实际{" "}
-                    {shiftDate(start, -3) || "按日前起日减 3 天"} 至{" "}
-                    {shiftDate(end, -3)}。
-                  </>
-                )}
-              </p>
+              {shiftDate(end, -3) && (
+                <p className="muted date-context">
+                  日前 {start || "按表接续"} 至 {end}，实际{" "}
+                  {shiftDate(start, -3) || "按表接续"} 至 {shiftDate(end, -3)}。
+                </p>
+              )}
             </>
           ) : (
             <>
@@ -547,19 +538,7 @@ export function PageForms(props: Props) {
                       update({ [key + "_selected"]: selected })
                     }
                   />
-                  {path(
-                    key + "_workbook",
-                    name + "工作簿",
-                    false,
-                    "选择文件",
-                    undefined,
-                    false,
-                    benefit
-                      ? key === "haifeng"
-                        ? "覆盖所选日期内六列的值及公式，必须填写开始日期。"
-                        : "默认补空白，勾选覆盖时更新已有数值，公式仍跳过。"
-                      : "按运行日期更新日前、实时价格。缺少完整 24 点时跳过。",
-                  )}
+                  {path(key + "_workbook", name + "工作簿")}
 
                   {props.resultPaths?.includes(v[key + "_workbook"]) && (
                     <Button
@@ -579,8 +558,12 @@ export function PageForms(props: Props) {
                   )}
                 </section>
               ))}
-              {benefit && v.haifeng_selected && !start && (
-                <p className="input-notice">海风已选，请填写开始日期。</p>
+              {benefit && v.haifeng_selected && (
+                <p className="input-notice">
+                  {start
+                    ? "海风将覆盖所选日期内目标列的值及公式。"
+                    : "海风已选，请填写开始日期。"}
+                </p>
               )}
             </>
           )}
@@ -614,9 +597,6 @@ export function PageForms(props: Props) {
         <Frame title="1. 补齐历史数据总表" className="compact">
           {dates("运行日 D", "run_date")}
           {path("master_workbook", "数据总表", false, "打开目录")}
-          <p className="muted">
-            仅保留并补齐截至 D 日的近一年数据，范围外日期截断；每天 96 个时点。
-          </p>
           <div className="page-actions">
             {businessAction("补齐数据总表", "update")}
           </div>
@@ -630,7 +610,9 @@ export function PageForms(props: Props) {
           </div>
           {path("prediction_output_dir", "预测输出目录", true, "选择目录")}
           <div className="form-row">
-            <label>滚动训练月数</label>
+            <label htmlFor="field-training_months">
+              滚动训练月数（0 为自动）
+            </label>
             <TextField
               field="training_months"
               label="滚动训练月数"
@@ -638,12 +620,9 @@ export function PageForms(props: Props) {
               value={v.training_months}
               onChange={(value) => update({ training_months: value })}
             />
-            <span className="muted">
-              0 自动：当日供需核验通过用 12 个月，历史回退用 6 个月。
-            </span>
           </div>
           <div className="form-row">
-            <label>预测天数</label>
+            <label htmlFor="field-forecast_days">预测天数（1–15）</label>
             <TextField
               field="forecast_days"
               label="预测天数"
@@ -651,10 +630,6 @@ export function PageForms(props: Props) {
               value={v.forecast_days}
               onChange={(value) => update({ forecast_days: value })}
             />
-            <span className="muted">
-              1 只输出 D+1，15 输出 D+1 至 D+15；D+2
-              起没有已发布供需，误差随天数放大。
-            </span>
           </div>
           {forecastStart &&
             Number.isInteger(count) &&
@@ -732,19 +707,6 @@ export function PageForms(props: Props) {
                 : pdfDate.date
                   ? `报告日期 ${pdfDate.date}`
                   : "未能识别报告日期，请核对 PDF"}
-              {v.mode !== "parse" && "，上传源 PDF 和报价容量 Excel。"}
-            </p>
-          )}
-          {summary && (
-            <p className="muted input-notice">
-              {v.mode === "summary"
-                ? "生成本地汇总工作簿"
-                : v.mode === "upload"
-                  ? "按场站上传复盘目录内的文件"
-                  : "生成本地汇总工作簿，再按场站上传复盘文件"}
-              {v.mode !== "summary" &&
-                count !== undefined &&
-                `。预览 ${count} 个待上传文件`}
             </p>
           )}
           <div className="page-actions">
@@ -763,7 +725,7 @@ export function PageForms(props: Props) {
           </div>
         </Frame>
         {summary && preview && (
-          <Frame title="待上传文件预览">
+          <Frame title={`待上传文件预览（${count}）`}>
             {count === 0 && <p>未找到可上传文件，请核对复盘目录。</p>}
             {preview.groups.map((group) => (
               <section className="upload-plan-group" key={group.unit}>
@@ -778,11 +740,6 @@ export function PageForms(props: Props) {
                 )}
               </section>
             ))}
-          </Frame>
-        )}
-        {!summary && (
-          <Frame title="输出说明" className="compact">
-            <p className="verbatim">{notes[id]}</p>
           </Frame>
         )}
       </>
@@ -802,14 +759,7 @@ export function PageForms(props: Props) {
     );
     body = (
       <>
-        <Frame title={section ? "节点电价文件（支持批量）" : "待分析文件"}>
-          {!selectedFiles.length && (
-            <p>
-              {section
-                ? "添加一份或多份节点电价表。"
-                : "选择出清表，或自动匹配 D 和 D-2。"}
-            </p>
-          )}
+        <Frame title={section ? "节点电价文件" : "待分析文件"}>
           {fileTools}
           {!section && v._match_rows && (
             <ul className="work-file-list">
@@ -884,7 +834,6 @@ export function PageForms(props: Props) {
               onChange={() => {}}
               readOnly
             />
-            <span className="muted">选择 D 日收益表后自动识别</span>
           </div>
         ) : (
           dates("报告日期", "report_date")
@@ -982,9 +931,7 @@ export function PageForms(props: Props) {
     body = (
       <Frame title={group ? "待上传文件" : "上传单元与文件"}>
         {group ? (
-          <p>
-            {v._summary ?? "请选择能销数据；省内数据使用内置模板自动生成。"}
-          </p>
+          v._summary && <p>{v._summary}</p>
         ) : (
           <>
             <div className="form-row">
@@ -1035,7 +982,7 @@ export function PageForms(props: Props) {
         )}
         <div className="page-actions">
           {action(
-            "选择文件",
+            group ? "选择能销文件" : "选择文件",
             () =>
               void choose(
                 "files",
@@ -1062,7 +1009,7 @@ export function PageForms(props: Props) {
               onChange={(verify) => update({ verify })}
             />
           )}
-          {!group && (
+          {!group && !!selectedFiles.length && (
             <span className="muted">
               上传至 {v.unit}，共 {selectedFiles.length} 个文件
             </span>

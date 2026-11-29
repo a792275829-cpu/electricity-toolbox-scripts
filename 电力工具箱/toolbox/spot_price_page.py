@@ -87,21 +87,6 @@ class SpotPriceUpdatePage(ToolPage):
             side="left", padx=(16, 0)
         )
 
-        mapping = ttk.LabelFrame(self.content, text="固定映射", padding=8)
-        mapping.grid(row=1, column=0, sticky="ew", pady=(8, 0))
-        ttk.Label(
-            mapping,
-            text=(
-                "华能（潮州潮安）新能源有限责任公司 → 归湖；"
-                "华能（汕头金平）新能源有限责任公司 → 鮀莲。\n"
-                "华能广东汕头海上风电有限责任公司（广澳海风场）→ 海风。\n"
-                "日前出清电价 → 日前价格 B:Y；实时出清电价 → 实时价格 B:Y。\n"
-                "超出表尾时连续接续日期行并沿用格式；已有日期按覆盖设置处理。\n"
-                "日前、实时逐日独立更新；缺少完整 24 点的数据跳过，详情见日志。"
-            ),
-            justify="left",
-        ).grid(row=0, column=0, sticky="w")
-
         # Keep the form inside the viewport: a page taller than the canvas sends
         # every switch through Tk's clipped-canvas repaint (measured ~3x).
         self.log_text.configure(height=8)
@@ -114,7 +99,6 @@ class SpotPriceUpdatePage(ToolPage):
             *self.station_checkbuttons,
             self.update_button,
         )
-        self.append_log("登录态、锁文件和浏览器 profile 与其他工具相互独立。")
 
     def choose_workbook(self, label: str, variable: tk.StringVar, key: str) -> None:
         selected = filedialog.askopenfilename(

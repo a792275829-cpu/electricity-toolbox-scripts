@@ -124,7 +124,6 @@ export function ManualMarket({
         ))}
       </div>
       <div className="manual-market" ref={inputs}>
-        <p className="muted">网站数据优先，手填数据仅补缺；留空表示不补录。</p>
         {fieldsError && (
           <div role="alert">
             {fieldsError}

@@ -85,13 +85,6 @@ class UiRefreshTests(unittest.TestCase):
         # 宽窗口不再继续放宽，避免说明文字把页面撑得比设计宽度更大。
         self.assertEqual(820, int(page.description_label.cget("wraplength")))
 
-        label = ttk.Label(self.root, wraplength=250)
-        with patch.object(label, "configure", wraps=label.configure) as configure:
-            DashboardPage._resize_detail(SimpleNamespace(width=292), label)
-            configure.assert_not_called()
-            DashboardPage._resize_detail(SimpleNamespace(width=242), label)
-            configure.assert_called_once_with(wraplength=200)
-
     def test_hidden_page_keeps_inputs_and_finishes_background_task(self) -> None:
         from toolbox.app import PAGE_NAMES, ToolboxApp
         from toolbox.widgets import ToolPage
@@ -382,7 +375,7 @@ class UiRefreshTests(unittest.TestCase):
         error.assert_called_once()
         self.assertEqual(names[2], app.current_page)
         self.assertTrue(app.pages[names[2]].winfo_exists())
-        self.assertEqual(f"当前功能：{names[2]}", app.status_var.get())
+        self.assertEqual("", app.status_var.get())
 
     def test_leaving_wps_before_import_pauses_loading_and_return_imports_only_once(self):
         from toolbox.pages import WpsWriterPage

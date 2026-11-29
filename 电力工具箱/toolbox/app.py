@@ -432,7 +432,7 @@ class ToolboxApp(tk.Tk):
         # page. Stacked mapped pages otherwise repaint together on macOS.
         self._map_page(page)
         self.current_page = name
-        self.status_var.set(f"当前功能：{name}")
+        self.status_var.set("")
         self._select_navigation(name)
         self._finish_navigation_timing(name)
 

@@ -49,7 +49,7 @@ class MarketReportPage(ToolPage):
         date_row = ttk.Frame(form)
         date_row.grid(row=0, column=1, columnspan=2, sticky="w", pady=5)
         ttk.Entry(date_row, textvariable=self.report_date, width=18, state="readonly").pack(side="left")
-        self.date_hint = ttk.Label(date_row, text="选择 D 日收益表后自动识别", style="Muted.TLabel")
+        self.date_hint = ttk.Label(date_row, style="Muted.TLabel")
         self.date_hint.pack(side="left", padx=(10, 0))
 
         buttons = []

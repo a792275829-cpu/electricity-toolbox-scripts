@@ -746,11 +746,12 @@ export function WpsEditor({
           }}
         />
         <div className="wps-execution">
-          <span className="muted">
-            {selection.length
-              ? `已选择 ${selection.length} 个配置，共 ${selection.reduce((sum, row) => sum + row.regions.length, 0)} 个写入区域。写入会覆盖目标区域的已有数据和公式。`
-              : "请先选择配置，再预览或写入。"}
-          </span>
+          {!!selection.length && (
+            <span className="muted">
+              已选 {selection.length} 个配置，共{" "}
+              {selection.reduce((sum, row) => sum + row.regions.length, 0)} 个写入区域
+            </span>
+          )}
           <span className="toolbar-spacer" />
           <Button
             id="wps-writer-action-preview"

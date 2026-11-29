@@ -21,14 +21,6 @@
   font-size: 17px;
   letter-spacing: -0.3px;
 }
-.pilot-brand small {
-  display: block;
-  margin-top: 4px;
-  font-size: 11px;
-  font-weight: 400;
-  color: #686d62;
-  letter-spacing: 1px;
-}
 .brand-mark {
   width: 34px;
   height: 38px;
@@ -58,13 +50,6 @@
 .selected-module span {
   font-weight: 400;
 }
-.sidebar-note {
-  margin-top: auto;
-  padding: 26px 10px 0;
-  font-size: 11px;
-  color: #656b60;
-  line-height: 1.9;
-}
 .pilot-main {
   width: 100%;
   max-width: 1120px;
@@ -78,22 +63,12 @@
   gap: 16px;
   margin-bottom: 24px;
 }
-.pilot-breadcrumb {
-  margin: 0 0 15px;
-  font-size: 11px;
-  color: #6a7066;
-}
 .pilot-header h1 {
   font-size: 27px;
   line-height: 1.25;
   letter-spacing: -0.8px;
   margin: 0;
   font-weight: 650;
-}
-.pilot-subtitle {
-  font-size: 13px;
-  color: #646b60;
-  margin: 12px 0 0;
 }
 .connection {
   font-size: 11px;
@@ -165,12 +140,8 @@
   padding-bottom: 11px;
   font-size: 12px;
 }
-.field-help {
-  color: #6a7163;
-  font-size: 11px;
-  margin: 12px 0 22px;
-}
 .pilot-actions {
+  margin-top: 20px;
   display: flex;
   gap: 9px;
   flex-wrap: wrap;
@@ -335,8 +306,7 @@
   .pilot-sidebar {
     padding: 15px 20px;
   }
-  .pilot-sidebar nav,
-  .sidebar-note {
+  .pilot-sidebar nav {
     display: none;
   }
   .pilot-main {

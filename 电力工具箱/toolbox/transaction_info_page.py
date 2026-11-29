@@ -10,7 +10,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from .file_dialogs import FileDialogState
-from .page_support import DateRangeInput, DATE_HINT_WRAP, DATE_INPUT_ERROR, DATE_ROW_GAP, parse_date_input
+from .page_support import DateRangeInput, DATE_INPUT_ERROR, parse_date_input
 from .page_support import add_path_row, open_directory
 from .runtime import TaskRegistry, ToolPaths, python_executable
 from .widgets import ToolPage
@@ -64,12 +64,6 @@ class TransactionInfoUpdatePage(ToolPage):
             date_line, start_variable=self.start_date, end_variable=self.end_date,
             start_optional=True,
         ).pack(side="left")
-        ttk.Label(
-            date_line,
-            text="开始日期可留空；指定历史日期可修订",
-            style="Muted.TLabel",
-            wraplength=DATE_HINT_WRAP,
-        ).pack(side="left", padx=(DATE_ROW_GAP, 0))
         options = ttk.Frame(form)
         options.grid(row=2, column=0, columnspan=3, sticky="w", pady=(7, 0))
         SettingCheckbutton(options, text="覆盖非空单元格", variable=self.overwrite).pack(side="left")
@@ -83,19 +77,6 @@ class TransactionInfoUpdatePage(ToolPage):
         self.end_date.trace_add("write", self._show_date_preview)
         self._show_date_preview()
 
-        mapping = ttk.LabelFrame(self.content, text="更新口径", padding=12)
-        mapping.grid(row=1, column=0, sticky="ew", pady=(10, 0))
-        ttk.Label(
-            mapping,
-            text=(
-                "日前 D，实际 D-3，按日期接续更新 Sheet1。\n"
-                "左侧日前：统调、B类、A类、地方电、粤港联络线；西电行保留但数值留空。\n"
-                "日前 B 类直接取网站数值，不扣减实际西电。\n"
-                "右侧实际：写入六类数据。每类依次为最大、最小、平均、总电量。"
-            ),
-            justify="left",
-        ).grid(row=0, column=0, sticky="w")
-
         self.update_button = ttk.Button(
             self.actions, text="抓取并更新", command=self.start_update
         )
@@ -108,7 +89,6 @@ class TransactionInfoUpdatePage(ToolPage):
         self.register_busy_widgets(
             self.workbook_button, self.update_button
         )
-        self.append_log("本模块使用独立的登录态、锁文件和浏览器 profile。")
 
     def _show_date_preview(self, *_args) -> None:
         try:

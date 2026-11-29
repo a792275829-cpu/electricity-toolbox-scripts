@@ -51,7 +51,6 @@ class WindForecastPage(ToolPage):
         self.result = ttk.Frame(form)
         self.result.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         self.register_busy_widgets(self.generate_button)
-        self.append_log("选择运行日期后开始抓取；登录态与其他工具相互独立。")
 
     def build_generate_command(self, run_date: str) -> list[str]:
         return commands.dated_script(self.paths.wind_forecast, run_date)
