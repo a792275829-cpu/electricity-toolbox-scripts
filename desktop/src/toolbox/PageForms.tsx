@@ -451,8 +451,7 @@ export function PageForms(props: Props) {
               onChange={(value) => update({ training_months: value })}
             />
             <span className="muted">
-              0 为自动：当日供需齐全用 12 个月，否则用 3
-              个月历史信息回退；手工填写最少 1 个月。
+              0 自动：当日供需核验通过用 12 个月，历史回退用 6 个月。
             </span>
           </div>
           <div className="form-row">

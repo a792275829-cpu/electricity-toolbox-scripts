@@ -52,6 +52,7 @@ class ProductionForecastTests(unittest.TestCase):
             self.assertEqual('当日供需_12月',summary['strategy'])
             self.assertEqual(12,summary['training_months'])
             self.assertEqual(.75,summary['model_weight'])
+            self.assertEqual(0.,summary['recursive_weekly_reference_weight'])
             self.assertIsNone(summary['fallback_reason'])
             self.assertFalse(summary['historical_availability_verified'])
             self.assertEqual(receipt['cutoff'],summary['snapshot_cutoff'])
@@ -95,6 +96,38 @@ class ProductionForecastTests(unittest.TestCase):
             summary = self.run_forecast(frame,folder,use_future_inputs=False)
             fetch.assert_not_called()
         self.assertEqual(.5,summary['model_weight'])
+
+    def test_multi_day_uses_weekly_reference_for_each_mode(self):
+        frame, snap, receipt = self.sample()
+        for options, weight in [
+            (dict(future_snapshot=snap, snapshot_receipt=receipt), .125),
+            (dict(use_future_inputs=False), .125),
+            (dict(use_future_inputs=False, blend_weight=.5), 0.),
+        ]:
+            with self.subTest(options=list(options)), tempfile.TemporaryDirectory() as folder:
+                summary = self.run_forecast(frame, folder, forecast_days=2, **options)
+                self.assertEqual(weight, summary['recursive_weekly_reference_weight'])
+                self.assertEqual(2, len(summary['target_dates']))
+
+    def test_weekly_reference_reuses_only_the_observed_week_and_skips_missing_price(self):
+        from train_d1_forecast import _recursive_prediction
+
+        days = list(pd.date_range('2026-11-05', periods=9))
+        dates = pd.date_range('2026-10-29', periods=16)
+        target = '全省日前平均电价'
+        frame = pd.DataFrame({
+            '日期': dates, '时刻': '00:00',
+            target: [100., 180., np.nan, 100., 100., 100., 100.] + [np.nan] * len(days),
+        })
+        identity = frame[['日期', '时刻']]
+        features = pd.DataFrame({'price_lag_1d': 100.}, index=frame.index)
+        with mock.patch('train_d1_forecast.build_features', return_value=(features, frame[target], identity)), mock.patch(
+            'train_d1_forecast.predict_model', return_value=np.array([100.])
+        ):
+            result = _recursive_prediction(frame, object(), .75, days, weekly_reference_weight=.25)
+        prices = result['预测日前电价'].to_numpy()
+        np.testing.assert_array_equal(prices[[0, 1, 2, 8]], [100., 120., 100., 120.])
+        self.assertTrue(frame.loc[frame['日期'].isin(days), target].isna().all())
 
     def test_snapshot_requires_publications_for_every_field_and_canonical_slots(self):
         from gd_price_forecast.future_inputs import validate_forecast_snapshot

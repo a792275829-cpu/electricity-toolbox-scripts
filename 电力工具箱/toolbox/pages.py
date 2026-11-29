@@ -971,7 +971,7 @@ class GuangdongPricePage(ToolPage):
         ).grid(row=3, column=1, sticky="w", pady=3)
         ttk.Label(
             prediction,
-            text="0 为自动：当日供需齐全用 12 个月，否则用 3 个月历史信息回退；手工填写最少 1 个月。",
+            text="0 自动：当日供需核验通过用 12 个月，历史回退用 6 个月。",
             style="Muted.TLabel",
         ).grid(row=3, column=2, columnspan=3, sticky="w", padx=(8, 0), pady=3)
         ttk.Label(prediction, text="预测天数").grid(

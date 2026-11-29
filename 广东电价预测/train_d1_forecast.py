@@ -118,11 +118,20 @@ def _recursive_prediction(
     prediction_dates: list[pd.Timestamp] | None = None,
     feature_options: dict[str, Any] | None = None,
     prepared_features: tuple[pd.DataFrame, pd.DataFrame] | None = None,
+    *,
+    weekly_reference_weight: float = 0.,
 ) -> pd.DataFrame:
     working = frame.copy()
     dates = prediction_dates or sorted(
         working.loc[working[TARGET].isna(), "日期"].unique()
     )
+    weekly_reference = None
+    if weekly_reference_weight and len(dates) > 1:
+        first_day = dates[0]
+        week_start = first_day - pd.Timedelta(days=7)
+        # Freeze the observed week before writing any recursive predictions.
+        historical_week = frame.loc[frame["日期"].between(week_start, first_day, inclusive="left")]
+        weekly_reference = historical_week.pivot(index="日期", columns="时刻", values=TARGET)
     outputs = []
     for day in dates:
         if len(dates) == 1 and prepared_features is not None:
@@ -133,6 +142,15 @@ def _recursive_prediction(
         model_prediction = predict_model(model, X.loc[rows])
         baseline = X.loc[rows, "price_lag_1d"].to_numpy(dtype=float)
         blended = np.where(np.isfinite(baseline), blend_weight * model_prediction + (1 - blend_weight) * baseline, model_prediction)
+        if weekly_reference is not None and day != first_day:
+            reference_day = week_start + pd.Timedelta(days=(day - week_start).days % 7)
+            slots = identity.loc[rows, "时刻"]
+            reference = weekly_reference.reindex(index=[reference_day], columns=slots).iloc[0].to_numpy(dtype=float)
+            blended = np.where(
+                np.isfinite(reference),
+                (1 - weekly_reference_weight) * blended + weekly_reference_weight * reference,
+                blended,
+            )
         working.loc[working["日期"].eq(day), TARGET] = blended
         part = identity.loc[rows].copy()
         part["模型预测"] = model_prediction
@@ -203,6 +221,7 @@ def run_pipeline(
         default_months, default_weight = 6, .5
     months = default_months if training_months in (None, 0) else training_months
     weight = default_weight if blend_weight is None else blend_weight
+    weekly_reference_weight = .125 if forecast_days > 1 and blend_weight is None else 0.
     if months <= 0:
         raise ValueError('训练窗口月数必须大于0，或用0自动选择')
     if not 0 <= weight <= 1:
@@ -217,6 +236,8 @@ def run_pipeline(
         print(f'历史信息回退原因：{fallback_reason}', flush=True)
     if forecast_days > 1:
         print('多日预测：D+2 起无已发布供需，供需特征由模型填补，误差随天数放大', flush=True)
+        if weekly_reference_weight:
+            print(f'D+2 起结合最近一周已知的同星期同刻电价，权重={weekly_reference_weight:.1%}', flush=True)
     X_all, y_all, identity_all = build_features(frame, **feature_options)
     labeled = y_all.notna()
     X = X_all.loc[labeled].reset_index(drop=True)
@@ -246,7 +267,7 @@ def run_pipeline(
     final_model = fit_model(X.iloc[final_train], y.iloc[final_train], best_config)
     future = _recursive_prediction(
         frame, final_model, weight, prediction_dates=prediction_dates, feature_options=feature_options,
-        prepared_features=(X_all, identity_all),
+        prepared_features=(X_all, identity_all), weekly_reference_weight=weekly_reference_weight,
     )
     expected_points = 96 * forecast_days
     if len(future) != expected_points or not np.isfinite(future['预测日前电价']).all():
@@ -258,6 +279,7 @@ def run_pipeline(
         'strategy': strategy,
         'training_months': months,
         'model_weight': weight,
+        'recursive_weekly_reference_weight': weekly_reference_weight,
         'model_config': best_config,
         'as_of': str(data_end.date()),
         'target_date': str(target_day.date()),
