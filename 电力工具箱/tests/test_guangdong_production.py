@@ -51,7 +51,7 @@ class ProductionForecastTests(unittest.TestCase):
             summary = self.run_forecast(frame,folder,future_snapshot=snap,snapshot_receipt=receipt)
             self.assertEqual('当日供需_12月',summary['strategy'])
             self.assertEqual(12,summary['training_months'])
-            self.assertEqual(1.,summary['model_weight'])
+            self.assertEqual(.75,summary['model_weight'])
             self.assertIsNone(summary['fallback_reason'])
             self.assertFalse(summary['historical_availability_verified'])
             self.assertEqual(receipt['cutoff'],summary['snapshot_cutoff'])
@@ -73,8 +73,8 @@ class ProductionForecastTests(unittest.TestCase):
         snap.loc[snap.index[0],'日前统调负荷(MW)'] = np.nan
         with tempfile.TemporaryDirectory() as folder:
             summary = self.run_forecast(frame,folder,future_snapshot=snap,snapshot_receipt=receipt)
-        self.assertEqual(3,summary['training_months'])
-        self.assertEqual(.25,summary['model_weight'])
+        self.assertEqual(6,summary['training_months'])
+        self.assertEqual(.5,summary['model_weight'])
         self.assertIn('非有限值',summary['fallback_reason'])
         self.assertIsNone(summary['snapshot_cutoff'])
 
@@ -86,7 +86,7 @@ class ProductionForecastTests(unittest.TestCase):
             summary = self.run_forecast(frame,folder)
             fetch.assert_called_once()
             self.assertTrue((Path(folder)/'D+1日前电价.xlsx').is_file())
-        self.assertEqual(.25,summary['model_weight'])
+        self.assertEqual(.5,summary['model_weight'])
         self.assertEqual('TimeoutError',summary['snapshot_error_type'])
 
     def test_historical_only_never_calls_remote_api(self):
@@ -94,7 +94,7 @@ class ProductionForecastTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, mock.patch('train_d1_forecast.fetch_forecast_snapshot') as fetch:
             summary = self.run_forecast(frame,folder,use_future_inputs=False)
             fetch.assert_not_called()
-        self.assertEqual(.25,summary['model_weight'])
+        self.assertEqual(.5,summary['model_weight'])
 
     def test_snapshot_requires_publications_for_every_field_and_canonical_slots(self):
         from gd_price_forecast.future_inputs import validate_forecast_snapshot

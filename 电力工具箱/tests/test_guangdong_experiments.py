@@ -66,15 +66,31 @@ class ForecastExperimentTests(unittest.TestCase):
         from gd_price_forecast.features import build_features
         from train_d1_forecast import append_prediction_days
         f=append_prediction_days(self.sample(),1)
-        X,_,i=build_features(f,exogenous_mode='lagged',holidays=True,supply=True)
+        X,_,i=build_features(f,exogenous_mode='lagged',holidays=True,supply=True,daily_context=True)
         future=i['日期'].eq(i['日期'].max())
         self.assertTrue(X.loc[future,'日前统调负荷(MW)__lag_1d'].notna().all())
         self.assertTrue(X.loc[future,'风光出力合计参考MW__lag_1d'].eq(3000).all())
+        self.assertTrue(X.loc[future,'price_lag_2d_mean'].eq(9).all())
         # Changing the unknown target day's exogenous fields cannot alter any
         # target-day features used by the historical-only route.
         f.loc[future,'日前统调负荷(MW)']=9e9
-        altered,_,_=build_features(f,exogenous_mode='lagged',holidays=True,supply=True)
+        f.loc[future,'全省日前平均电价']=9e9
+        altered,_,_=build_features(f,exogenous_mode='lagged',holidays=True,supply=True,daily_context=True)
         pd.testing.assert_frame_equal(X.loc[future],altered.loc[future])
+
+    def test_published_context_uses_only_the_current_and_previous_supply_curves(self):
+        from gd_price_forecast.features import build_features
+        f = self.sample()
+        options = dict(exogenous_mode='published', supply=True, daily_context=True)
+        X, _, identity = build_features(f, **options)
+        day = identity['日期'].eq('2026-09-09')
+        self.assertTrue(X.loc[day, '日前统调负荷(MW)_全日均值'].eq(100009).all())
+        self.assertTrue(X.loc[day, '日前统调负荷(MW)_较昨日'].eq(1).all())
+        later = f['日期'].ge('2026-09-09')
+        f.loc[later, '全省日前平均电价'] = 9e9
+        f.loc[f['日期'].gt('2026-09-09'), '日前统调负荷(MW)'] = 9e9
+        altered, _, _ = build_features(f, **options)
+        pd.testing.assert_frame_equal(X.loc[day], altered.loc[day])
 
     def test_operational_feature_schema_excludes_actual_and_target_proxies(self):
         from gd_price_forecast.features import build_features

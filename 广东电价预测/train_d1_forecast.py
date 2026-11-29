@@ -196,11 +196,11 @@ def run_pipeline(
     published = verified_snapshot is not None
     if published:
         frame = attach_forecast_snapshot(frame, verified_snapshot, target_day)
-        feature_options = dict(exogenous_mode='published', holidays=True, supply=True)
-        default_months, default_weight = 12, 1.0
+        feature_options = dict(exogenous_mode='published', holidays=True, supply=True, daily_context=True)
+        default_months, default_weight = 12, .75
     else:
-        feature_options = dict(exogenous_mode='lagged')
-        default_months, default_weight = 3, .25
+        feature_options = dict(exogenous_mode='lagged', holidays=True, supply=True, daily_context=True)
+        default_months, default_weight = 6, .5
     months = default_months if training_months in (None, 0) else training_months
     weight = default_weight if blend_weight is None else blend_weight
     if months <= 0:
@@ -267,7 +267,7 @@ def run_pipeline(
         'holdout_end': str(identity.iloc[holdout]['日期'].max().date()),
         'holdout_points': len(holdout),
         'historical_availability_verified': False,
-        'mae_scope': '当日供需条件回测，历史发布时间未归档' if published else '历史信息回测，历史供需可能含修订',
+        'mae_scope': 'D+1当日供需条件回测，历史发布时间未归档' if published else 'D+1历史信息回测，历史供需可能含修订',
         'snapshot_cutoff': snapshot_receipt['cutoff'] if published else None,
         'snapshot_publications': snapshot_receipt['publications'] if published else [],
         'fallback_reason': None if published else fallback_reason,
@@ -289,7 +289,7 @@ def main() -> None:
     parser.add_argument('--update-master', action='store_true', help='预测前按运行日补齐并截断当前总表')
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--forecast-days", type=int, choices=range(1, MAX_FORECAST_DAYS + 1), default=1, help="预测天数：1 输出 D+1，15 输出 D+1 至 D+15")
-    parser.add_argument("--training-months", type=int, default=0, help='0自动选择：当日供需12个月，历史回退3个月；手动指定最少1个月，最多24个月')
+    parser.add_argument("--training-months", type=int, default=0, help='0自动选择：当日供需12个月，历史回退6个月；手动指定最少1个月，最多24个月')
     parser.add_argument('--as-of', help='预测基准日D，默认上海时区当天；从 D+1 起按预测天数递推')
     parser.add_argument('--compare-algorithms', action='store_true', help='执行开发期选型、独立留出期及区间实验')
     parser.add_argument('--fetch-future-inputs', action='store_true', help='实验时抓取并核验D+1供需曲线发布时间')

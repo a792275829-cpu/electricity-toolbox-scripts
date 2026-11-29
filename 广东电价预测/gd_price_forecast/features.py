@@ -28,6 +28,7 @@ def _date_lag(values, dates, slots, days):
 def build_features(
     frame: pd.DataFrame, target: str = TARGET, *, exogenous_mode: str = "legacy",
     holidays: bool = False, supply: bool = False, weather: bool = False,
+    daily_context: bool = False,
 ) -> tuple[pd.DataFrame, pd.Series, pd.DataFrame]:
     ordered = frame.sort_values(["日期", "时刻"]).reset_index(drop=True).copy()
     ordered["日期"] = pd.to_datetime(ordered["日期"]).dt.normalize()
@@ -143,4 +144,26 @@ def build_features(
 
     if extra:
         X = pd.concat([X, pd.DataFrame(extra, index=X.index)], axis=1)
+    if daily_context:
+        context = {}
+        if exogenous_mode == "published":
+            # The whole D+1 curve is available together after snapshot validation.
+            for name in (
+                "日前统调负荷(MW)", "日前风电出力(MW)", "日前光伏出力(MW)",
+                "日前B类竞价空间(MW)", "负荷扣风光参考MW",
+            ):
+                if name not in X:
+                    continue
+                values = X[name]
+                daily = values.groupby(ordered["日期"])
+                context[f"{name}_全日均值"] = daily.transform("mean")
+                context[f"{name}_全日峰值"] = daily.transform("max")
+                context[f"{name}_较昨日"] = values - lag(values, 1)
+        elif exogenous_mode == "lagged":
+            for name in ("price_lag_1d", "price_lag_2d", "price_lag_7d"):
+                daily = X[name].groupby(ordered["日期"])
+                for stat in ("mean", "max", "min"):
+                    context[f"{name}_{stat}"] = daily.transform(stat)
+            context["price_lag_1d_minus_2d"] = X["price_lag_1d"] - X["price_lag_2d"]
+        X = pd.concat([X, pd.DataFrame(context, index=X.index)], axis=1)
     return X.replace([np.inf, -np.inf], np.nan), y, identity
