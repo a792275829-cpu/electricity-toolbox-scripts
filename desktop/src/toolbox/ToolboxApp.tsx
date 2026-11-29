@@ -438,7 +438,7 @@ function LogConsole({
     <div
       className={`task-console ${tool.id === "wps-writer" ? "wps-log" : ""}`}
     >
-      {tool.id !== "wps-writer" && (
+      {(tool.id !== "wps-writer" || busy || status) && (
         <>
           <div className="cancel-line">
             {busy && <progress aria-label="任务进度" />}
@@ -460,7 +460,6 @@ function LogConsole({
         <span>运行日志</span>
         <span className="toolbar-spacer" />
         <Button
-          primary
           run={() => {
             const errors = contents
               .split("\n")
@@ -544,7 +543,9 @@ export function ToolboxApp({
   hostError?: string;
 }) {
   const [boot, setBoot] = useState<Bootstrap | null>(null);
-  const [current, setCurrent] = useState(sample ? "online-energy" : "wps-writer");
+  const [current, setCurrent] = useState(
+    sample ? "online-energy" : "wps-writer",
+  );
   const [forms, setForms] = useState<Record<string, Values>>({});
   const formsRef = useRef(forms);
   formsRef.current = forms;
@@ -554,7 +555,20 @@ export function ToolboxApp({
   const [logs, setLogs] = useState<Record<string, string>>({});
   const [statuses, setStatuses] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<Record<string, boolean>>({});
-  const [rail, setRail] = useState(true);
+  const [narrow, setNarrow] = useState(
+    () => window.matchMedia("(max-width: 1250px)").matches,
+  );
+  const [railOverride, setRailOverride] = useState<boolean | null>(null);
+  const rail = railOverride ?? !narrow;
+  useEffect(() => {
+    const breakpoint = window.matchMedia("(max-width: 1250px)");
+    const resize = (event: MediaQueryListEvent) => {
+      setNarrow(event.matches);
+      setRailOverride(null);
+    };
+    breakpoint.addEventListener("change", resize);
+    return () => breakpoint.removeEventListener("change", resize);
+  }, []);
   const [selectedTask, setSelectedTask] = useState("");
   const wpsSave = useRef(Promise.resolve());
   const [wps, setWps] = useState<Values | null>(null);
@@ -743,8 +757,10 @@ export function ToolboxApp({
         values: accepted,
       })) &&
       !(await flush.current(true))
-    )
-      throw new Error("账号尚未保存，请完成右侧账号输入。");
+    ) {
+      setRailOverride(true);
+      throw new Error("账号尚未保存，请在辅助面板填写账号和密码。");
+    }
     setPending((previous) => ({ ...previous, [toolId]: true }));
     try {
       const prepared = await call<any>("prepare_task", {
@@ -1007,6 +1023,9 @@ export function ToolboxApp({
   const active = tasks.find(
     (task) => task.tool_id === current && !terminal(task),
   );
+  const recentTask = tasks
+    .filter((task) => task.tool_id === current && terminal(task))
+    .at(-1);
   const busy =
     !!active ||
     !!pending[current] ||
@@ -1107,6 +1126,7 @@ export function ToolboxApp({
           wps && (
             <WpsEditor
               config={wps}
+              busy={busy}
               onConfig={async (config) => {
                 setWps(config);
                 const pending = wpsSave.current
@@ -1177,6 +1197,9 @@ export function ToolboxApp({
                   }),
                 );
             }}
+            results={
+              current === "online-energy" && <TaskResults task={recentTask} />
+            }
             reportDate={(path) => {
               void call<string>("ui.market.report_date", { path })
                 .then((day) =>
@@ -1196,12 +1219,8 @@ export function ToolboxApp({
             }}
           />
         )}
-        {current !== "report" && (
-          <TaskResults
-            task={tasks
-              .filter((task) => task.tool_id === current && terminal(task))
-              .at(-1)}
-          />
+        {current !== "report" && current !== "online-energy" && (
+          <TaskResults task={recentTask} />
         )}
         <LogConsole
           key={current}
@@ -1216,74 +1235,73 @@ export function ToolboxApp({
           }}
         />
       </main>
-      {rail && (
-        <aside className="toolbox-rail">
-          <section className="task-center">
-            <h2>任务中心</h2>
-            <p className="muted small">最近的运行记录</p>
-            <div
-              className="task-list"
-              role="listbox"
-              aria-label="最近的运行记录"
-            >
-              {!tasks.length ? (
-                <span className="empty-records">暂无运行记录</span>
-              ) : (
-                tasks.slice(-12).map((task) => (
-                  <button
-                    key={task.id}
-                    role="option"
-                    aria-selected={selectedTask === task.id}
-                    className={`${selectedTask === task.id ? "selected" : ""} ${task.state}`}
-                    onClick={() => setSelectedTask(task.id)}
-                  >
-                    {taskLabels[task.state]} · {task.name}
-                  </button>
-                ))
-              )}
-            </div>
-            <Button
-              className="quiet"
-              disabled={
-                !tasks.find(
-                  (task) =>
-                    task.id === selectedTask &&
-                    !terminal(task) &&
-                    task.cancellable,
-                )
-              }
-              run={() => {
-                void cancel(selectedTask);
-              }}
-            >
-              取消选中任务
-            </Button>
-          </section>
-          <Credentials
-            sample={sample}
-            loginAvailable={
-              current !== "wps-writer" &&
-              current !== "section-analysis" &&
-              tool.actions.some((item) => item.id === "login")
+      <aside id="toolbox-rail" className="toolbox-rail" hidden={!rail}>
+        <section className="task-center">
+          <h2>任务中心</h2>
+          <p className="muted small">最近的运行记录</p>
+          <div className="task-list" role="listbox" aria-label="最近的运行记录">
+            {!tasks.length ? (
+              <span className="empty-records">暂无运行记录</span>
+            ) : (
+              tasks.slice(-12).map((task) => (
+                <button
+                  key={task.id}
+                  role="option"
+                  aria-selected={selectedTask === task.id}
+                  className={`${selectedTask === task.id ? "selected" : ""} ${task.state}`}
+                  onClick={() => setSelectedTask(task.id)}
+                >
+                  {taskLabels[task.state]} · {task.name}
+                </button>
+              ))
+            )}
+          </div>
+          <Button
+            className="quiet"
+            disabled={
+              !tasks.find(
+                (task) =>
+                  task.id === selectedTask &&
+                  !terminal(task) &&
+                  task.cancellable,
+              )
             }
-            loginTask={tasks.filter((task) => task.tool_id === current).at(-1)}
-            register={(handler) => {
-              flush.current = handler;
+            run={() => {
+              void cancel(selectedTask);
             }}
-            login={() => {
-              void run("login");
-            }}
-          />
-          <Diagnostics navigation={navigation} />
-        </aside>
-      )}
+          >
+            取消选中任务
+          </Button>
+        </section>
+        <Credentials
+          sample={sample}
+          loginAvailable={
+            current !== "wps-writer" &&
+            current !== "section-analysis" &&
+            tool.actions.some((item) => item.id === "login")
+          }
+          loginTask={tasks.filter((task) => task.tool_id === current).at(-1)}
+          register={(handler) => {
+            flush.current = handler;
+          }}
+          login={() => {
+            void run("login");
+          }}
+        />
+        <Diagnostics navigation={navigation} />
+      </aside>
       <footer className="toolbox-status">
         <span>当前功能：{tool.name}</span>
         <span className="toolbar-spacer" />
         <span className="sample-indicator">
           {sample ? "离线样例" : "真实业务模式"}
         </span>
-        <Button className="quiet" run={() => setRail(!rail)}>
+        <Button
+          className="quiet"
+          aria-controls="toolbox-rail"
+          aria-expanded={rail}
+          run={() => setRailOverride(!rail)}
+        >
           {rail ? "收起辅助面板" : "展开辅助面板"}
         </Button>
         <button

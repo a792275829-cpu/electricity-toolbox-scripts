@@ -2,13 +2,16 @@
 .tb-modal,
 .tb-calendar {
   font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-  font-size: 11px;
-  color: #262626;
+  font-size: 13px;
+  color: #202c36;
   background: #fff;
-  --border: #e8e8e5;
-  --muted: #777772;
+  --border: #dce3e9;
+  --muted: #556572;
+  --accent: #214f70;
+  --selection: #e4eef5;
 }
 .toolbox-app {
+  position: relative;
   height: 100vh;
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr);
@@ -30,7 +33,7 @@
   line-height: 1.5;
 }
 .toolbox-sidebar {
-  background: #f7f7f5;
+  background: #f2f5f7;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -52,9 +55,9 @@
   flex: 1;
 }
 .toolbox-sidebar nav h2 {
-  font-size: 10px;
-  font-weight: 400;
-  color: #93938c;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
   padding: 12px 10px 4px;
   line-height: 18px;
 }
@@ -66,11 +69,11 @@
   border-radius: 8px;
   text-align: left;
   width: 100%;
-  height: 28px;
+  min-height: 28px;
   line-height: 16px;
   padding: 6px 10px;
   margin: 1px 0;
-  font-size: 11px;
+  font-size: 13px;
   font-family: inherit;
   cursor: pointer;
 }
@@ -78,8 +81,9 @@
   background: #eeeeea;
 }
 .toolbox-sidebar nav button.selected {
-  background: #e9e9e4;
-  color: #262626;
+  background: var(--selection);
+  color: var(--accent);
+  font-weight: 600;
 }
 .tool-page {
   min-width: 0;
@@ -90,8 +94,8 @@
   overflow: auto;
 }
 .tool-page > h1 {
-  font-size: 18px;
-  line-height: 25px;
+  font-size: 20px;
+  line-height: 28px;
   min-height: 25px;
   margin-bottom: 12px;
 }
@@ -110,8 +114,8 @@
 .tb-calendar input,
 .toolbox-rail input {
   font-family: inherit;
-  font-size: 11px;
-  color: #262626;
+  font-size: 13px;
+  color: #202c36;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: #fafaf8;
@@ -154,12 +158,12 @@
   background: #f5f5f2;
 }
 .tb-button.primary {
-  background: #292929;
+  background: var(--accent);
   color: #fff;
-  border-color: #292929;
+  border-color: var(--accent);
 }
 .tb-button.primary:hover {
-  background: #41413e;
+  background: #193c56;
 }
 .tb-button:disabled {
   color: #b5b5b0;
@@ -188,10 +192,10 @@
   line-height: 27px;
   font-weight: 500;
 }
-.toolbox-app :is(button, select, pre, a):focus-visible,
+.toolbox-app :is(button, select, pre, a, summary):focus-visible,
 .tb-modal :is(button, select, pre):focus-visible,
 .tb-calendar button:focus-visible {
-  outline: 2px solid #92928a;
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 .page-content {
@@ -215,10 +219,9 @@
   min-width: 0;
 }
 .frame-caption {
-  font-size: 10px;
-  line-height: 16px;
-  color: #777772;
-  height: 16px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--muted);
 }
 .frame-body {
   border: 1px solid #deded9;
@@ -323,7 +326,7 @@
   border-color: #92928a;
 }
 .tb-check.option:focus-within {
-  outline: 2px solid #92928a;
+  outline: 2px solid var(--accent);
 }
 .tb-segments {
   display: inline-flex;
@@ -361,7 +364,7 @@
   cursor: default;
 }
 .tb-segments label:focus-within {
-  outline: 2px solid #92928a;
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .tb-dates {
@@ -513,7 +516,7 @@
   user-select: text;
 }
 .wps-log .log-text {
-  height: 90px;
+  height: 64px;
 }
 .wps-log {
   margin: 10px 10px 0;
@@ -523,6 +526,9 @@
   overflow: auto;
   display: flex;
   flex-direction: column;
+}
+.toolbox-rail[hidden] {
+  display: none;
 }
 .toolbox-rail h2 {
   font-size: 12px;
@@ -772,7 +778,7 @@
 }
 .wps-body {
   padding: 10px 10px 0;
-  min-height: 600px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -794,7 +800,7 @@
 .wps-configurations {
   display: flex;
   flex-direction: column;
-  min-height: 350px;
+  min-height: 230px;
   flex: 1;
 }
 .wps-configurations > .frame-body {
@@ -1016,8 +1022,18 @@
   overflow-wrap: anywhere;
 }
 @media (max-width: 1250px) {
+  .toolbox-app,
   .toolbox-app.with-rail {
-    grid-template-columns: 248px minmax(0, 1fr) 280px;
+    grid-template-columns: 228px minmax(0, 1fr);
+  }
+  .toolbox-rail {
+    position: absolute;
+    z-index: 2;
+    inset: 0 0 30px auto;
+    width: 280px;
+    background: #fff;
+    border-left: 1px solid var(--border);
+    box-shadow: -8px 0 24px #202c361a;
   }
   .tool-toolbar {
     flex-wrap: wrap;
@@ -1025,9 +1041,6 @@
   }
   .tool-page {
     overflow: auto;
-  }
-  .page-content {
-    min-width: 600px;
   }
   .toolbox-status {
     gap: 8px;
@@ -1048,4 +1061,112 @@
   overflow: auto;
   flex-shrink: 0;
   padding-top: 8px;
+}
+
+.page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 10px;
+}
+.tool-page[data-tool="online-energy"] .page-content {
+  flex: 0 0 auto;
+}
+.tool-page:is([data-tool="online-energy"], [data-tool="market-table"])
+  .log-text {
+  height: 68px;
+}
+.market-workbook > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.market-workbook-path {
+  margin-left: calc(var(--label-width) + 8px);
+}
+.market-workbook-path input {
+  width: 100%;
+  margin-top: 4px;
+}
+.market-mapping {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+}
+.market-mapping caption {
+  text-align: left;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.market-mapping :is(th, td) {
+  border-bottom: 1px solid var(--border);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.market-mapping th {
+  color: var(--muted);
+  background: #f2f5f7;
+}
+.market-mapping :is(th, td):is(:first-child, :last-child),
+.tool-page input[data-field$="_date"] {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.market-workbook-path summary,
+.wps-connection summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+.wps-connection summary > span {
+  margin-left: 8px;
+}
+.wps-configurations .table-toolbar,
+.wps-execution {
+  flex-wrap: wrap;
+}
+.wps-configurations .tb-tree {
+  min-width: 0;
+}
+.wps-configurations .tb-tree :is(th, td) {
+  font-size: 12px;
+  padding-inline: 10px;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+.wps-configurations .tb-tree th:nth-child(1) {
+  width: 32%;
+}
+.wps-configurations .tb-tree th:nth-child(2) {
+  width: auto;
+}
+.wps-configurations .tb-tree th:nth-child(3) {
+  width: 88px;
+}
+.wps-configurations .tb-tree tr.selected {
+  background: var(--selection);
+}
+.wps-execution > span:first-child {
+  flex: 1 1 250px;
+}
+.wps-execution > .toolbar-spacer {
+  display: none;
+}
+.wps-targets {
+  flex-shrink: 0;
+  max-height: 120px;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.wps-targets h3,
+.wps-targets ul {
+  margin: 0 0 4px;
+}
+.wps-targets ul {
+  padding-left: 22px;
 }

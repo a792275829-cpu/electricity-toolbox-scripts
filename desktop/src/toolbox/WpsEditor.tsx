@@ -478,8 +478,10 @@ export function WpsEditor({
   config,
   onConfig,
   execute,
+  busy = false,
 }: {
   config: Values;
+  busy?: boolean;
   onConfig: (value: Values) => Promise<void>;
   execute: (action: string, values: Values) => Promise<any>;
 }) {
@@ -495,6 +497,12 @@ export function WpsEditor({
   configRef.current = config;
   const editIndex = useRef(-1);
   const configs: Values[] = config.configs ?? [];
+  const selection = selected.map((index) => configs[index]).filter(Boolean);
+  const target = (row: Values) =>
+    row.target_doc_title ||
+    config.document_titles?.[row.kdocs_url] ||
+    row.kdocs_url ||
+    "未设置目标";
   const persist = (patch: Values) => {
     const value = { ...configRef.current, ...patch };
     configRef.current = value;
@@ -565,72 +573,66 @@ export function WpsEditor({
   }
   return (
     <div className="wps-body">
-      <Frame title="浏览器连接">
-        <div className="form-row">
-          <label>连接方式</label>
-          <Segments
-            field="browser_mode"
-            choices={[
-              ["managed_cdp", "WPS 专用浏览器（推荐）"],
-              ["cdp", "连接已打开的浏览器"],
-            ]}
-            value={config.browser_mode}
-            onChange={(browser_mode) => {
-              void persist({ browser_mode });
-              setLogin({ state: "unknown", message: "尚未检查" });
-            }}
-          />
-        </div>
-        <div className="form-row">
-          <label>浏览器连接地址</label>
-          <TextField
-            field="cdp_url"
-            label="浏览器连接地址"
-            value={config.cdp_url}
-            onChange={(cdp_url) => {
-              void persist({ cdp_url });
-            }}
-          />
-        </div>
-        <div className="form-row browser-actions">
-          <label />
-          <Button
-            id="wps-writer-action-login"
-            data-action="login"
-            run={() => {
-              void status("login");
-            }}
-          >
-            登录 WPS
-          </Button>
-          <Button
-            id="wps-writer-action-status"
-            data-action="status"
-            run={() => {
-              void status("status");
-            }}
-          >
-            刷新登录状态
-          </Button>
-          <span className="muted">{browserStatus}</span>
-        </div>
-        <div className="form-row short">
-          <label>WPS 登录状态</label>
-          <span
-            role="status"
-            style={{
-              color:
-                login.state === "logged_in"
-                  ? "#15803d"
-                  : login.state === "logged_out"
-                    ? "#b45309"
-                    : "#666666",
-            }}
-          >
+      <details className="wps-connection">
+        <summary>
+          浏览器连接{" "}
+          <span className="muted" role="status">
             {login.message}
           </span>
-        </div>
-      </Frame>
+        </summary>
+        <Frame>
+          <div className="form-row">
+            <label>连接方式</label>
+            <Segments
+              field="browser_mode"
+              choices={[
+                ["managed_cdp", "WPS 专用浏览器（推荐）"],
+                ["cdp", "连接已打开的浏览器"],
+              ]}
+              value={config.browser_mode}
+              onChange={(browser_mode) => {
+                void persist({ browser_mode });
+                setLogin({ state: "unknown", message: "尚未检查" });
+              }}
+            />
+          </div>
+          <div className="form-row">
+            <label>浏览器连接地址</label>
+            <TextField
+              field="cdp_url"
+              label="浏览器连接地址"
+              value={config.cdp_url}
+              onChange={(cdp_url) => {
+                void persist({ cdp_url });
+              }}
+            />
+          </div>
+          <div className="form-row browser-actions">
+            <label />
+            <Button
+              id="wps-writer-action-login"
+              data-action="login"
+              disabled={busy}
+              run={() => {
+                void status("login");
+              }}
+            >
+              登录 WPS
+            </Button>
+            <Button
+              id="wps-writer-action-status"
+              data-action="status"
+              disabled={busy}
+              run={() => {
+                void status("status");
+              }}
+            >
+              刷新登录状态
+            </Button>
+            <span className="muted">{browserStatus}</span>
+          </div>
+        </Frame>
+      </details>
       <Frame title="写入配置" className="wps-configurations">
         <div className="table-toolbar">
           <Button run={() => edit(-1)}>添加配置</Button>
@@ -731,27 +733,12 @@ export function WpsEditor({
           </Button>
         </div>
         <DataTable
-          headings={[
-            "配置名称",
-            "数据来源",
-            "来源文件或链接",
-            "目标表格链接",
-            "区域数量",
-            "首个写入区域",
-          ]}
-          rows={configs.map((row) => {
-            const first = row.regions[0];
-            return [
-              row.name,
-              row.source_type === "kdocs" ? "金山文档" : "本地表格",
-              row.source_type === "kdocs" ? row.source_url : row.local_file,
-              row.kdocs_url,
-              row.regions.length,
-              first
-                ? `${first.source_sheet}!${first.source_start}:${first.source_end} -> ${first.target_sheet}!${first.target_start}:${first.target_end}`
-                : "",
-            ];
-          })}
+          headings={["配置名称", "目标表格", "区域数量"]}
+          rows={configs.map((row) => [
+            row.name,
+            target(row),
+            row.regions.length,
+          ])}
           selected={selected}
           onSelect={setSelected}
           onEdit={() => {
@@ -760,14 +747,15 @@ export function WpsEditor({
         />
         <div className="wps-execution">
           <span className="muted">
-            {selected.length
-              ? `已选择 ${selected.length} 个配置，共 ${selected.reduce((sum, index) => sum + (configs[index]?.regions.length ?? 0), 0)} 个写入区域。`
+            {selection.length
+              ? `已选择 ${selection.length} 个配置，共 ${selection.reduce((sum, row) => sum + row.regions.length, 0)} 个写入区域。写入会覆盖目标区域的已有数据和公式。`
               : "请先选择配置，再预览或写入。"}
           </span>
           <span className="toolbar-spacer" />
           <Button
             id="wps-writer-action-preview"
             data-action="preview"
+            disabled={busy || !selection.length}
             run={() => {
               void apply(true);
             }}
@@ -777,6 +765,7 @@ export function WpsEditor({
           <Button
             id="wps-writer-action-run"
             data-action="run"
+            disabled={busy || !selection.length}
             primary
             run={() => {
               void apply();
@@ -785,6 +774,24 @@ export function WpsEditor({
             开始写入
           </Button>
         </div>
+        {!!selection.length && (
+          <section className="wps-targets" aria-label="本次写入范围">
+            {selection.map((row, index) => (
+              <div key={selected[index]}>
+                <h3>{row.name}</h3>
+                <p title={row.kdocs_url}>{target(row)}</p>
+                <ul>
+                  {row.regions.map((region: Values, regionIndex: number) => (
+                    <li key={regionIndex}>
+                      {region.target_sheet}!{region.target_start}:
+                      {region.target_end}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </section>
+        )}
       </Frame>
       {editing && (
         <DocumentEditor

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { message } from "@tauri-apps/plugin-dialog";
 import { call } from "../api";
-import { useEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import {
   Button,
   Check,
@@ -62,17 +62,43 @@ export const notes: Record<string, string> = {
   "daily-pdf-parser":
     "容量按图像估算，细小分段可能有误差。\nPDF → 现货交易日报；Excel → 报价容量数据，均按 PDF 报告日期匹配。",
 };
-const mappings = [
-  "现货运行日报 > 市场负荷信息 > 日前：来源日期为基准日期 D；写入 2026年市场情况 工作表对应日期行 B:U。",
-  "现货运行日报 > 日前市场 > 发电侧申报均价起 12 项：来源日期为基准日期 D-1；写入 2026年市场情况 工作表对应日期行 V:AG。",
-  "现货运行日报 > 市场负荷信息 > 实际：来源日期为基准日期 D-2；写入 2026年市场情况 工作表对应日期行 AH:BA。",
-  "现货运行日报 > 实时市场 > 发电侧成交电量、发电侧加权均价、燃煤平均成交电价、燃气平均成交电价：来源日期为基准日期 D-2；写入 2026年市场情况 工作表对应日期行 BB:BE。",
-  "现货运行日报 > 发电侧结算 > 12 项：来源日期为基准日期 D-6；写入 2026年市场情况 工作表对应日期行 BF:BQ。",
-  "现货运行日报 > 用电侧结算 > 7 项：来源日期为基准日期 D-6；写入 2026年市场情况 工作表对应日期行 BR:BX。",
-  "现货基础信息报送 > 机组成本信息 > 单位变动成本对应电价：来源日期为基准日期 D；写入 2026年运行方式及成本 工作表对应日期行 N:X。",
-  "省内现货交易 > 市场行情看板 > 在线机组数、省内机组预测检修容量：来源日期为基准日期 D；写入 2026年运行方式及成本 工作表对应日期行 AA、AE。",
-  "公有数据管理 > 现货分时分类型出清电量 > 日前：燃煤取 23:00 开机台数，燃气取全天开机台数最大值；来源日期为基准日期 D；写入 2026年运行方式及成本 工作表对应日期行 AB:AC。",
-  "2026年运行方式及成本 > 机组运行方式：来源日期为基准日期 D-1；复制 B:M 到基准日期 D 对应日期行 B:M。",
+const marketMappings = [
+  {
+    sheet: "2026年市场情况",
+    rows: [
+      ["D", "现货运行日报 / 市场负荷信息 / 日前", "B:U"],
+      ["D-1", "现货运行日报 / 日前市场 / 发电侧申报均价起 12 项", "V:AG"],
+      ["D-2", "现货运行日报 / 市场负荷信息 / 实际", "AH:BA"],
+      [
+        "D-2",
+        "现货运行日报 / 实时市场 / 发电侧成交电量、发电侧加权均价、燃煤平均成交电价、燃气平均成交电价",
+        "BB:BE",
+      ],
+      ["D-6", "现货运行日报 / 发电侧结算 / 12 项", "BF:BQ"],
+      ["D-6", "现货运行日报 / 用电侧结算 / 7 项", "BR:BX"],
+    ],
+  },
+  {
+    sheet: "2026年运行方式及成本",
+    rows: [
+      ["D", "现货基础信息报送 / 机组成本信息 / 单位变动成本对应电价", "N:X"],
+      [
+        "D",
+        "省内现货交易 / 市场行情看板 / 在线机组数、省内机组预测检修容量",
+        "AA、AE",
+      ],
+      [
+        "D",
+        "公有数据管理 / 现货分时分类型出清电量 / 日前：燃煤取 23:00 开机台数，燃气取全天开机台数最大值",
+        "AB:AC",
+      ],
+      [
+        "D-1",
+        "2026年运行方式及成本 / 机组运行方式 / 从 D-1 复制 B:M 至 D",
+        "B:M",
+      ],
+    ],
+  },
 ];
 
 type Props = {
@@ -86,6 +112,7 @@ type Props = {
   manual: () => void;
   editor: () => void;
   reportDate: (path: string) => void;
+  results?: ReactNode;
 };
 export function PageForms(props: Props) {
   const {
@@ -330,41 +357,82 @@ export function PageForms(props: Props) {
   );
   let toolbar: any;
   let body: any;
-  if (id === "online-energy" || id === "wind-forecast") {
+  if (id === "online-energy") {
+    body = (
+      <>
+        <Frame title="导出设置">
+          {dates("导出日期")}
+          <div className="page-actions">
+            {businessAction("开始导出")}
+            {action("打开输出目录", openOutput)}
+          </div>
+        </Frame>
+        {props.results}
+      </>
+    );
+  } else if (id === "wind-forecast") {
     toolbar = (
       <>
-        {businessAction(id === "online-energy" ? "开始导出" : "生成截图")}
+        {businessAction("生成截图")}
         {action("打开输出目录", openOutput)}
       </>
     );
     body = (
-      <Frame
-        title={id === "online-energy" ? "导出设置" : "抓取设置"}
-        className="single-row"
-      >
-        {dates(
-          id === "online-energy" ? "导出日期" : "运行日期",
-          id === "wind-forecast" ? "run_date" : undefined,
-        )}
+      <Frame title="抓取设置" className="single-row">
+        {dates("运行日期", "run_date")}
       </Frame>
     );
   } else if (id === "market-table") {
-    toolbar = businessAction("开始更新");
+    const workbook = String(v.workbook ?? "");
     body = (
       <>
         <Frame title="更新设置">
           {dates("日前日期范围")}
-          {path("workbook", "市场 Excel")}
-          {options}
-        </Frame>
-        <Frame title="当前已实现映射" className="grow">
-          <div className="mapping-text" tabIndex={0}>
-            {mappings.map((line, n) => (
-              <div key={line}>
-                {n + 1}. {line}
-              </div>
-            ))}
+          <div className="form-row market-workbook">
+            <label htmlFor="field-workbook">市场 Excel</label>
+            <span title={workbook}>
+              {workbook.split(/[\\/]/).filter(Boolean).at(-1) || "未选择工作簿"}
+            </span>
+            <Button disabled={busy} run={() => void choose("workbook")}>
+              选择文件
+            </Button>
           </div>
+          <details className="market-workbook-path">
+            <summary>完整路径</summary>
+            <TextField
+              field="workbook"
+              label="市场 Excel"
+              value={workbook}
+              onChange={(value) => update({ workbook: value })}
+              disabled={busy}
+            />
+          </details>
+          {options}
+          <div className="page-actions">{businessAction("开始更新")}</div>
+        </Frame>
+        <Frame title="写入映射">
+          <p className="muted">D 为基准日期。数据写入工作表中对应日期的行。</p>
+          {marketMappings.map(({ sheet, rows }) => (
+            <table className="market-mapping" key={sheet}>
+              <caption>{sheet}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">来源日期</th>
+                  <th scope="col">来源与字段</th>
+                  <th scope="col">目标列</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(([date, source, columns]) => (
+                  <tr key={columns}>
+                    <td>{date}</td>
+                    <td>{source}</td>
+                    <td>{columns}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ))}
         </Frame>
       </>
     );
@@ -745,7 +813,7 @@ export function PageForms(props: Props) {
   }
   return (
     <>
-      <div className="tool-toolbar">{toolbar}</div>
+      {toolbar && <div className="tool-toolbar">{toolbar}</div>}
       <div
         className={`page-content ${id}`}
         style={
