@@ -359,6 +359,18 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
     body[data-theme="light"] .label-leader {{ stroke:#6f8799; opacity:.72; }}
     body[data-theme="light"] .blocked-label {{ fill:#991b1b; stroke:#fff7f7; }}
     .topology-timeline {{ flex-shrink:0; padding:6px 8px; border-top:1px solid var(--line); background:var(--panel); }}
+    .timeline-heading {{ display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:0 14px; }}
+    .timeline-heading p {{ margin:0; color:var(--muted); font-variant-numeric:tabular-nums; }}
+    .timeline-actions {{ display:flex; flex-wrap:wrap; gap:6px; }}
+    .timeline-actions button, .side-toggle {{
+      border:1px solid var(--line); border-radius:6px; background:var(--panel);
+      color:var(--blue); padding:4px 8px; min-height:28px; cursor:pointer;
+    }}
+    .timeline-actions button:focus-visible, .edge-timeline button:focus-visible, .side-toggle:focus-visible {{ outline:2px solid var(--blue); outline-offset:2px; }}
+    .timeline-actions button:disabled {{ opacity:.48; cursor:default; }}
+    .edge-timeline {{ display:flex; gap:6px; margin:0 14px 4px; height:6px; position:relative; background:var(--soft); border-radius:3px; }}
+    .edge-timeline button {{ position:absolute; top:0; height:100%; padding:0; border:0; background:#bf591e; border-radius:2px; cursor:pointer; }}
+    .edge-timeline button[aria-current=true] {{ background:#204c76; }}
     .topology-time-controls {{ display:flex; align-items:flex-start; gap:6px; }}
     .topology-timeline .time-slider {{ height:22px; }}
     .topology-timeline .time-slider-track {{ --time-row-top:22px; --time-label-size:10px; min-height:38px; }}
@@ -377,7 +389,18 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
       top:0;
       right:0;
     }}
-    .side > * {{ flex-shrink:0; }}
+    .side-content {{ display:flex; flex:1; flex-direction:column; min-height:0; }}
+    .side-content > * {{ flex-shrink:0; }}
+    .side-toggle {{ display:none; }}
+    .item-context {{ display:flex; gap:4px 9px; flex-wrap:wrap; margin-top:4px; color:var(--muted); font-size:11px; }}
+    .edge-evidence {{ display:grid; gap:7px; margin:9px 0 0; }}
+    .edge-evidence p {{ margin:0; overflow-wrap:anywhere; }}
+    .edge-evidence .edge-metrics {{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }}
+    .edge-metrics div {{ padding:6px; background:var(--soft); border-radius:6px; overflow-wrap:anywhere; }}
+    .edge-metrics strong {{ display:block; font-variant-numeric:tabular-nums; }}
+    .edge-evidence .edge-caption {{ color:var(--muted); font-size:11px; }}
+    .side #priceChart {{ max-height:200px; }}
+    .side .detail-divider {{ margin:10px 0; }}
     .side-header {{
       display: flex; align-items: center; justify-content: space-between; gap: 10px;
       margin-bottom: 12px;
@@ -494,7 +517,10 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
       svg {{ height: 62vh; min-height: 480px; }}
       #map {{ flex:none; height:auto; aspect-ratio:1500 / 1020; min-height:0; max-height:none; }}
       .map-shell {{ flex:none; min-height:0; }}
-      .section-list {{ max-height: 280px; }}
+      .section-list {{ max-height:280px; }}
+      .side-toggle {{ display:block; width:100%; text-align:left; }}
+      .side-content {{ margin-top:10px; }}
+      .side-toggle[aria-expanded=false] + .side-content {{ display:none; }}
     }}
     @media (max-width: 560px) {{
       .header-actions {{ display:contents; }}
@@ -558,22 +584,34 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
           </g>
         </svg>
 
-        <section class="topology-timeline" aria-label="24小时潮流方向时间轴">
+        <section class="topology-timeline" aria-label="24小时价差触发时间轴">
+          <div class="timeline-heading">
+            <p id="timelineSummary"></p>
+            <div class="timeline-actions">
+              <button id="timelinePeak" type="button">跳到触发高峰</button>
+              <button id="previousEvent" type="button" disabled>上一段</button>
+              <button id="nextEvent" type="button" disabled>下一段</button>
+            </div>
+          </div>
           <div class="topology-time-controls">
-            <div class="topology-time-track time-slider-track"><input id="topologyTime" type="range" min="0" max="95" step="1" value="0" aria-label="潮流时点，每格15分钟" class="time-slider">
+            <div class="topology-time-track time-slider-track"><input id="topologyTime" type="range" min="0" max="95" step="1" value="0" aria-label="价差复盘时点，每格15分钟" class="time-slider">
               <output class="time-slider-readout" id="topologyTimeLabel" for="topologyTime">00:00</output>
               <div class="topology-time-ticks time-slider-ticks" aria-hidden="true"><span data-index="0">00:00</span><span data-index="24">06:00</span><span data-index="48">12:00</span><span data-index="72">18:00</span><span data-index="95">23:45</span></div></div>
           </div>
+          <div id="edgeTimeline" class="edge-timeline" aria-label="所选线路触发时段" hidden></div>
         </section>
       </div>
     </main>
-    <aside class="side">
+    <aside class="side" aria-label="断面与详情">
+      <button id="sideToggle" class="side-toggle" type="button" aria-controls="sideContent" aria-expanded="false">展开断面与详情</button>
+      <div id="sideContent" class="side-content">
       <section id="selectionDetails" hidden aria-label="所选节点或线路电价">
       <p class="panel-title" id="detailTitle"></p>
       <div id="analysisControls" hidden>
         <button id="clearAnalysis" type="button">清空已选</button>
         <div id="analysisSelection" class="analysis-selection" aria-label="已选节点和线路"></div>
       </div>
+      <div id="edgeEvidence" class="edge-evidence" hidden></div>
       <div class="chart-wrap">
         <svg id="priceChart" viewBox="0 0 360 280" role="img" aria-label="所选节点24小时电价曲线"></svg>
       </div>
@@ -588,6 +626,7 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
         </select></div></div>
       <input class="search" id="sectionSearch" type="search" placeholder="搜索节点、片区或方向" aria-label="搜索断面">
       <div class="section-list" id="sectionList"></div>
+      </div>
     </aside>
   </div>
   <div id="analysisLegend" class="analysis-legend" role="tooltip" aria-label="对比曲线逐时电价" hidden></div>
@@ -695,6 +734,7 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
     let sectionEdges = DATA.edges.filter(d => d.is_section);
     const mapSvg = document.getElementById('map');
     const mapViewport = document.getElementById('mapViewport');
+    const edgeByName = new Map(DATA.edges.map(edge => [edge.edge, edge]));
     const edgeLines = new Map();
     const edgeHitLines = new Map();
     const sectionEdgeLines = new Map();
@@ -724,9 +764,10 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
     let nodePriceHover = null;
     const topologyTimes = Array.from({{length:96}}, (_, i) => `${{String(Math.floor(i / 4)).padStart(2,'0')}}:${{String(i % 4 * 15).padStart(2,'0')}}`);
     const topologyTimeIndices = topologyTimes.map(time => DATA.time_headers.indexOf(time));
-    // Sum price gaps of all sections actually triggered at each time, independent of the list filter.
+    // The overview counts each qualifying line once per slot, independent of the list search.
     const timelineCongestion = topologyTimeIndices.map(() => null);
     let timelineMax = 0;
+    let eventWindows = [], timelinePeakSlot = -1;
     refreshTimelineBand();
 
     function refreshTimelineBand() {{
@@ -743,7 +784,7 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
           return [a?.[index], b?.[index], a?.[index-1], b?.[index-1]].every(Number.isFinite);
         }});
         timelineCongestion[slot] = hasData
-          ? DATA.edges.reduce((sum, edge) => sum + (edge.congestion_by_time?.[topologyTimes[slot]] || 0), 0)
+          ? sectionEdges.filter(edge => Object.hasOwn(edge.congestion_by_time || {{}}, topologyTimes[slot])).length
           : null;
       }});
       timelineMax = Math.max(0, ...timelineCongestion.filter(Number.isFinite));
@@ -752,19 +793,60 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
         : `calc(9px + (100% - 18px) * ${{(index - .5) / 95}})`;
       const stops = timelineCongestion.flatMap((value, i) => {{
         const ratio = value === null ? null : (timelineMax ? value / timelineMax : 0);
-        const color = ratio === null ? '#cbd5e1' : `hsl(${{120 * (1 - ratio)}} 72% 42%)`;
+        const color = ratio === null ? '#cbd5e1' : ratio === 0 ? '#e7f1f3' : `hsl(26 74% ${{87 - ratio * 46}}%)`;
         return [`${{color}} ${{boundary(i)}}`, `${{color}} ${{boundary(i+1)}}`];
       }});
       document.getElementById('topologyTime').style.setProperty('--congestion-gradient', `linear-gradient(to right, ${{stops.join(',')}})`);
-      const strength = timelineCongestion[topologyTimeSlot];
-      document.getElementById('topologyTime').title = timelineStrengthTitle(topologyTimeSlot, strength);
+      timelinePeakSlot = timelineMax ? timelineCongestion.indexOf(timelineMax) : -1;
+      const peak = document.getElementById('timelinePeak');
+      peak.disabled = timelinePeakSlot < 0;
+      peak.textContent = timelinePeakSlot < 0 ? '跳到触发高峰' : `高峰 ${{topologyTimes[timelinePeakSlot]}} · ${{timelineMax}} 条`;
+      renderEdgeTimeline();
     }}
 
     function timelineStrengthTitle(slot, strength) {{
       const time = topologyTimes[slot];
       if (strength === null) return `${{time}}：数据不足`;
-      if (topologyTimeIndices[slot] === 0) return `${{time}}：起始时点，尚不判定涨跌（零触发）`;
-      return `${{time}}：触发断面价差合计 ${{strength.toFixed(2)}} 元/MWh`;
+      if (topologyTimeIndices[slot] === 0) return `${{time}} · 0 条线路触发（起始时点，零触发）`;
+      return `${{time}} · ${{strength}} 条线路触发`;
+    }}
+
+    function updateTimelineReadout() {{
+      const label = timelineStrengthTitle(topologyTimeSlot, timelineCongestion[topologyTimeSlot]);
+      document.getElementById('topologyTime').title = label;
+      document.getElementById('timelineSummary').textContent = label;
+      document.getElementById('previousEvent').disabled = !eventWindows.some(window => window.end < topologyTimeSlot);
+      document.getElementById('nextEvent').disabled = !eventWindows.some(window => window.start > topologyTimeSlot);
+      [...document.getElementById('edgeTimeline').children].forEach((button, i) => {{
+        const {{start, end}} = eventWindows[i];
+        button.setAttribute('aria-current', String(topologyTimeSlot >= start && topologyTimeSlot <= end));
+      }});
+      updateEdgeEvidence();
+    }}
+
+    function renderEdgeTimeline() {{
+      const strip = document.getElementById('edgeTimeline');
+      const edge = edgeByName.get(selectedEdgeName);
+      eventWindows = [];
+      if (edge?.is_section) topologyTimes.forEach((time, slot) => {{
+        if (!Object.hasOwn(edge.congestion_by_time || {{}}, time)) return;
+        const last = eventWindows.at(-1);
+        if (last?.end === slot - 1) last.end = slot;
+        else eventWindows.push({{start:slot, end:slot}});
+      }});
+      strip.replaceChildren();
+      strip.hidden = !eventWindows.length;
+      eventWindows.forEach(({{start, end}}) => {{
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.style.left = `${{start / 96 * 100}}%`;
+        button.style.width = `${{(end - start + 1) / 96 * 100}}%`;
+        button.title = start === end ? topologyTimes[start] : `${{topologyTimes[start]}}–${{topologyTimes[end]}}`;
+        button.setAttribute('aria-label', `跳到 ${{button.title}} 的触发时段`);
+        button.addEventListener('click', () => setTopologyTime(start, false));
+        strip.append(button);
+      }});
+      updateTimelineReadout();
     }}
 
     function clampView() {{
@@ -1445,9 +1527,13 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
       document.querySelectorAll('.node-group').forEach(element =>
         element.classList.remove('active', 'neighbor', 'context-dimmed')
       );
-      document.querySelectorAll('.section-item').forEach(item => item.classList.remove('active'));
+      document.querySelectorAll('.section-item').forEach(item => {{
+        item.classList.remove('active');
+        item.setAttribute('aria-pressed', 'false');
+      }});
       selectedEdgeName = '';
       selectedNodeName = '';
+      renderEdgeTimeline();
       detailsAnimation?.cancel();
       detailsAnimation = null;
       document.getElementById('selectionDetails').hidden = true;
@@ -1470,11 +1556,17 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
       nodeGroups.get(edge.b)?.classList.add('active');
       selectedEdgeName = edge.edge;
       selectedNodeName = '';
-      document.querySelectorAll('.section-item').forEach(item => item.classList.toggle('active', item.dataset.edge === edge.edge));
+      document.querySelectorAll('.section-item').forEach(item => {{
+        const active = item.dataset.edge === edge.edge;
+        item.classList.toggle('active', active);
+        item.setAttribute('aria-pressed', String(active));
+      }});
       const a = nodeByName.get(edge.a);
       const b = nodeByName.get(edge.b);
       document.getElementById('detailTitle').innerHTML = `<span style="color:#1261d1">${{escapeHtml(edge.a)}}</span>-<span style="color:#e02020">${{escapeHtml(edge.b)}}</span> <span class="pill">${{escapeHtml(edge.city_label || '未分类')}}</span>`;
       drawChart(a, b, edge);
+      setSideOpen(true);
+      renderEdgeTimeline();
     }}
 
     function selectNode(node, group) {{
@@ -1502,9 +1594,14 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
       }});
       selectedEdgeName = '';
       selectedNodeName = node.name;
-      document.querySelectorAll('.section-item').forEach(item => item.classList.remove('active'));
+      document.querySelectorAll('.section-item').forEach(item => {{
+        item.classList.remove('active');
+        item.setAttribute('aria-pressed', 'false');
+      }});
       document.getElementById('detailTitle').innerHTML = `<span style="color:#168ac0">${{escapeHtml(node.name)}}</span> <span class="pill">${{escapeHtml(node.city || '未分类')}}</span>`;
       drawNodeChart(node);
+      setSideOpen(true);
+      renderEdgeTimeline();
       if (window.innerWidth <= 920) document.getElementById('detailTitle').scrollIntoView({{ behavior:'smooth', block:'start' }});
     }}
 
@@ -1628,7 +1725,7 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
       analysisMode = !analysisMode;
       document.body.classList.toggle('analysis-mode', analysisMode);
       const details = document.getElementById('selectionDetails');
-      (analysisMode ? document.body : document.querySelector('.side')).prepend(details);
+      (analysisMode ? document.body : document.getElementById('sideContent')).prepend(details);
       const handle = document.getElementById('detailTitle');
       handle.tabIndex = analysisMode ? 0 : -1;
       handle.title = analysisMode ? '拖动移动曲线框；聚焦后用方向键移动' : '';
@@ -1691,6 +1788,52 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
 
     document.getElementById('clearAnalysis').addEventListener('click', () => clearSelection());
 
+    function setSideOpen(open) {{
+      const toggle = document.getElementById('sideToggle');
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.textContent = open ? '收起断面与详情' : '展开断面与详情';
+    }}
+    document.getElementById('sideToggle').addEventListener('click', event =>
+      setSideOpen(event.currentTarget.getAttribute('aria-expanded') === 'false'));
+    document.getElementById('timelinePeak').addEventListener('click', () => setTopologyTime(timelinePeakSlot, false));
+    document.getElementById('previousEvent').addEventListener('click', () => {{
+      const previous = eventWindows.findLast(window => window.end < topologyTimeSlot);
+      if (previous) setTopologyTime(previous.start, false);
+    }});
+    document.getElementById('nextEvent').addEventListener('click', () => {{
+      const next = eventWindows.find(window => window.start > topologyTimeSlot);
+      if (next) setTopologyTime(next.start, false);
+    }});
+
+    function updateEdgeEvidence() {{
+      const panel = document.getElementById('edgeEvidence');
+      const edge = edgeByName.get(selectedEdgeName);
+      panel.hidden = !edge;
+      if (!edge) return;
+      const time = topologyTimes[topologyTimeSlot], index = topologyTimeIndices[topologyTimeSlot];
+      const a = nodeByName.get(edge.a)?.prices[index], b = nodeByName.get(edge.b)?.prices[index];
+      const difference = Number.isFinite(a) && Number.isFinite(b) ? b - a : null;
+      const price = value => Number.isFinite(value) ? value.toFixed(2) : '—';
+      const longest = Math.max(0, ...eventWindows.map(window => window.end - window.start + 1));
+      const status = index === 0 && difference !== null ? '起始时点' : index <= 0 || ![a, b, nodeByName.get(edge.a)?.prices[index-1],
+        nodeByName.get(edge.b)?.prices[index-1]].every(Number.isFinite)
+        ? '缺少前后价格，无法判定' : Object.hasOwn(edge.congestion_by_time || {{}}, time) ? '触发' : '未触发';
+      panel.innerHTML = `<p><strong>${{time}} · ${{status}}</strong> <span class="edge-caption">元/MWh</span></p>
+        <div class="edge-metrics">
+          <div>A · ${{escapeHtml(edge.a)}}<strong>${{price(a)}}</strong></div>
+          <div>B · ${{escapeHtml(edge.b)}}<strong>${{price(b)}}</strong></div>
+          <div>B − A<strong>${{difference > 0 ? '+' : ''}}${{price(difference)}}</strong></div>
+        </div>
+        <p class="edge-caption">两端一涨一跌、绝对价差 &gt; ${{gapThresholdApplied}}，全天累计至少 ${{SECTION_MIN_INTERVALS}} 点。</p>
+        <p>${{longest ? `累计 ${{edge.intervals}} 点 · 最长连续 ${{longest}} 点` : '该线路未达到全天触发条件'}}</p>`;
+      if (edge.maintenance?.length) {{
+        const note = document.createElement('p');
+        note.className = 'edge-caption';
+        note.textContent = '匹配检修：' + edge.maintenance.map(record => `${{record.elementName}} · ${{record.startDate}} 起`).join('；');
+        panel.append(note);
+      }}
+    }}
+
     function renderSectionList() {{
       const query = document.getElementById('sectionSearch').value.trim().toLowerCase();
       const sort = document.getElementById('sectionSort').value;
@@ -1719,14 +1862,26 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
         button.type = 'button';
         button.className = `section-item${{(analysisMode ? analysisSelections.has('edge:' + edge.edge) : edge.edge === selectedEdgeName) ? ' active' : ''}}`;
         button.dataset.edge = edge.edge;
-        const metric = sort === 'gap' ? edge.max_abs_diff.toFixed(2) + ' 元/MWh'
-          : sort === 'duration' ? edge.intervals + ' 个时点' : '';
-        const metricLabel = sort === 'gap' ? '最大价差' : sort === 'duration' ? '累计时点' : '严重度';
-        button.innerHTML = `<div class="item-top"><span>${{escapeHtml(edge.edge)}}</span>${{metric ? `<span class="item-gap" title="${{metricLabel}}">${{metric}}</span>` : ''}}</div>`;
+        const windows = String(edge.windows || '').split(';').map(value => value.trim()).filter(Boolean);
+        const label = windows.slice(0,2).join('、') + (windows.length > 2 ? ` 等 ${{windows.length}} 段` : '');
+        button.title = windows.join('、');
+        button.innerHTML = `<div class="item-top"><span>${{escapeHtml(edge.edge)}}</span><span class="item-gap">峰值 ${{edge.max_abs_diff.toFixed(2)}} <small>元/MWh</small></span></div>
+          <div class="item-context"><span>${{escapeHtml(label)}}</span><span>${{edge.intervals}} 点</span>
+          ${{edge.maintenance?.length ? `<span>检修 ${{edge.maintenance.length}}</span>` : ''}}</div>`;
+        button.setAttribute('aria-pressed', String(button.classList.contains('active')));
         button.addEventListener('click', () => {{
           const line = edgeLines.get(edge.edge);
-          if (line) selectEdge(edge, line);
-          if (window.innerWidth <= 920) document.getElementById('detailTitle').scrollIntoView({{ behavior: 'smooth', block: 'start' }});
+          if (!line) return;
+          selectEdge(edge, line);
+          if (analysisMode) return;
+          const slot = topologyTimes.indexOf(edge.max_time);
+          if (slot >= 0) setTopologyTime(slot, false);
+          const a = nodeByName.get(edge.a), b = nodeByName.get(edge.b);
+          autoFitMap = false;
+          view.x = mapCanvas.width / 2 - (a.x + b.x) / 2 * view.scale;
+          view.y = mapCanvas.height / 2 - (a.y + b.y) / 2 * view.scale;
+          applyView(220);
+          if (window.innerWidth <= 920) document.getElementById('detailTitle').scrollIntoView({{block:'nearest'}});
         }});
         list.appendChild(button);
       }});
@@ -1751,8 +1906,7 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
       if (analysisMode && analysisSelections.size) updateAnalysisReadout(topologyTimeIndices[topologyTimeSlot]);
       const slider = document.getElementById('topologyTime');
       slider.value = String(topologyTimeSlot);
-      const strength = timelineCongestion[topologyTimeSlot];
-      slider.title = timelineStrengthTitle(topologyTimeSlot, strength);
+      updateTimelineReadout();
 
       slider.parentElement.style.setProperty('--time-progress', String(topologyTimeSlot / 95));
       slider.setAttribute('aria-valuetext', time);

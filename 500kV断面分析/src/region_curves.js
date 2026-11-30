@@ -49,8 +49,9 @@
     }
     return palette.slice(0,count);
   }
-  function rankNodes(nodes, selected, descending=true, limit=10) {
-    return nodes.filter(n => selected.has(n.name)).map(n => ({name:n.name,mean:meanPrice(n.prices),
+  function rankNodes(nodes, selected, descending=true, limit=10, commonIndexes=null) {
+    return nodes.filter(n => selected.has(n.name)).map(n => ({name:n.name,
+      mean:meanPrice(commonIndexes ? commonIndexes.map(i => n.prices[i]) : n.prices),
       count:n.prices.filter(finite).length,total:n.prices.length})).filter(n => finite(n.mean))
       .sort((a,b) => (descending ? b.mean-a.mean : a.mean-b.mean) || a.name.localeCompare(b.name,'zh-CN')).slice(0,limit);
   }
@@ -71,6 +72,13 @@
   const nodes = model.nodes, times = DATA.time_headers;
   const byName = new Map(nodes.map(n => [n.name, n]));
   const selected = new Set();
+  const pinned = new Set();
+  const defaultCurveLimit = 6;
+  const activePins = () => [...pinned].filter(name => selected.has(name));
+  const curveCandidates = () => {
+    const pins = activePins();
+    return pins.length ? new Set(pins) : selected.size <= defaultCurveLimit ? selected : new Set();
+  };
   const hiddenSeries = new Set();
   const controls = [];
   let series = [], currentIndex = 0, guide = null, chartX = null, chartY = null, markerLayer = null;
@@ -97,6 +105,9 @@
     const names = params.has('nodes') ? params.get('nodes').split('|') :
       (model.regions[0]?.cities[0]?.nodes || []).filter(available);
     names.filter(name => byName.has(name)).forEach(name => selected.add(name));
+    pinned.clear();
+    (params.get('pins') || '').split('|').filter(name => selected.has(name)).forEach(name => pinned.add(name));
+    $('curveCommonTimes').checked=params.get('common')==='1';
     rankAscending=params.get('rankAsc')==='1';
     customColors.clear();
     try {
@@ -119,7 +130,7 @@
   }
   function save() {
     const params = new URLSearchParams({mode:'nodes',nodes:[...selected].join('|'),
-      rankAsc:rankAscending ? '1' : '0',colors:JSON.stringify(Object.fromEntries(customColors)),popup:$('curvePopupEnabled').checked ? '1' : '0',hidden:JSON.stringify([...hiddenSeries])});
+      rankAsc:rankAscending ? '1' : '0',pins:activePins().join('|'),common:$('curveCommonTimes').checked ? '1' : '0',colors:JSON.stringify(Object.fromEntries(customColors)),popup:$('curvePopupEnabled').checked ? '1' : '0',hidden:JSON.stringify([...hiddenSeries])});
     try { history.replaceState(null,'',`#curves?${params}`); } catch (_) { /* File viewers may restrict history. */ }
   }
   function switchView(curves) {
@@ -246,13 +257,19 @@
     if (focus) [...legend.querySelectorAll('button')].find(b => b.dataset.series===focus)?.focus({preventScroll:true});
   }
   function renderRankings() {
-    const items=rankNodes(nodes,selected,!rankAscending);
+    const chosen=nodes.filter(node => selected.has(node.name));
+    const commonIndexes=$('curveCommonTimes').checked
+      ? times.map((_,i) => i).filter(i => chosen.length && chosen.every(node => finite(node.prices[i]))) : null;
+    const items=rankNodes(nodes,selected,!rankAscending,10,commonIndexes);
+    $('curveRankCoverage').textContent=commonIndexes
+      ? `共同有效 ${commonIndexes.length}/${times.length} 点，节点卡片仍显示各自覆盖度`
+      : '按各节点有效时点取均值';
     $('curveRankTitle').textContent=rankAscending ? '节点日均价倒数前10（元/MWh）' : '节点日均价前10（元/MWh）';
     $('curveRankReverse').textContent=rankAscending ? '恢复正序' : '切换倒序';
     $('curveRankReverse').setAttribute('aria-pressed',String(rankAscending));
     const scale=rankingScale(items.map(n => n.mean));
     const list=$('curveRankList');list.replaceChildren();
-    if (!items.length) {const empty=document.createElement('li');empty.className='curve-rank-empty';empty.textContent='所选节点暂无有效电价';list.append(empty);}
+    if (!items.length) {const empty=document.createElement('li');empty.className='curve-rank-empty';empty.textContent=commonIndexes ? '所选节点没有共同有效时点' : '所选节点暂无有效电价';list.append(empty);}
     items.forEach((item,index) => {
       const row=document.createElement('li');row.className='curve-rank-row';row.dataset.node=item.name;
       const rank=document.createElement('span');rank.className='curve-rank-number';rank.textContent=String(index+1);
@@ -262,8 +279,86 @@
       track.className='curve-rank-track';bar.className=`curve-rank-bar${item.mean<0 ? ' is-negative' : ''}`;
       const geometry=scale.bar(item.mean);bar.style.width=`${geometry.width}%`;bar.style.left=`${geometry.left}%`;
       track.style.setProperty('--rank-zero',`${scale.zero}%`);track.classList.toggle('has-zero',scale.mixed);
-      track.append(bar);row.append(rank,name,value,track);list.append(row);
+      const coverage=document.createElement('small');
+      coverage.className='curve-coverage';
+      coverage.textContent=`有效 ${item.count}/${item.total} 点`;
+      track.append(bar);row.append(rank,name,value,coverage,track);list.append(row);
     });
+  }
+  let heatNode = '';
+  function updateHeatReadout() {
+    const node=byName.get(heatNode), value=node?.prices[currentIndex], time=times[currentIndex] || '—';
+    $('curveHeatTime').value=String(currentIndex);
+    $('curveHeatTime').setAttribute('aria-valuetext',time);
+    $('curveHeatRows').style.setProperty('--heat-progress', String((currentIndex + .5) / Math.max(1,times.length)));
+    $('curveHeatReadout').textContent=node
+      ? `${time} · ${node.name} · ${finite(value) ? value.toFixed(2) + ' 元/MWh' : '暂无数据'}` : time;
+  }
+  function renderHeatmap() {
+    const panel=$('curveHeatmap'), rows=$('curveHeatRows');
+    const focused=document.activeElement?.dataset.heatNode;
+    const scrollTop=rows.scrollTop;
+    const chosen=nodes.filter(node => selected.has(node.name));
+    panel.hidden=!chosen.length || !times.length;
+    rows.replaceChildren();
+    if (panel.hidden) return;
+    if (!selected.has(heatNode)) heatNode=chosen[0].name;
+    const values=chosen.flatMap(node => node.prices.filter(finite));
+    const lo=values.length ? Math.min(...values) : null;
+    const hi=values.length ? Math.max(...values) : null;
+    $('curveHeatScale').textContent=values.length ? `${lo.toFixed(1)}–${hi.toFixed(1)} 元/MWh · 灰色缺数` : '暂无有效电价';
+    $('curveClearPins').hidden=!activePins().length;
+    $('curveHeatTime').max=String(times.length-1);
+    const ticks=$('curveHeatTicks');
+    ticks.replaceChildren();
+    for (const index of new Set([0,.25,.5,.75,1].map(ratio => Math.round(ratio*(times.length-1))))) {
+      const tick=document.createElement('span');
+      tick.textContent=times[index];
+      ticks.append(tick);
+    }
+    const fragment=document.createDocumentFragment();
+    chosen.forEach(node => {
+      const row=document.createElement('div');
+      row.className='curve-heat-row';
+      const pin=document.createElement('button');
+      pin.type='button'; pin.textContent=node.name; pin.title=node.name; pin.dataset.heatNode=node.name;
+      pin.setAttribute('aria-label',`固定 ${node.name} 曲线`);
+      pin.setAttribute('aria-pressed',String(pinned.has(node.name)));
+      pin.disabled=!available(node.name);
+      pin.addEventListener('focus',() => { heatNode=node.name; updateHeatReadout(); });
+      const togglePin=() => {
+        heatNode=node.name;
+        if (!pin.disabled) {
+          pinned.has(node.name) ? pinned.delete(node.name) : pinned.add(node.name);
+          hiddenSeries.delete(seriesKey(node.name));
+          update();
+        }
+      };
+      pin.addEventListener('click',togglePin);
+      const strip=document.createElement('div');
+      strip.className='curve-heat-strip';
+      const canvas=document.createElement('canvas');
+      canvas.width=times.length; canvas.height=1;
+      canvas.setAttribute('aria-hidden','true');
+      const context=canvas.getContext('2d');
+      node.prices.forEach((value,i) => {
+        const ratio=hi===lo ? .55 : (value-lo)/(hi-lo);
+        context.fillStyle=finite(value) ? `hsl(196 67% ${96-ratio*65}%)` : '#d4d8dc';
+        context.fillRect(i,0,1,1);
+      });
+      const chooseTime=event => {
+        const box=strip.getBoundingClientRect();
+        heatNode=node.name;
+        showTime(Math.floor((event.clientX-box.left)/box.width*times.length));
+      };
+      strip.addEventListener('pointermove',chooseTime);
+      strip.addEventListener('click',event => { chooseTime(event); togglePin(); });
+      strip.append(canvas);row.append(pin,strip);fragment.append(row);
+    });
+    rows.append(fragment);
+    rows.scrollTop=scrollTop;
+    if (focused) [...rows.querySelectorAll('button')].find(pin => pin.dataset.heatNode===focused)?.focus({preventScroll:true});
+    updateHeatReadout();
   }
   function showTime(index) {
     currentIndex=Math.max(0,Math.min(times.length-1,index));
@@ -276,6 +371,7 @@
           fill:'var(--panel)',stroke:color(item.name),'stroke-width':2}));
       });
     }
+    updateHeatReadout();
     if (lastPointer) showTooltip(lastPointer.x,lastPointer.y);
   }
   function draw() {
@@ -284,18 +380,20 @@
     const svg=$('regionPriceChart');
     const previousPaths=[...svg.querySelectorAll('path[data-series]')].map(path => path.cloneNode(true));
     svg.replaceChildren(); guide=null;markerLayer=null;
-    series=aggregateSeries(nodes,selected,'nodes',times.length);
+    series=aggregateSeries(nodes,curveCandidates(),'nodes',times.length);
+    renderHeatmap();
     const palette=seriesPalette(series.length);
     automaticColors=new Map(series.map((item,index) => [item.name,palette[index]]));
     renderLegend();renderRankings();
     const visible=visibleSeries();
     const all=visible.flatMap(s => s.prices.filter(finite));
     $('curveEmpty').hidden=all.length>0;
-    $('curveEmpty').textContent=!selected.size ? '在节点选择区勾选大区、市或节点。' : !visible.length ?
-      '所有曲线已隐藏，可点击图例或“显示全部曲线”恢复。' : '所选节点在这份数据中暂无有效电价，请更换节点或数据文件。';
+    $('curveEmpty').textContent=!selected.size ? '在节点选择区勾选大区、市或节点。' : !series.length ?
+      '点击热力图上的节点名称或色块，固定要对比的曲线。' : !visible.length ?
+      '所有曲线已隐藏，可点击图例恢复。' : '所选节点在这份数据中暂无有效电价，请更换节点或数据文件。';
     svg.toggleAttribute('hidden', !all.length); $('curveExport').disabled=!all.length;
     if (!all.length) { showTime(currentIndex); return; }
-    const width=Math.max(280,Math.round(svg.clientWidth)), height=Math.max(260,Math.min(520,Math.round(window.innerHeight*.43)));
+    const width=Math.max(280,Math.round(svg.clientWidth)), height=Math.max(220,Math.min(360,Math.round(window.innerHeight*.34)));
     svg.setAttribute('viewBox',`0 0 ${width} ${height}`);
     const margin={left:62,right:18,top:26,bottom:38};
     const lo=Math.min(...all),hi=Math.max(...all),pad=Math.max((hi-lo)*.08,1);
@@ -341,6 +439,9 @@
   $('curveSearch').addEventListener('keydown',event => {
     if (event.key==='Enter' && !event.isComposing) {event.preventDefault();renderTree();}
   });
+  $('curveHeatTime').addEventListener('input',event => showTime(Number(event.target.value)));
+  $('curveClearPins').addEventListener('click',() => {pinned.clear();update();$('curveHeatTime').focus({preventScroll:true});});
+  $('curveCommonTimes').addEventListener('change',() => {save();renderRankings();});
   $('curveRankReverse').addEventListener('click',() => {rankAscending=!rankAscending;save();renderRankings();});
   $('curvePopupEnabled').addEventListener('change',() => {hideTooltip();save();});
   document.querySelector('.analysis-switch').addEventListener('keydown',event => {

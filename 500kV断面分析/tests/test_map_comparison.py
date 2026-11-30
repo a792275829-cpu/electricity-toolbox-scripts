@@ -164,7 +164,7 @@ class MapComparisonTests(unittest.TestCase):
         self.assertEqual(self.page.locator('#focusMode').count(), 0)
         self.page.locator('#toggleAnalysis').click()
         self.assertTrue(side.is_visible())
-        self.assertEqual(panel.evaluate('(el) => el.parentElement.className'), 'side')
+        self.assertTrue(panel.evaluate('(el) => Boolean(el.closest(".side"))'))
         self.assertAlmostEqual(side.bounding_box()['width'], original_width, delta=1)
 
     def test_narrow_screen_and_chart_pointer_readout(self):
@@ -186,7 +186,7 @@ class MapComparisonTests(unittest.TestCase):
     def test_timeline_colors_cover_start_and_distinguish_missing_prices(self):
         slider = self.page.locator('#topologyTime')
         gradient = slider.evaluate('(el) => el.style.getPropertyValue("--congestion-gradient")')
-        self.assertIn('hsl(120 72% 42%) 0%', gradient)
+        self.assertIn('#e7f1f3 0%', gradient)
         self.assertIn('100%', gradient)
         self.assertIn('calc(9px + (100% - 18px)', gradient)
         self.assertIn('零触发', slider.get_attribute('title'))
@@ -198,6 +198,32 @@ class MapComparisonTests(unittest.TestCase):
         self.assertIsNone(self.page.evaluate('timelineCongestion[1]'))
         self.assertIn('#cbd5e1 0%', slider.evaluate('(el) => el.style.getPropertyValue("--congestion-gradient")'))
         self.assertIn('数据不足', slider.get_attribute('title'))
+
+    def test_section_row_links_map_peak_and_signed_price_details(self):
+        from playwright.sync_api import expect
+
+        row = self.page.locator('#sectionList [data-edge="甲-乙"]')
+        row.click()
+        expect(row).to_have_attribute('aria-pressed', 'true')
+        expect(self.page.locator('#timelineSummary')).to_have_text('00:15 · 1 条线路触发')
+        expect(self.page.locator('#edgeEvidence')).to_contain_text('+198.00')
+        expect(self.page.locator('#edgeTimeline button')).to_have_count(1)
+        self.page.locator('#topologyTime').press('ArrowLeft')
+        expect(self.page.locator('#edgeEvidence')).to_contain_text('起始时点')
+        self.page.locator('#nextEvent').click()
+        expect(self.page.locator('#edgeEvidence')).to_contain_text('00:15 · 触发')
+
+    def test_heatmap_pins_curves_and_ranks_over_common_valid_times(self):
+        from playwright.sync_api import expect
+
+        self.page.goto(self.url + '#curves?nodes=甲|乙|丙')
+        expect(self.page.locator('#curveHeatRows canvas')).to_have_count(3)
+        self.page.get_by_role('button', name='固定 丙 曲线').click()
+        expect(self.page.locator('#regionPriceChart path[data-series]')).to_have_count(1)
+        expect(self.page.locator('#regionPriceChart path[data-series]')).to_have_attribute('data-series', '丙')
+        self.page.locator('#curveCommonTimes').check()
+        expect(self.page.locator('#curveRankCoverage')).to_contain_text('共同有效 95/96')
+        expect(self.page.locator('#curveRankList [data-node="丙"]')).to_contain_text('有效 95/96 点')
 
     def test_comparison_readout_follows_pointer_vertically_and_hides_on_leave(self):
         from playwright.sync_api import expect

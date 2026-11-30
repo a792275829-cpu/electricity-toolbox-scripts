@@ -132,3 +132,40 @@ button,input,select,output,svg text { font-family:inherit; }
   border-color: var(--cyan);
   font-weight: 700;
 }
+
+.curve-heatmap {
+  --heat-label:clamp(95px, 23%, 160px);
+  border:1px solid var(--line); border-radius:10px; padding:12px;
+}
+.curve-heat-head, .curve-heat-footer { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:6px 12px; }
+.curve-heat-head h2 { font-size:var(--font-heading); margin:0; }
+#curveHeatScale, .curve-heat-footer, .curve-heat-axis { color:var(--muted); font-size:var(--font-note); }
+.curve-heat-axis, .curve-heat-row { display:grid; grid-template-columns:var(--heat-label) minmax(0,1fr); align-items:center; gap:5px; }
+.curve-heat-axis { margin-top:8px; }
+#curveHeatTicks { display:flex; justify-content:space-between; font-variant-numeric:tabular-nums; }
+#curveHeatScale::before {
+  content:''; display:inline-block; width:38px; height:6px; margin-right:6px;
+  border-radius:3px; background:linear-gradient(90deg,hsl(196 67% 96%),hsl(196 67% 31%));
+  vertical-align:middle;
+}
+#curveHeatRows { max-height:236px; overflow:auto; }
+.curve-heat-row { min-height:27px; }
+.region-price .curve-heat-row button {
+  border:1px solid transparent; border-radius:4px; text-align:left; padding:3px 5px;
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+.region-price .curve-heat-row button[aria-pressed=true] { background:#e2f1fa; border-color:#82b3ce; }
+.curve-heat-strip { position:relative; height:18px; cursor:crosshair; }
+.curve-heat-strip canvas { display:block; width:100%; height:100%; image-rendering:pixelated; border-radius:2px; }
+.curve-heat-strip::after {
+  content:''; position:absolute; inset-block:0; left:calc(var(--heat-progress, 0) * 100%);
+  border-left:1px solid #132d40; box-shadow:1px 0 #fff; pointer-events:none;
+}
+.curve-heat-footer { margin-top:7px; }
+.curve-heat-footer label { display:flex; align-items:center; gap:6px; }
+.curve-heat-footer input { width:min(120px, 37vw); accent-color:var(--blue); }
+.curve-heat-footer output { font-variant-numeric:tabular-nums; flex:1; min-width:100px; }
+.region-price .curve-heat-footer button { padding:3px 7px; }
+.curve-common-times { display:inline-flex; align-items:center; gap:5px; font-size:var(--font-ui); }
+.curve-coverage { color:var(--muted); font-size:var(--font-note); font-variant-numeric:tabular-nums; }
+p.curve-coverage { margin:3px 0 8px; }

@@ -50,5 +50,5 @@
   source.className = 'maintenance-date';
   source.textContent = '来源：披露信息对比 · 输变电设备检修。结束日期保留接口原值，不据此推断实际复电时刻。';
   panel.appendChild(source);
-  document.querySelector('.side').prepend(panel);
+  document.getElementById('sideContent').append(panel);
 })();
