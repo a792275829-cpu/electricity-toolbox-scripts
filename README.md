@@ -1,10 +1,23 @@
-# 电力工作工具箱 · macOS
+<div align="center">
+  <img src="desktop/assets/app-icon-256.png" width="96" height="96" alt="电力工作工具箱应用图标">
+  <h1>电力工作工具箱</h1>
+  <p>在 Mac 上导出上网电量、更新市场表、生成日报和批量上传数据。</p>
+  <p><strong><a href="https://github.com/a792275829-cpu/electricity-toolbox-scripts/releases/latest">下载 Mac 版（DMG）</a></strong></p>
+  <p>适用于 macOS 14 及以上、配备 Apple 芯片的 Mac</p>
+  <p><a href="#安装与启动">安装指引</a> · <a href="#工具一览">全部工具</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="https://github.com/a792275829-cpu/electricity-toolbox-scripts/issues">问题反馈</a></p>
+</div>
 
-面向电力业务的桌面工具箱，集成数据采集、Excel 更新、电价预测、分析报告与系统上传，共 **16 个工具**，通过统一图形界面使用。
+## 日常工作怎么用
 
-**[下载最新版](https://github.com/a792275829-cpu/electricity-toolbox-scripts/releases/latest)** · [更新日志](CHANGELOG.md) · [问题反馈](https://github.com/a792275829-cpu/electricity-toolbox-scripts/issues)
+工具箱集成 **16 个工具**。打开应用后，从左侧选择任务所需的工具。
 
-[安装与启动](#安装与启动) · [工具一览](#工具一览) · [账号与数据](#账号与数据) · [常见问题](#常见问题) · [开发与验证](#开发与验证)
+| 要做的事 | 从这里开始 |
+| --- | --- |
+| 取数和更新 Excel | [导出上网电量](上网电量抓取/README.md) · [市场表更新](市场表更新/README.md) · [现货价格分析表更新](现货价格更新/README.md) |
+| 看电价和断面 | [广东电价预测](广东电价预测/README.md) · [500kV断面分析](500kV断面分析/README.md) · [出力受限分析](电力工具脚本/电力交易分析工具/README.md) |
+| 做日报和填报 | [早报生成](每日生产经营情况汇报自动生成工具/README.md) · [南方分公司电力市场日报](南方分公司电力市场日报/README.md) · [上传集团每日数据](集团每日上传/README.md) · [WPS写入工具](wps自动/README.md) |
+
+涉及在线取数、上传和写入的工具，按各自说明准备业务账号与访问权限。见[账号与数据](#账号与数据)。
 
 ## 安装与启动
 
@@ -12,7 +25,7 @@
 
 适用于 **macOS 14+、Apple 芯片 Mac**，内置 Python、Node、Chromium 与 Tcl/Tk，无需单独安装运行环境。
 
-1. [下载最新 DMG](https://github.com/a792275829-cpu/electricity-toolbox-scripts/releases/latest)，退出正在运行的旧工具箱。
+1. 打开[最新发行页](https://github.com/a792275829-cpu/electricity-toolbox-scripts/releases/latest)，在 **Assets** 中下载以 `-apple-silicon.dmg` 结尾的文件。安装前退出正在运行的旧工具箱。
 2. 打开 DMG，双击“安装到我的应用程序.command”。
 3. 安装器将应用装到 `~/Applications/电力工具箱.app` 并自动打开。
 
