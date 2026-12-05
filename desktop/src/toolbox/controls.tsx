@@ -248,10 +248,9 @@ export function DateFields({
   optional?: boolean;
   label: string;
 }) {
-  const [popup, setPopup] = useState<{
-    stage: "start" | "end";
-    anchor: "start" | "end";
-  } | null>(null);
+  const [popup, setPopup] = useState<{ draftStart: string | null } | null>(
+    null,
+  );
   const [cursor, setCursor] = useState({ value: "", side: 0 });
   const [errors, setErrors] = useState({ start: "", end: "" });
   const moveFocus = useRef(false);
@@ -260,6 +259,8 @@ export function DateFields({
     end: shiftDate(end ?? "", 0),
   });
   const trigger = useRef<HTMLElement | null>(null);
+  const calendarButton = useRef<HTMLButtonElement>(null);
+  const isOpen = popup !== null;
   const [month, setMonth] = useState(
     () => new Date(parsed(start).getFullYear(), parsed(start).getMonth(), 1),
   );
@@ -278,9 +279,9 @@ export function DateFields({
       ?.focus({ preventScroll: true });
   }, [id, popup, cursor]);
   useLayoutEffect(() => {
-    if (!popup) return;
+    if (!isOpen) return;
     const place = () => {
-      const anchor = (popup.anchor === "start" ? a : b).current;
+      const anchor = a.current;
       const pane = box.current;
       if (!anchor || !pane) return;
       const rect = anchor.getBoundingClientRect();
@@ -309,7 +310,7 @@ export function DateFields({
       window.removeEventListener("resize", place);
       document.removeEventListener("scroll", place, true);
     };
-  }, [popup?.anchor]);
+  }, [isOpen, popup?.draftStart]);
   useEffect(() => {
     if (a.current) a.current.value = start;
     const valid = shiftDate(start, 0);
@@ -321,40 +322,42 @@ export function DateFields({
     if (valid) lastValid.current.end = valid;
   }, [end]);
   useEffect(() => {
-    if (!popup) return;
+    if (!isOpen) return;
     const outside = (event: PointerEvent) => {
       if (
         !box.current?.contains(event.target as Node) &&
-        event.target !== a.current &&
-        event.target !== b.current &&
-        !(
-          event.target instanceof Element &&
-          event.target.closest(`[data-calendar-trigger="${id}"]`)
-        )
+        (range || event.target !== a.current) &&
+        !calendarButton.current?.contains(event.target as Node)
       )
         setPopup(null);
     };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
-  }, [popup]);
+  }, [isOpen, range]);
   function dismiss(restoreFocus = false) {
     setPopup(null);
     if (restoreFocus) trigger.current?.focus();
   }
   function show(side: "start" | "end", control: HTMLElement, focusDay = false) {
     if (disabled) return;
-    if (popup?.anchor === side && !focusDay) return;
+    if (popup && !focusDay) return;
     trigger.current = control;
     const raw = (side === "start" ? a : b).current?.value ?? "";
     const current = parsed(
-      shiftDate(raw, 0) || lastValid.current[side] || lastValid.current.start,
+      shiftDate(raw, 0) ||
+        lastValid.current[side] ||
+        lastValid.current.start ||
+        shiftDate(b.current?.value ?? "", 0),
     );
     const left = new Date(current.getFullYear(), current.getMonth(), 1);
     setMonth(left);
     setRight(new Date(left.getFullYear(), left.getMonth() + 1, 1));
     moveFocus.current = focusDay;
     setCursor({ side: 0, value: iso(current) });
-    setPopup({ stage: side, anchor: side });
+    const first = shiftDate(a.current?.value ?? start, 0);
+    setPopup({
+      draftStart: side === "end" && (first || optional) ? first : null,
+    });
   }
   async function normalize(input: HTMLInputElement, side: "start" | "end") {
     const original = input.value;
@@ -383,36 +386,19 @@ export function DateFields({
     }
   }
   function pick(value: string, both = false) {
+    if (!popup) return;
+    if (range && !both && popup.draftStart === null) {
+      setPopup({ draftStart: value });
+      return;
+    }
+    let first = both || !range ? value : (popup.draftStart ?? "");
+    let last = value;
+    if (range && first && last < first) [first, last] = [last, first];
     setErrors({ start: "", end: "" });
-    if (range && both) {
-      a.current!.value = value;
-      b.current!.value = value;
-      onChange(value, value);
-      dismiss(true);
-      return;
-    }
-    if (!range) {
-      a.current!.value = value;
-      onChange(value);
-      dismiss(true);
-      return;
-    }
-    if (popup?.stage === "start") {
-      a.current!.value = value;
-      onChange(value, b.current?.value ?? end);
-      setPopup({ ...popup, stage: "end" });
-    } else {
-      let first = a.current?.value ?? start;
-      let last = value;
-      if (first && last < first) {
-        last = first;
-        first = value;
-      }
-      a.current!.value = first;
-      b.current!.value = last;
-      onChange(first, last);
-      dismiss(true);
-    }
+    a.current!.value = first;
+    if (range) b.current!.value = last;
+    onChange(first, range ? last : undefined);
+    dismiss(true);
   }
   function change(side: number, delta: number) {
     const base = side === 0 ? month : right;
@@ -472,6 +458,9 @@ export function DateFields({
     range && shiftDate(start, 0) && shiftDate(end ?? "", 0) && start > end!
       ? "结束日期不能早于开始日期。"
       : "";
+  const selectingEnd = !!popup && popup.draftStart !== null;
+  const highlightedStart = selectingEnd ? popup.draftStart : start;
+  const highlightedEnd = selectingEnd || !range ? undefined : end;
   const calendar = (current: Date, side: number) => {
     const offset =
       (new Date(current.getFullYear(), current.getMonth(), 1).getDay() + 6) % 7;
@@ -517,19 +506,26 @@ export function DateFields({
               n - offset + 1,
             );
             const value = iso(day);
+            const selected =
+              value === highlightedStart || value === highlightedEnd;
+            const inRange =
+              highlightedStart &&
+              highlightedEnd &&
+              value > highlightedStart &&
+              value < highlightedEnd;
             return (
               <button
                 type="button"
                 key={value}
                 id={`${id}-calendar-${side}-${value}`}
                 aria-label={`${side ? "右侧" : "左侧"} ${value}`}
-                aria-pressed={value === start || value === end}
+                aria-pressed={selected}
                 tabIndex={
                   cursor.side === side && cursor.value === value ? 0 : -1
                 }
                 onKeyDown={(event) => moveDay(event, value, side)}
                 onFocus={() => setCursor({ side, value })}
-                className={`${day.getMonth() !== current.getMonth() ? "adjacent" : ""} ${value === start || value === end ? "selected" : ""} ${start && end && value > start && value < end ? "in-range" : ""}`}
+                className={`${day.getMonth() !== current.getMonth() ? "adjacent" : ""} ${selected ? "selected" : ""} ${inRange ? "in-range" : ""}`}
                 onClick={() => pick(value)}
               >
                 {day.getDate()}
@@ -555,7 +551,9 @@ export function DateFields({
         data-field={range ? "start_date" : id}
         defaultValue={start}
         disabled={disabled}
-        onClick={(event) => show("start", event.currentTarget)}
+        onClick={
+          range ? undefined : (event) => show("start", event.currentTarget)
+        }
         onBlur={(event) => {
           void normalize(event.target, "start");
         }}
@@ -568,19 +566,6 @@ export function DateFields({
           if (event.key === "Enter") setPopup(null);
         }}
       />
-      <Button
-        data-calendar-trigger={id}
-        aria-label={`选择${label}${range ? "开始日期" : ""}`}
-        aria-haspopup="dialog"
-        aria-expanded={popup?.anchor === "start"}
-        disabled={disabled}
-        run={() => {
-          if (popup?.anchor === "start") dismiss();
-          else show("start", document.activeElement as HTMLElement, true);
-        }}
-      >
-        日历
-      </Button>
       {range && (
         <>
           <span>至</span>
@@ -599,7 +584,6 @@ export function DateFields({
             data-field="end_date"
             defaultValue={end}
             disabled={disabled}
-            onClick={(event) => show("end", event.currentTarget)}
             onBlur={(event) => {
               void normalize(event.target, "end");
             }}
@@ -612,21 +596,24 @@ export function DateFields({
                 setPopup(null);
             }}
           />
-          <Button
-            data-calendar-trigger={id}
-            aria-label={`选择${label}结束日期`}
-            aria-haspopup="dialog"
-            aria-expanded={popup?.anchor === "end"}
-            disabled={disabled}
-            run={() => {
-              if (popup?.anchor === "end") dismiss();
-              else show("end", document.activeElement as HTMLElement, true);
-            }}
-          >
-            日历
-          </Button>
         </>
       )}
+      <Button
+        ref={calendarButton}
+        id={`${id}-calendar-trigger`}
+        aria-label={`选择${label}`}
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
+        aria-controls={isOpen ? `${id}-calendar-popup` : undefined}
+        disabled={disabled}
+        run={() => {
+          if (isOpen) dismiss(true);
+          else if (calendarButton.current)
+            show("start", calendarButton.current, true);
+        }}
+      >
+        日历
+      </Button>
       {errors.start && (
         <span className="date-error" id={`${id}-date-start-error`} role="alert">
           {errors.start}
@@ -641,9 +628,10 @@ export function DateFields({
         createPortal(
           <div
             ref={box}
+            id={`${id}-calendar-popup`}
             className="tb-calendar"
             role="dialog"
-            aria-label="选择日期"
+            aria-label={range ? "选择日期范围" : "选择日期"}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.stopPropagation();
@@ -657,14 +645,21 @@ export function DateFields({
             </div>
             {range && (
               <div className="calendar-foot">
-                <span>
-                  {popup.stage === "start"
-                    ? "请选择开始日期"
-                    : "请选择结束日期"}
-                  {optional ? "（开始日期可留空）" : ""}
+                <span role="status">
+                  {selectingEnd ? "请选择结束日期" : "请选择开始日期"}
                 </span>
                 <Check label="翻月联动" value={linked} onChange={setLinked} />
               </div>
+            )}
+            {range && optional && !selectingEnd && (
+              <Button
+                run={() => {
+                  moveFocus.current = true;
+                  setPopup({ draftStart: "" });
+                }}
+              >
+                仅选结束日期
+              </Button>
             )}
             <Button run={() => pick(iso(new Date()), range)}>
               {range ? "起止均设为今天" : "今天"}

@@ -71,7 +71,7 @@ def audit(pid):
     capture('--press-id','nav-online-energy')
     capture('--set-id','online-energy-start','2026-11-10')
     capture('--set-id','online-energy-end','2026-11-11')
-    capture('--press-id','online-energy-start')
+    capture('--press-id','online-energy-calendar-trigger')
     capture('--press-id','online-energy-calendar-0-2026-11-10')
     capture('--press-id','online-energy-calendar-0-2026-11-11')
     # Native AX writes can bypass React's input event. The submit path reads the
