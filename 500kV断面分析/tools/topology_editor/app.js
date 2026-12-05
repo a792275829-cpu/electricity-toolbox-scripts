@@ -115,7 +115,7 @@ function inspector() {
 }
 function render() {
   if(!data)return;
-  document.querySelector('main').classList.toggle('hasSelection',Boolean(node(selected)||edge));
+  $('closeInspector').hidden = !node(selected) && !edge;
   $('mapEmpty').hidden=step==='diagram'||Boolean(data.base_map);
   updateBasemap();
   renderList();inspector();renderButtons();draw();
@@ -233,8 +233,10 @@ svg.addEventListener('pointerup',async event=>{
   }
 });
 svg.addEventListener('pointercancel',()=>{if(drag?.type==='node'){const n=node(drag.id);if(step==='map'&&!n.map_anchor&&n.map_candidate)n.map_candidate.point=drag.before;else n[step==='diagram'?'anchor':'map_anchor']=drag.before;}drag=null;draw();});
-let previousSize;
-new ResizeObserver(()=>{const size={w:svg.clientWidth,h:svg.clientHeight};if(autoFit)fit();else if(previousSize){view.x+=(size.w-previousSize.w)/2;view.y+=(size.h-previousSize.h)/2;draw();}previousSize=size;}).observe(svg);
+new ResizeObserver(() => {
+  if (autoFit) fit();
+  else scheduleDraw();
+}).observe(svg);
 $('fit').onclick=fit;$('zoomIn').onclick=()=>zoom(1.3);$('zoomOut').onclick=()=>zoom(1/1.3);
 function locateSelection(){
   const e=data.edges.find(e=>key(e)===edge),values=node(selected)?[node(selected)]:e?[node(e.a),node(e.b)]:[];

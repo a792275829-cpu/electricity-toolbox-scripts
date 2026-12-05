@@ -37,6 +37,23 @@ class WebUITests(unittest.TestCase):
         self.assertEqual(self.service.call('ui.date.normalize', {'value':'2026/11/17'}), '2026-11-17')
         self.assertEqual(self.service.call('ui.daily.output', {'path':'/tmp/广东运行日报2026（11.17）.pdf'}), '/tmp/现货运行日报报价容量区间20261117.xlsx')
         with self.assertRaises(ValueError): self.service.call('ui.date.normalize', {'value':'2026-02-30'})
+    def test_wps_region_validation_reuses_existing_absolute_cell_notation(self):
+        region = dict(source_sheet="汇总", source_start="$A$1", source_end="A2",
+                      target_sheet="写入", target_start="b2", target_end="B3")
+        self.assertEqual(self.service.call("ui.wps.region.validate", region), {})
+        errors = self.service.call("ui.wps.region.validate", dict(
+            region, source_start="A0", target_end="A1", target_sheet=""))
+        self.assertEqual(set(errors), {"source_start", "target_sheet", "target_end"})
+        errors = self.service.call("ui.wps.region.validate", dict(region, source_end="XFE1"))
+        self.assertEqual(set(errors), {"source_end"})
+
+    def test_prepare_task_field_feedback_is_opt_in(self):
+        request = dict(tool_id="online-energy", values=dict(start_date="2026-02-30"))
+        with self.assertRaises(ValueError):
+            self.service.call("prepare_task", request)
+        result = self.service.call("prepare_task", dict(request, field_feedback=True))
+        self.assertEqual(result["field_error"]["field"], "start_date")
+
     def test_credential_save_is_private_and_cancels_old_verification(self):
         self.service.call('ui.credentials.save', {'username':'fixture-user','password':'fixture-secret'})
         ui = self.service._web_ui

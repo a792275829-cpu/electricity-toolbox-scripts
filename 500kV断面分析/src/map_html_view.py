@@ -34,20 +34,8 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
   <title>{artifact_title}</title>
   <style>
     :root {{
-      color-scheme: dark;
-      --ink: #e9f3ff;
-      --muted: #8296ad;
-      --line: rgba(118, 177, 223, .16);
-      --panel: #0c1726;
-      --soft: #111f31;
-      --accent: #ff4d6d;
-      --blue: #34b7ff;
-      --navy: #eef8ff;
-      --cyan: #38d6ff;
-      --shadow: 0 22px 55px rgba(0, 8, 22, .42);
-    }}
-    body[data-theme="light"] {{
-      color-scheme: light; --ink:#142b3a; --muted:#445e6e; --line:#cfdae0;
+      color-scheme: light;
+      --ink:#142b3a; --muted:#445e6e; --line:#cfdae0;
       --panel:#fff; --soft:#f2f6f7; --accent:#b82038; --blue:#14566a;
       --navy:#142b3a; --cyan:#14566a; --shadow:none;
     }}
@@ -56,11 +44,8 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
       margin: 0;
       font-family: "Avenir Next", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
       color: var(--ink);
-      background: #07111f;
-      background-image: linear-gradient(rgba(39,142,204,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(39,142,204,.035) 1px, transparent 1px);
-      background-size: 32px 32px;
+      background: var(--soft);
     }}
-    body[data-theme="light"] {{ background:var(--soft); }}
     .app {{
       min-height:100dvh;
       display: grid;
@@ -110,13 +95,13 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
       font-variant-numeric:tabular-nums; outline:none;
     }}
     .threshold-input:focus {{ border-color:var(--cyan); box-shadow:0 0 0 3px rgba(56,214,255,.10); }}
-    .threshold-unit {{ font-size:11px; color:var(--muted); white-space:nowrap; }}
+    .threshold-unit {{ font-size:12px; color:var(--muted); white-space:nowrap; }}
     .threshold-reset {{
       min-height:28px; border:1px solid var(--line); border-radius:8px; padding:0 8px;
-      background:transparent; color:var(--muted); font-size:11px; cursor:pointer;
+      background:transparent; color:var(--muted); font-size:12px; cursor:pointer;
     }}
     .threshold-reset:hover {{ border-color:var(--cyan); color:var(--cyan); }}
-    .threshold-count {{ font-size:11px; font-weight:700; color:var(--accent); white-space:nowrap; }}
+    .threshold-count {{ font-size:12px; font-weight:700; color:var(--accent); white-space:nowrap; }}
     .map-filter-context {{
       display:flex; align-items:center; gap:8px; font-size:12px; font-variant-numeric:tabular-nums;
       color:var(--muted); white-space:nowrap;
@@ -280,12 +265,8 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
     .flow-arrow:hover .flow-packet,.flow-arrow:focus-visible .flow-packet {{ color:#ed6600; }}
     .flow-arrow.context-dimmed {{ opacity:.14; }}
     @media (prefers-reduced-motion:reduce) {{ .flow-packet {{ opacity:1!important; }} }}
-    body:not([data-theme="light"]) .flow-packet {{ color:#72eeff; }}
-    body:not([data-theme="light"]) .flow-arrow-line {{ stroke:#67e8f9; }}
     .flow-arrow.section-flow .flow-packet {{ color:#d92335; }}
     .flow-arrow.section-flow .flow-arrow-line {{ stroke:#d92335; }}
-    body:not([data-theme="light"]) .flow-arrow.section-flow .flow-packet {{ color:#ff667b; }}
-    body:not([data-theme="light"]) .flow-arrow.section-flow .flow-arrow-line {{ stroke:#ff667b; }}
     .node {{
       fill: #b9eaff;
       stroke: #62b7d9;
@@ -373,7 +354,7 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
     .edge-timeline button[aria-current=true] {{ background:#204c76; }}
     .topology-time-controls {{ display:flex; align-items:flex-start; gap:6px; }}
     .topology-timeline .time-slider {{ height:22px; }}
-    .topology-timeline .time-slider-track {{ --time-row-top:22px; --time-label-size:10px; min-height:38px; }}
+    .topology-timeline .time-slider-track {{ --time-row-top:22px; --time-label-size:12px; min-height:38px; }}
     #topologyTime:focus-visible {{ outline:2px solid var(--blue); outline-offset:3px; border-radius:4px; }}
     .side {{
       background: var(--panel);
@@ -392,13 +373,13 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
     .side-content {{ display:flex; flex:1; flex-direction:column; min-height:0; }}
     .side-content > * {{ flex-shrink:0; }}
     .side-toggle {{ display:none; }}
-    .item-context {{ display:flex; gap:4px 9px; flex-wrap:wrap; margin-top:4px; color:var(--muted); font-size:11px; }}
+    .item-context {{ display:flex; gap:4px 9px; flex-wrap:wrap; margin-top:4px; color:var(--muted); font-size:12px; }}
     .edge-evidence {{ display:grid; gap:7px; margin:9px 0 0; }}
     .edge-evidence p {{ margin:0; overflow-wrap:anywhere; }}
     .edge-evidence .edge-metrics {{ display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }}
     .edge-metrics div {{ padding:6px; background:var(--soft); border-radius:6px; overflow-wrap:anywhere; }}
     .edge-metrics strong {{ display:block; font-variant-numeric:tabular-nums; }}
-    .edge-evidence .edge-caption {{ color:var(--muted); font-size:11px; }}
+    .edge-evidence .edge-caption {{ color:var(--muted); font-size:12px; }}
     .side #priceChart {{ max-height:200px; }}
     .side .detail-divider {{ margin:10px 0; }}
     .side-header {{
@@ -468,9 +449,9 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
     .analysis-mode #detailTitle:focus-visible {{ outline:2px solid var(--blue); outline-offset:2px; }}
     .analysis-mode .chart-wrap, .analysis-mode #priceChart {{ background:transparent; }}
     .analysis-mode .chart-wrap {{ padding:4px; margin-top:8px; }}
-    .analysis-mode #clearAnalysis {{ position:absolute; right:12px; top:10px; min-height:24px; padding:2px 7px; font-size:11px; }}
+    .analysis-mode #clearAnalysis {{ position:absolute; right:12px; top:10px; min-height:24px; padding:2px 7px; font-size:12px; }}
     .analysis-mode .analysis-selection {{ max-height:52px; gap:4px; margin-top:6px; }}
-    .analysis-mode .analysis-selection button {{ min-height:24px; padding:2px 6px; font-size:11px; }}
+    .analysis-mode .analysis-selection button {{ min-height:24px; padding:2px 6px; font-size:12px; }}
     .analysis-mode #sourceText {{ display:none; }}
     .analysis-mode .side-header, .analysis-mode #sectionSearch,
     .analysis-mode #sectionList, .analysis-mode .detail-divider {{ display:none; }}
@@ -537,6 +518,31 @@ def render_map_html(data: dict[str, object], *, outline: str, SVG_W: int, SVG_H:
   </style>
   <style>{curve_css}</style>
   <style>{maintenance_css}</style>
+  <style>
+    @page {{ size: A4 landscape; margin: 12mm; }}
+    @media print {{
+      body {{ background: #fff; }}
+      .app {{ display: block; min-height: 0; }}
+      .analysis-views {{ background: #fff; color: var(--ink); }}
+      .app, .region-price {{ opacity: 1 !important; }}
+      .map-pane, .analysis-mode .map-pane {{ height: auto; }}
+      .map-shell {{ display: block; }}
+      #map {{ display: block; width: 100%; height: 138mm; min-height: 0; break-inside: avoid; }}
+      #map[hidden], .side[hidden] {{ display: none !important; }}
+      .map-toolbar, .analysis-switch, .timeline-actions, .topology-time-controls,
+      .side-toggle, #sectionSearch, #sectionSort, .curve-controls, .curve-picker,
+      #curveHeatTime, #curveClearPins, #curveRankReverse, .curve-common-times,
+      #clearAnalysis, .analysis-selection button {{ display: none !important; }}
+      .side, .analysis-mode .side {{ position: static; display: block; max-height: none; height: auto; border: 0; }}
+      .side-content, .side-toggle[aria-expanded=false] + .side-content {{ display: block; }}
+      .section-list, .analysis-mode #selectionDetails {{ position: static; width: auto; max-height: none; overflow: visible; }}
+      .chart-wrap, .threshold-hit-chart, .region-price svg, .section-list > * {{ break-inside: avoid; }}
+      .region-price, .curve-layout, .curve-main, .curve-content {{
+        display: block; height: auto; min-height: 0; max-height: none; overflow: visible;
+      }}
+      *, *::before, *::after {{ animation: none !important; transition: none !important; }}
+    }}
+  </style>
 </head>
 <body data-theme="light">
   <div class="app">

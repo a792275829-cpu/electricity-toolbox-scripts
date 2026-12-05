@@ -46,6 +46,8 @@ class TaskSnapshot:
     result: Any = None
     error: BaseException | None = None
     cancellable: bool = True
+    created_at: datetime = field(default_factory=lambda: datetime.now().astimezone())
+    started_at: datetime | None = None
 
     def transition(self, state: TaskState, **changes: Any) -> "TaskSnapshot":
         return replace(self, state=state, **changes)

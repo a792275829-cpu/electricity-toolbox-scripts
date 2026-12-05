@@ -32,10 +32,12 @@
         <button id="fit">适应窗口</button>
         <button id="previous">上一个</button>
         <button id="next">下一个</button>
+        <span id="saveStatus" role="status"></span>
+        <span id="saveError" role="alert"></span>
         <button id="accept" class="primary">确认锚点</button>
       </div>
     </div>
-    <div id="viewer" class="viewer">
+    <div id="viewer" tabindex="0" aria-label="锚点校准底图，数字键选择候选圆点" class="viewer">
       <div id="stage" class="stage">
         <img id="diagram" src="/image.png" alt="广东电网接线图" draggable="false">
         <svg id="overlay" viewBox="0 0 7111 5025" aria-label="校准标记"></svg>

@@ -20,6 +20,9 @@ export type Task = {
   state: string;
   cancellable: boolean;
   message: string;
+  created_at?: string;
+  started_at?: string | null;
+  progress?: number | null;
   error: string | null;
   error_detail?: { login_kind?: string } | null;
   result: any;
@@ -61,13 +64,27 @@ export type EventBatch = {
   events: { task_id: string; kind: string; message: string }[];
 };
 
+export const logLimitNotice = "较早日志已超出保留范围，以下为最近的记录。";
+
+export function appendLog(previous: string, entry: string): string {
+  const lines = (previous + entry + "\n").split("\n");
+  const tail = lines.slice(-2001).join("\n");
+  if (lines.length <= 2001 && tail.length <= 250_000) return tail;
+  const recent = tail.slice(-250_000);
+  return (
+    logLimitNotice +
+    "\n" +
+    (tail === recent ? recent : recent.slice(recent.indexOf("\n") + 1))
+  );
+}
+
 export function restoreTaskLogs(
   history: Task[],
   batch: EventBatch,
 ): Record<string, string> {
   const logs: Record<string, string> = {};
   const add = (tool: string, text: string) => {
-    logs[tool] = (logs[tool] ?? "") + text + "\n";
+    logs[tool] = appendLog(logs[tool] ?? "", text);
   };
   if (batch.truncated) {
     for (const tool of new Set(history.map((task) => task.tool_id)))

@@ -11,6 +11,11 @@ OUTPUT = ROOT / 'logs/ui-replica'
 BINARY = ROOT / '.toolbox/accessibility/macos_ax_probe'
 
 
+def has_tool_heading(snapshot, tool):
+    return any(node['identifier'] == f'tool-heading-{tool}' and node['role'] == 'AXHeading'
+               for node in snapshot['nodes'])
+
+
 def audit(pid):
     OUTPUT.mkdir(parents=True, exist_ok=True)
     BINARY.parent.mkdir(parents=True, exist_ok=True)
@@ -34,6 +39,7 @@ def audit(pid):
     workbook_root = Path.home() / 'Library/Application Support/com.electricity.toolbox/development/data/webview-ui-sample/data/上网电量抓取/输出'
     existing = set(workbook_root.rglob('*.xlsx'))
     nav=[n for n in initial['nodes'] if n['identifier'].startswith('nav-')]
+    if len(nav) != 16: raise RuntimeError(f'Expected 16 tool entries, got {len(nav)}')
     pages=[]
     for n in nav:
         tool=n['identifier'].removeprefix('nav-')
@@ -42,9 +48,9 @@ def audit(pid):
         # Navigation is reversible, so retry once if the page did not change.
         time.sleep(.3)
         s=capture()
-        if '当前功能：'+n['title'] not in text(s):
+        if not has_tool_heading(s, tool):
             capture('--press-id', n['identifier'])
-        s=wait(lambda s: '当前功能：'+n['title'] in text(s))
+        s=wait(lambda s: has_tool_heading(s, tool))
         time.sleep(.25)
         s=capture()
         (OUTPUT/f'{tool}.json').write_text(json.dumps(s,ensure_ascii=False,indent=2))
@@ -63,9 +69,9 @@ def audit(pid):
     wait(lambda s:'样例来源' in text(s) and '样例目标' in text(s))
     capture('--press','关闭')  # incomplete new document is never persisted
     capture('--press-id','nav-online-energy')
-    capture('--set','开始日期','2026-11-10')
-    capture('--set','结束日期','2026-11-11')
-    capture('--press','开始日期')
+    capture('--set-id','online-energy-start','2026-11-10')
+    capture('--set-id','online-energy-end','2026-11-11')
+    capture('--press-id','online-energy-start')
     capture('--press-id','online-energy-calendar-0-2026-11-10')
     capture('--press-id','online-energy-calendar-0-2026-11-11')
     # Native AX writes can bypass React's input event. The submit path reads the

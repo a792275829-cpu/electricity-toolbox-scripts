@@ -1095,6 +1095,21 @@ tr > :first-child { text-align: start; }
 @media (max-width: 36rem) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+@page { size: A4 landscape; margin: 12mm; }
+@media print {
+  :root { color-scheme: light; }
+  body { background: white; }
+  .sidebar, .skip-link { display: none; }
+  .wrap { margin: 0; padding: 0; max-inline-size: none; }
+  h2, h3, h4, summary { break-after: avoid; }
+  thead { display: table-header-group; }
+  tr, .kpis { break-inside: avoid; }
+  .table-scroll { overflow: visible; }
+  .detail-table tr > th:first-child { position: static; }
+  table { font-size: 8pt; }
+  th, td { white-space: normal; overflow-wrap: anywhere; padding: 2pt 3pt; }
+}
+
 """
 
         return f"""<!doctype html>

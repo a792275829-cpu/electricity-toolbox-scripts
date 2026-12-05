@@ -4,6 +4,8 @@ import {
   needsManualLogin,
   copyTableRow,
   restoreTaskLogs,
+  appendLog,
+  logLimitNotice,
   type Task,
 } from "./types";
 
@@ -47,6 +49,20 @@ describe("task logs after WebView reload", () => {
       error: null,
     },
   ];
+  it("limits the retained line and character counts while keeping the latest entry", () => {
+    const lines = Array.from(
+      { length: 2100 },
+      (_, index) => `日志 ${index}`,
+    ).join("\n");
+    const tail = appendLog(lines + "\n", "最近一行");
+    expect(tail).toContain(logLimitNotice);
+    expect(tail).not.toContain("日志 0\n");
+    expect(tail.trimEnd().split("\n")).toHaveLength(2001);
+    expect(tail).toMatch(/最近一行\n$/);
+    expect(appendLog("大".repeat(260_000) + "\n", "结束")).toBe(
+      logLimitNotice + "\n结束\n",
+    );
+  });
   it("restores the first exception and failed status without starting another task", () => {
     const logs = restoreTaskLogs(history, {
       cursor: 3,

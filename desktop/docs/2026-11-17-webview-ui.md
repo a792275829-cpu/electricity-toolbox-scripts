@@ -1,6 +1,6 @@
 # WebView 完整界面源码版验证
 
-状态：开发入口可用，尚未替换正式版 Tk；截至 2026-11-17。后续界面或业务变更后需要重新执行验收。
+状态：开发入口可用。以下表格记录 2026-11-17 首轮验收；当前验收状态见表格下方。
 
 ## 实现范围
 
@@ -22,7 +22,9 @@ React 按原 Tk 的三栏结构、灰白主题、字号、间距、中文字段�
 | 安全重启 | 原生 AX 触发，旧界面与后台退出，开发服务器、完整界面与新后台恢复 |
 | 启动入口 | 原版启动器与 WebView 模式 smoke 通过 |
 
-原生 AX 验收由 `tooling/webview_ui_audit.py` 执行；完整结果为 `logs/ui-replica/summary.json`。它只操作离线样例，使用编译后的 Swift AX 客户端，不通过 DOM 注入完成验收。WebKit 偶尔先确认 AXPress 再派发点击，页面导航允许一次有界重试；业务提交不自动重放。
+原生 AX 验收由 `tooling/webview_ui_audit.py --pid <离线样例进程号>` 执行，完整结果为 `logs/ui-replica/summary.json`。界面改动后应重跑，页面导航以业务页标题的 AX identifier 为准。WebKit 偶尔先确认 AXPress 再派发点击，页面导航允许一次重试。
+
+2026-12-05 已修复过时的导航断言。Chromium 中使用隔离 Python 服务验证了 16 页导航、键盘日历、取消和重新导出、WPS 区域校验及手动补录确认。原生 WKWebView 窗口已启动，Swift 探针本次仅返回应用根节点，原生 AX 交互尚待回归。
 
 Python 回归命令：
 

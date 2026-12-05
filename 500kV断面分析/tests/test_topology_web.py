@@ -130,9 +130,7 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(self.errors, [])
 
     def matrix(self):
-        # 画布尺寸变化时 ResizeObserver 会按差值的一半平移视图；等两帧尺寸和
-        # 变换都不再变化再读数，否则首次布局长出滚动条时会把 10 像素左右的
-        # 位移算进滚轮结果里（CI 上偶发）。
+        # 等两帧尺寸和变换稳定，避免把首次自动适配算进交互结果。
         previous = None
         for _ in range(20):
             self.page.evaluate('()=>new Promise(requestAnimationFrame)')
@@ -201,6 +199,16 @@ class BrowserTests(unittest.TestCase):
         saved = model.load_catalog()
         self.assertEqual(saved['nodes'], self.data['nodes'])
         self.assertEqual(saved['edges'], self.data['edges'])
+
+    def test_selection_and_resize_preserve_the_panned_canvas(self):
+        self.wheel(37, 55)
+        before = self.matrix()
+        canvas = self.page.locator('#canvas').bounding_box()
+        self.choose(0)
+        self.assertEqual(self.matrix(), before)
+        self.assertEqual(self.page.locator('#canvas').bounding_box(), canvas)
+        self.page.set_viewport_size({'width': 1100, 'height': 740})
+        self.assertEqual(self.matrix(), before)
 
     def test_readable_layout_prioritizes_library_and_larger_type(self):
         self.choose(0)

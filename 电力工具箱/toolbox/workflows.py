@@ -17,6 +17,19 @@ from .runtime import load_module, node_executable, python_executable
 from .service_catalog import desktop_catalog
 
 
+class FieldValidationError(ValueError):
+    def __init__(self, field, message):
+        super().__init__(message)
+        self.field = field
+
+
+def _validated_date(key, value):
+    try:
+        return parse_date_input(str(value))
+    except ValueError as error:
+        raise FieldValidationError(key, str(error)) from error
+
+
 def validate(paths, tool_id, action, values):
     tool = next((t for t in desktop_catalog(paths) if t["id"] == tool_id), None)
     if tool is None or action not in [a["id"] for a in tool["actions"]]:
@@ -36,18 +49,18 @@ def validate(paths, tool_id, action, values):
         value = p[key]
         if f["kind"] == "boolean":
             if type(value) is not bool:
-                raise ValueError(f"{f['label']}必须为布尔值")
+                raise FieldValidationError(key, f"{f['label']}必须为布尔值")
         elif f["kind"] == "files":
             if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-                raise ValueError(f"{f['label']}必须为文件列表")
+                raise FieldValidationError(key, f"{f['label']}必须为文件列表")
         elif not isinstance(value, (str, int, float)) or isinstance(value, bool):
-            raise ValueError(f"{f['label']}格式错误")
+            raise FieldValidationError(key, f"{f['label']}格式错误")
         if f["kind"] == "select" and value not in [v[0] for v in f["choices"]]:
-            raise ValueError(f"{f['label']}选项无效")
+            raise FieldValidationError(key, f"{f['label']}选项无效")
         if f["kind"] == "date" and value:
-            p[key] = normalize_date_input(str(value))
+            p[key] = _validated_date(key, value).isoformat()
     if p.get("start_date") and p.get("end_date") and p["start_date"] > p["end_date"]:
-        raise ValueError("结束日期不能早于开始日期")
+        raise FieldValidationError("end_date", "结束日期不能早于开始日期")
     # Building the execution plan validates all inputs before a task is accepted.
     plan(paths, tool_id, action, p)
     return p
@@ -56,10 +69,10 @@ def validate(paths, tool_id, action, values):
 def required_path(p, key, *, directory=False, exists=True):
     value = str(p.get(key, "")).strip()
     if not value:
-        raise ValueError(f"请选择或填写：{key}")
+        raise FieldValidationError(key, f"请选择或填写：{key}")
     path = Path(value).expanduser().resolve()
     if exists and not (path.is_dir() if directory else path.is_file()):
-        raise ValueError(f"文件或目录不存在：{path}")
+        raise FieldValidationError(key, f"文件或目录不存在：{path}")
     return path
 
 
@@ -89,7 +102,9 @@ def plan(paths, tool_id, action, p):
                   "market-table": paths.market_table_update, "group-upload": paths.group_upload,
                   "spot-price": paths.spot_price_update, "transaction-info": paths.transaction_info_update}[tool_id]
         return [([py, str(script), "--login", *(["--headed"] if tool_id in {"market-table", "spot-price", "transaction-info"} else [])], script.parent)]
-    day = lambda k: parse_date_input(str(p.get(k, "")))
+    def day(key):
+        return _validated_date(key, p.get(key, ""))
+
     optional_start = day("start_date") if p.get("start_date") else None
     if tool_id == "online-energy":
         return [(commands.dated_range_script(paths.online_energy,

@@ -99,7 +99,6 @@
 }
 
 #nodePriceTooltip { padding:6px 9px; background:rgba(255,255,255,.25); border-color:rgba(145,163,188,.12); backdrop-filter:blur(1px); -webkit-backdrop-filter:blur(1px); box-shadow:0 2px 8px rgba(28,44,66,.06); font-variant-numeric:tabular-nums; }
-body[data-theme=dark] #nodePriceTooltip { background:rgba(12,23,38,.25); }
 
 /* Shared typography for both analysis views. Map labels retain their drawing scale. */
 :root { --font-ui:12px; --font-body:13px; --font-heading:14px; --font-title:16px; --font-note:11px; }

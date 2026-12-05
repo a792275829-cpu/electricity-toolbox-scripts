@@ -16,7 +16,7 @@ from toolbox_shared.wps_config import WRITE_CONFIRMATION
 from .runtime import ToolPaths, TaskRegistry, python_executable, utf8_environment
 from .service_catalog import desktop_catalog
 from .tasks import ProcessRunner, ProcessExecutionError, TaskEvent, TaskEventKind
-from .workflows import validate
+from .workflows import FieldValidationError, validate
 from .tasks.errors import RemoteTaskError, error_detail
 
 PROTOCOL_VERSION = 3
@@ -53,6 +53,8 @@ class ToolboxService:
     def snapshots(self):
         return [dict(id=s.task_id, tool_id=self._tasks.get(s.task_id, ""), name=s.name,
                      state=s.state.value, cancellable=s.cancellable, message=redact(s.message),
+                     created_at=s.created_at.isoformat(), started_at=s.started_at.isoformat() if s.started_at else None,
+                     progress=s.progress,
                      result=s.result, error=redact(str(s.error)) if s.error else None,
                      error_detail=error_detail(s.error, tool_id=self._tasks.get(s.task_id, ""), stage="worker") if s.error else None)
                 for s in self.registry.snapshots()]
@@ -192,7 +194,18 @@ class ToolboxService:
             raise ValueError("该工具不支持自动匹配")
         if method == "prepare_task":
             tool, action = params.get("tool_id"), params.get("action", "run")
-            values = validate(self.paths, tool, action, params.get("values", {}))
+            try:
+                values = validate(self.paths, tool, action, params.get("values", {}))
+            except FieldValidationError as error:
+                if params.get("field_feedback") is not True:
+                    raise
+                field = next((item for item in self._tools[tool]["fields"] if item["key"] == error.field), None)
+                if field is None:
+                    raise
+                message = f"{field['label']}：{error}"
+                if str(error) == f"请选择或填写：{error.field}":
+                    message = f"请选择或填写{field['label']}。"
+                return dict(field_error=dict(field=error.field, message=redact(message)))
             # Internal derived paths belong to the worker, not the public form
             # contract. Returning them makes the subsequent start reject its own
             # prepared request (e.g. summary-upload's output_file).

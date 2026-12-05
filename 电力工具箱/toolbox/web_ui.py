@@ -71,6 +71,27 @@ class WebUI:
         if method == "ui.credentials.status": return self.verifier.status()
         if method == "ui.credentials.cancel": return self.verifier.cancel()
         if method == "ui.date.normalize": return normalize_date_input(str(params["value"]))
+        if method == "ui.wps.region.validate":
+            from openpyxl.utils.exceptions import CellCoordinatesException
+            from toolbox_shared.wps_values import parse_start_cell, range_from_cells
+            errors = {}
+            for side in ("source", "target"):
+                sheet, start, end = (f"{side}_{part}" for part in ("sheet", "start", "end"))
+                if not str(params.get(sheet, "")).strip():
+                    errors[sheet] = "请填写工作表名称。"
+                for key in (start, end):
+                    try:
+                        row, column = parse_start_cell(str(params.get(key, "")))
+                        if row > 1_048_576 or column > 16_384:
+                            errors[key] = "单元格超出 Excel 的 XFD1048576 范围。"
+                    except (ValueError, CellCoordinatesException):
+                        errors[key] = "请输入 A1 格式的单元格，例如 B2。"
+                if start not in errors and end not in errors:
+                    try:
+                        range_from_cells(params[start], params[end])
+                    except ValueError:
+                        errors[end] = "结束单元格的行号和列都不能小于起始单元格。"
+            return errors
         if method == "ui.requires_credentials":
             from .page_contracts import requires_qingneng
             return requires_qingneng(params["tool_id"],params.get("action","run"),params.get("values",{}))

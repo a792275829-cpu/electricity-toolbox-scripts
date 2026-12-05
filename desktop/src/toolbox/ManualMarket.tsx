@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { call } from "../api";
 import { Button, Modal, shiftDate } from "./controls";
 import type { Values } from "./types";
@@ -8,11 +15,13 @@ export function ManualMarket({
   initial,
   onSave,
   onClose,
+  closeGuard,
 }: {
   reportDate: string;
   initial: Values;
   onSave: (value: Values) => void;
   onClose: () => void;
+  closeGuard: Ref<() => Promise<boolean>>;
 }) {
   const [fields, setFields] = useState<any[]>([]);
   const [period, setPeriod] = useState("day_ahead");
@@ -25,6 +34,7 @@ export function ManualMarket({
   const [fieldsError, setFieldsError] = useState("");
   const inputs = useRef<HTMLDivElement>(null);
   const revision = useRef(0);
+  const confirming = useRef(false);
   async function loadFields() {
     setFieldsError("");
     try {
@@ -77,6 +87,45 @@ export function ManualMarket({
     revision.current++;
     setData(readManual());
   }
+  const hasText = (record: Values, key: string, type: string) =>
+    String(record[key]?.[type] ?? "").trim();
+  async function confirmDiscard(text: string) {
+    if (saving || confirming.current) return false;
+    confirming.current = true;
+    try {
+      return await ask(text, {
+        title: "确认放弃录入",
+        kind: "warning",
+        okLabel: "放弃",
+        cancelLabel: "继续编辑",
+      });
+    } catch (error) {
+      setError(String(error));
+      return false;
+    } finally {
+      confirming.current = false;
+    }
+  }
+  async function canClose() {
+    if (saving || confirming.current) return false;
+    const current = readManual();
+    const dirty = ["day_ahead", "realtime"].some((key) =>
+      fields.some((field) =>
+        ["value", "comparison"].some(
+          (type) =>
+            hasText(current[key] ?? {}, field.key, type) !==
+            hasText(initial[key] ?? {}, field.key, type),
+        ),
+      ),
+    );
+    return (
+      !dirty || (await confirmDiscard("两个页签中的修改尚未保存，确认关闭？"))
+    );
+  }
+  useImperativeHandle(closeGuard, () => canClose);
+  async function close() {
+    if (await canClose()) onClose();
+  }
   async function save() {
     if (saving) return;
     revision.current++;
@@ -101,7 +150,7 @@ export function ManualMarket({
     ),
   ).length;
   return (
-    <Modal title="手动填写数据" wide onClose={onClose}>
+    <Modal title="手动填写数据" wide onClose={() => void close()}>
       <div className="tb-tabs" role="tablist">
         {[
           ["day_ahead", "日前市场"],
@@ -191,10 +240,15 @@ export function ManualMarket({
           </tbody>
         </table>
         <Button
-          disabled={saving || !fields.length}
+          disabled={saving || !filled}
           run={() => {
-            revision.current++;
-            setData({ ...data, [period]: {} });
+            void confirmDiscard("清空当前页签中填写的所有数值？").then(
+              (confirmed) => {
+                if (!confirmed) return;
+                revision.current++;
+                setData({ ...data, [period]: {} });
+              },
+            );
           }}
         >
           清空本页
@@ -202,7 +256,7 @@ export function ManualMarket({
         {error && <p role="alert">{error}</p>}
       </div>
       <footer>
-        <Button disabled={saving} run={onClose}>
+        <Button disabled={saving} run={() => void close()}>
           取消
         </Button>
         <Button

@@ -1,6 +1,5 @@
-.toolbox-app,
-.tb-modal,
-.tb-calendar {
+:is(.toolbox-app, .tb-modal, .tb-calendar, .tb-loading) {
+  color-scheme: light;
   font-family: -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 13px;
   color: #202c36;
@@ -15,7 +14,7 @@
   height: 100vh;
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) 30px;
+  grid-template-rows: minmax(0, 1fr) 34px;
   overflow: hidden;
 }
 .toolbox-app.with-rail {
@@ -39,7 +38,7 @@
   flex-direction: column;
   padding: 18px 14px 0;
 }
-.toolbox-sidebar h1 {
+.toolbox-sidebar .sidebar-title {
   font-size: 14px;
   margin: 0 0 0 2px;
   line-height: 24px;
@@ -183,8 +182,10 @@
   line-height: 27px;
   font-weight: 500;
 }
-.toolbox-app :is(button, select, pre, a, summary):focus-visible,
-.tb-modal :is(button, select, pre):focus-visible,
+.toolbox-app
+  :is(button, input, select, textarea, pre, a, summary):focus-visible,
+.tb-modal :is(button, input, select, textarea, pre, summary):focus-visible,
+.tb-loading button:focus-visible,
 .tb-calendar button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -313,7 +314,7 @@
   background: #e9e9e4;
   border-color: #92928a;
 }
-.tb-check.option:focus-within {
+.tb-check.option:has(input:focus-visible) {
   outline: 2px solid var(--accent);
 }
 .tb-segments {
@@ -351,30 +352,34 @@
   color: #b5b5b0;
   cursor: default;
 }
-.tb-segments label:focus-within {
+.tb-segments label:has(input:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+.tb-segments label.selected:has(input:focus-visible) {
+  outline-color: #fff;
 }
 .tb-dates {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 .tb-dates > input {
   width: 126px;
   font-size: 13px;
 }
-.tb-dates:has(> input:only-child) > input {
+.tb-dates.single > input {
   width: 180px;
 }
 .tb-dates > span {
   padding: 0 0;
   line-height: 18px;
 }
-.muted {
-  color: #777772;
-  font-size: 11px;
+:is(.toolbox-app, .tb-modal) .muted {
+  color: var(--muted);
+  font-size: 12px;
 }
 .verbatim {
   white-space: pre-wrap;
@@ -446,12 +451,15 @@
   flex-direction: column;
 }
 .task-list {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0;
   position: relative;
   min-height: 100px;
   flex: 1;
   overflow: auto;
 }
-.task-list > button {
+.task-list button {
   display: block;
   white-space: nowrap;
   overflow: hidden;
@@ -462,16 +470,17 @@
   color: #262626;
   width: 100%;
   padding: 3px;
-  font: 11px/16px inherit;
+  font: inherit;
+  line-height: 16px;
   cursor: pointer;
 }
-.task-list > button.selected {
+.task-list button.selected {
   background: #deded8;
 }
-.task-list > button.failed {
+.task-list button.failed {
   color: #a65044;
 }
-.task-list > button.succeeded {
+.task-list button.succeeded {
   color: #55705b;
 }
 .task-center > .tb-button {
@@ -479,13 +488,10 @@
   width: 100%;
 }
 .empty-records {
-  position: absolute;
-  top: 30%;
-  left: 0;
-  width: 100%;
+  padding: 16px 0;
   text-align: center;
-  font-size: 10px;
-  color: #858580;
+  font-size: 12px;
+  color: #6b6b66;
 }
 .credentials-panel {
   border-top: 1px solid #92928a;
@@ -513,7 +519,7 @@
 }
 .account-status {
   flex: 1;
-  font-size: 10px;
+  font-size: 12px;
   text-align: right;
   color: #666;
   line-height: 14px;
@@ -549,7 +555,7 @@
 .diagnostic-health {
   margin: 8px 0 2px !important;
   color: #62625c;
-  font-size: 10px;
+  font-size: 12px;
 }
 .diagnostic-panel > .muted {
   line-height: 18px;
@@ -567,7 +573,7 @@
   margin-top: 8px;
 }
 .diagnostic-panel .muted {
-  font-size: 10px;
+  font-size: 12px;
 }
 .toolbox-status {
   grid-column: 1/-1;
@@ -575,27 +581,33 @@
   align-items: center;
   gap: 14px;
   padding: 3px 14px;
-  font-size: 10px;
-  color: #9a9a94;
+  font-size: 12px;
+  color: #5f5f5a;
   white-space: nowrap;
 }
 .toolbox-status .tb-button {
   height: 24px;
   padding: 2px 10px;
-  color: #777772;
-  font-size: 10px;
+  color: #5f5f5a;
+  font-size: 12px;
 }
 .toolbox-status .version {
-  font: inherit;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  padding: 0;
-  cursor: pointer;
+  color: var(--accent);
 }
 .sample-indicator {
-  font-size: 10px;
-  color: #777772;
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: #214f70;
+  background: #e4eef5;
+  font-weight: 600;
+}
+.sample-indicator.sample {
+  color: #754600;
+  background: #fff1d6;
+}
+.account-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .new-update {
   color: #fff !important;
@@ -605,15 +617,17 @@
 .tb-modal {
   border: 1px solid #ccc;
   border-radius: 9px;
-  padding: 18px;
-  min-width: 480px;
+  padding: 0 18px;
+  width: min(540px, calc(100vw - 24px));
   max-width: min(900px, 95vw);
   max-height: 94vh;
   overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 62px 0;
   box-shadow: 0 14px 60px #0003;
 }
 .tb-modal.wide {
-  width: 860px;
+  width: min(860px, calc(100vw - 24px));
 }
 .tb-modal::backdrop {
   background: #0002;
@@ -622,7 +636,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 14px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #fff;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 12px;
 }
 .tb-modal > header h2 {
   font-size: 18px;
@@ -635,6 +655,12 @@
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding: 10px 0;
+  background: #fff;
+  border-top: 1px solid var(--border);
   margin-top: 12px;
 }
 .tb-modal .frame-body {
@@ -726,7 +752,7 @@
   position: sticky;
   top: 0;
   background: #f7f7f5;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 400;
   color: #62625c;
   border-bottom: 1px solid #e8e8e5;
@@ -739,7 +765,7 @@
   height: 30px;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: clip;
+  text-overflow: ellipsis;
 }
 .tb-tree tr.selected {
   background: #deded8;
@@ -836,14 +862,17 @@
   border: 1px solid #d2d2cc;
   border-radius: 8px;
   box-shadow: 0 6px 24px #0002;
-  min-width: 300px;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
 }
 .calendar-months {
   display: flex;
   gap: 18px;
 }
 .calendar-month {
-  width: 285px;
+  width: clamp(245px, 43vw, 285px);
 }
 .calendar-nav {
   display: flex;
@@ -869,7 +898,7 @@
   text-align: center;
 }
 .calendar-grid > span {
-  font-size: 10px;
+  font-size: 12px;
   color: #777772;
   padding: 4px;
 }
@@ -884,7 +913,7 @@
   padding: 0;
 }
 .calendar-grid > button.adjacent {
-  color: #b0b0a8;
+  color: #6b6b66;
 }
 .calendar-grid > button.in-range {
   background: #eeeeea;
@@ -905,7 +934,7 @@
   margin-top: 8px;
   padding-top: 5px;
   color: #777772;
-  font-size: 10px;
+  font-size: 12px;
 }
 .tb-calendar > .tb-button {
   width: 100%;
@@ -924,12 +953,12 @@
 @media (max-width: 1250px) {
   .toolbox-app,
   .toolbox-app.with-rail {
-    grid-template-columns: 228px minmax(0, 1fr);
+    grid-template-columns: 248px minmax(0, 1fr);
   }
   .toolbox-rail {
     position: absolute;
     z-index: 2;
-    inset: 0 0 30px auto;
+    inset: 0 0 34px auto;
     width: 280px;
     background: #fff;
     border-left: 1px solid var(--border);
@@ -948,8 +977,6 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  max-height: 90px;
-  overflow: auto;
   flex-shrink: 0;
   padding-top: 8px;
 }
@@ -963,20 +990,7 @@
 .tool-page[data-tool="online-energy"] .page-content {
   flex: 0 0 auto;
 }
-.market-workbook > span {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.market-workbook-path {
-  margin-left: calc(var(--label-width) + 8px);
-}
-.market-workbook-path input {
-  width: 100%;
-  margin-top: 4px;
-}
+
 .market-mapping {
   width: 100%;
   margin-top: 12px;
@@ -1122,14 +1136,10 @@
 .trade-analysis .file-list,
 .section-analysis .file-list {
   height: auto;
-  max-height: 140px;
   margin-top: 8px;
 }
 .tool-page[data-tool="wind-forecast"] .page-content {
   flex: 0 1 auto;
-}
-.tool-page[data-tool="wind-forecast"] .task-results {
-  max-height: none;
 }
 .wind-thumbnail {
   display: block;
@@ -1164,4 +1174,64 @@
 .station-result {
   grid-column: 2;
   justify-self: start;
+}
+
+.field-error,
+.date-error {
+  color: #a1261d;
+  font-size: 12px;
+}
+.date-error {
+  flex-basis: 100%;
+}
+.business-action {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+}
+.diagnostic-summary {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.toolbox-rail {
+  overflow: auto;
+}
+:is(.toolbox-app, .tb-modal, .tb-loading) .error {
+  padding: 8px;
+  border: 1px solid #e8c7c2;
+  background: #fff7f4;
+  color: #8e2d23;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 8px;
+}
+.toolbox-app .release-notes {
+  white-space: pre-wrap;
+}
+.tb-modal .release-notes {
+  white-space: pre-wrap;
+  font-size: 12px;
+  max-height: 220px;
+  overflow: auto;
+}
+.toolbox-app progress,
+.tb-modal progress {
+  accent-color: var(--accent);
+}
+@media (max-width: 570px) {
+  .calendar-months {
+    flex-wrap: wrap;
+  }
+}
+
+.path-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.wps-connection .form-row > label:first-child {
+  width: 104px;
 }

@@ -41,7 +41,7 @@ export function DataTable({
   rows: any[][];
   selected: number[];
   onSelect: (rows: number[]) => void;
-  onEdit?: () => void;
+  onEdit?: (index: number) => void;
   name?: string;
 }) {
   return (
@@ -50,11 +50,21 @@ export function DataTable({
         <thead>
           <tr>
             {headings.map((heading) => (
-              <th key={heading}>{heading}</th>
+              <th key={heading} scope="col">
+                {heading}
+              </th>
             ))}
+            {onEdit && <th scope="col">操作</th>}
           </tr>
         </thead>
         <tbody>
+          {!rows.length && (
+            <tr>
+              <td colSpan={headings.length + Number(!!onEdit)}>
+                暂无{name}，请添加{name}。
+              </td>
+            </tr>
+          )}
           {rows.map((row, index) => (
             <tr
               key={index}
@@ -72,12 +82,13 @@ export function DataTable({
                     : [index],
                 )
               }
-              onDoubleClick={onEdit}
+              onDoubleClick={() => onEdit?.(index)}
               onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return;
                 if (event.key === " " || event.key === "Enter") {
                   event.preventDefault();
                   onSelect([index]);
-                  if (event.key === "Enter") onEdit?.();
+                  if (event.key === "Enter") onEdit?.(index);
                 }
                 if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                   event.preventDefault();
@@ -102,6 +113,16 @@ export function DataTable({
                   {String(value ?? "")}
                 </td>
               ))}
+              {onEdit && (
+                <td>
+                  <Button
+                    aria-label={`编辑${name} ${index + 1}：${row[0]}`}
+                    run={() => onEdit(index)}
+                  >
+                    编辑
+                  </Button>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
@@ -125,36 +146,90 @@ function RegionEditor({
 }) {
   const [value, setValue] = useState(copy(initial));
   const [error, setError] = useState("");
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const submitting = useRef(false);
+  const invalidField = regionFields.find(([key]) => errors[key])?.[0];
+  useEffect(() => {
+    if (invalidField) document.getElementById(`field-${invalidField}`)?.focus();
+  }, [errors, invalidField]);
+  async function submit() {
+    if (submitting.current) return;
+    submitting.current = true;
+    setError("");
+    const current = dialogValues(value);
+    const dialog = document
+      .getElementById("field-source_sheet")
+      ?.closest("dialog");
+    try {
+      const result = await call<Record<string, string>>(
+        "ui.wps.region.validate",
+        current,
+      );
+      if (
+        !dialog?.open ||
+        regionFields.some(
+          ([key]) =>
+            (dialog.querySelector<HTMLInputElement>(`#field-${key}`)?.value ??
+              "") !== current[key],
+        )
+      )
+        return;
+      setErrors(result);
+      if (!Object.keys(result).length) onSave(current);
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      submitting.current = false;
+    }
+  }
   return (
     <Modal title="写入区域" onClose={onClose}>
       <div className="dialog-form">
-        {regionFields.map(([key, label]) => (
-          <div className="form-row" key={key}>
-            <label htmlFor={`field-${key}`}>{label}</label>
-            <TextField
-              field={key}
-              value={value[key]}
-              label={label}
-              onChange={(text) => setValue({ ...value, [key]: text })}
-            />
-            {key.endsWith("sheet") && (
-              <select
-                aria-label={`${label}列表`}
-                value=""
-                onChange={(event) =>
-                  setValue({ ...value, [key]: event.target.value })
-                }
-              >
-                <option value="">选择工作表</option>
-                {(key === "source_sheet" ? sourceSheets : targetSheets).map(
-                  (sheet) => (
+        {regionFields.map(([key, label]) => {
+          const sheets = key === "source_sheet" ? sourceSheets : targetSheets;
+          return (
+            <div className="form-row" key={key}>
+              <label htmlFor={`field-${key}`}>{label}</label>
+              <TextField
+                field={key}
+                value={value[key]}
+                label={label}
+                errorId={errors[key] ? `wps-error-${key}` : undefined}
+                onChange={(text) => {
+                  setValue((previous) => ({ ...previous, [key]: text }));
+                  if (errors[key])
+                    setErrors((previous) => ({ ...previous, [key]: "" }));
+                }}
+              />
+              {key.endsWith("sheet") && !!sheets.length && (
+                <select
+                  aria-label={`${label}列表`}
+                  value={sheets.includes(value[key]) ? value[key] : ""}
+                  onChange={(event) => {
+                    if (!event.target.value) return;
+                    setValue({ ...value, [key]: event.target.value });
+                    if (errors[key])
+                      setErrors((previous) => ({ ...previous, [key]: "" }));
+                  }}
+                >
+                  <option value="">选择工作表</option>
+                  {sheets.map((sheet) => (
                     <option key={sheet}>{sheet}</option>
-                  ),
-                )}
-              </select>
-            )}
-          </div>
-        ))}
+                  ))}
+                </select>
+              )}
+              {errors[key] && (
+                <span
+                  id={`wps-error-${key}`}
+                  className="field-error"
+                  role="alert"
+                >
+                  {errors[key]}
+                </span>
+              )}
+            </div>
+          );
+        })}
       </div>
       {error && (
         <p className="error" role="alert">
@@ -162,16 +237,7 @@ function RegionEditor({
         </p>
       )}
       <footer>
-        <Button
-          run={() => {
-            const current = dialogValues(value);
-            if (regionFields.some(([key]) => !String(current[key]).trim())) {
-              setError("请填写来源和目标的工作表、起始单元格及结束单元格。");
-              return;
-            }
-            onSave(current);
-          }}
-        >
+        <Button primary run={() => void submit()}>
           确定
         </Button>
         <Button run={onClose}>取消</Button>
@@ -189,7 +255,7 @@ function DocumentEditor({
 }: {
   initial: Values;
   config: Values;
-  save: (draft: Values, close: boolean) => void;
+  save: (draft: Values, close: boolean) => Promise<string>;
   onClose: () => void;
   execute: (action: string, values: Values) => Promise<any>;
 }) {
@@ -211,6 +277,23 @@ function DocumentEditor({
   const [sourceSheets, setSourceSheets] = useState<string[]>([]);
   const [targetSheets, setTargetSheets] = useState<string[]>([]);
   const [status, setStatus] = useState("");
+  const [saveState, setSaveState] = useState({ text: "", failed: false });
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  const lastSaved = useRef(draft);
+  const saveAttempt = useRef(0);
+  async function saveDraft(value: Values, close: boolean) {
+    const attempt = ++saveAttempt.current;
+    setSaveState({ text: "正在保存配置…", failed: false });
+    const error = await saveRef.current(value, close);
+    if (attempt !== saveAttempt.current) return;
+    if (!error) lastSaved.current = value;
+    if (!close && latest.current !== value) return;
+    setSaveState({
+      text: error ? `配置保存失败：${error}` : "配置已保存",
+      failed: !!error,
+    });
+  }
   const [reading, setReading] = useState(false);
   const revision = useRef(0);
   const latest = useRef(draft);
@@ -220,8 +303,13 @@ function DocumentEditor({
     value.regions.length &&
     (value.source_type === "kdocs" ? value.source_url : value.local_file);
   useEffect(() => {
-    if (!valid(draft)) return;
-    const timer = setTimeout(() => save(draft, false), 500);
+    if (draft === lastSaved.current) return;
+    if (!valid(draft)) {
+      setSaveState({ text: "请补齐配置后保存。", failed: false });
+      return;
+    }
+    setSaveState({ text: "有待保存的修改", failed: false });
+    const timer = setTimeout(() => void saveDraft(draft, false), 500);
     return () => clearTimeout(timer);
   }, [draft]);
   useEffect(() => {
@@ -326,6 +414,7 @@ function DocumentEditor({
           <div className="form-row">
             <label>数据来源</label>
             <Segments
+              label="数据来源"
               choices={[
                 ["excel", "本地表格"],
                 ["kdocs", "金山文档"],
@@ -387,6 +476,8 @@ function DocumentEditor({
             添加区域
           </Button>
           <Button
+            disabled={selected.length !== 1}
+            title={selected.length !== 1 ? "请先选择适用的行" : "编辑"}
             run={() => {
               if (selected.length)
                 setRegion({
@@ -398,6 +489,8 @@ function DocumentEditor({
             编辑
           </Button>
           <Button
+            disabled={selected.length !== 1}
+            title={selected.length !== 1 ? "请先选择适用的行" : "复制"}
             run={() => {
               if (selected.length) {
                 const result = copyTableRow(draft.regions, selected[0]);
@@ -409,6 +502,8 @@ function DocumentEditor({
             复制
           </Button>
           <Button
+            disabled={!selected.length}
+            title={!selected.length ? "请先选择适用的行" : "删除"}
             run={() =>
               set(
                 "regions",
@@ -429,17 +524,17 @@ function DocumentEditor({
           )}
           selected={selected}
           onSelect={setSelected}
-          onEdit={() => {
-            if (selected.length)
-              setRegion({
-                index: selected[0],
-                value: draft.regions[selected[0]],
-              });
-          }}
+          onEdit={(index) => setRegion({ index, value: draft.regions[index] })}
         />
       </Frame>
       <footer>
-        <Button run={onClose}>取消</Button>
+        <span
+          className={saveState.failed ? "field-error" : "muted"}
+          role={saveState.failed ? "alert" : "status"}
+        >
+          {saveState.text}
+        </span>
+        <Button run={onClose}>关闭配置</Button>
         <Button
           run={() => {
             const current = dialogValues(draft);
@@ -449,7 +544,7 @@ function DocumentEditor({
               );
               return;
             }
-            save(current, true);
+            void saveDraft(current, true);
           }}
         >
           保存配置
@@ -493,6 +588,9 @@ export function WpsEditor({
   const [browserStatus, setBrowserStatus] = useState("尚未检查浏览器连接");
   const [login, setLogin] = useState({ state: "unknown", message: "尚未检查" });
   const [preview, setPreview] = useState<any>(null);
+  const [configError, setConfigError] = useState("");
+  const [operationError, setOperationError] = useState("");
+  const [connectionOpen, setConnectionOpen] = useState(true);
   const configRef = useRef(config);
   configRef.current = config;
   const editIndex = useRef(-1);
@@ -503,10 +601,18 @@ export function WpsEditor({
     config.document_titles?.[row.kdocs_url] ||
     row.kdocs_url ||
     "未设置目标";
-  const persist = (patch: Values) => {
+  const persist = async (patch: Values) => {
     const value = { ...configRef.current, ...patch };
     configRef.current = value;
-    return onConfig(value);
+    try {
+      await onConfig(value);
+      setConfigError("");
+      return "";
+    } catch (error) {
+      const reason = String(error);
+      setConfigError(reason);
+      return reason;
+    }
   };
   async function status(action: string) {
     try {
@@ -516,6 +622,7 @@ export function WpsEditor({
         selected_indexes: "1",
       });
       setBrowserStatus(wpsConnectionStatus(result));
+      if (result.state === "logged_in") setConnectionOpen(false);
       setLogin({
         state: result.state ?? "unknown",
         message: result.message ?? "检查完成",
@@ -533,6 +640,7 @@ export function WpsEditor({
       });
       return;
     }
+    setOperationError("");
     try {
       const result = await execute(previewOnly ? "preview" : "run", {
         config: JSON.stringify(config),
@@ -541,7 +649,7 @@ export function WpsEditor({
       });
       if (previewOnly) setPreview(result);
     } catch (error) {
-      await message(String(error), { title: "执行失败", kind: "error" });
+      setOperationError(String(error));
     }
   }
   function edit(index: number) {
@@ -568,12 +676,25 @@ export function WpsEditor({
     if (next < 0 || next >= configs.length) return;
     const rows = [...configs];
     [rows[index], rows[next]] = [rows[next], rows[index]];
-    await persist({ configs: rows });
-    setSelected([next]);
+    if (!(await persist({ configs: rows }))) setSelected([next]);
   }
   return (
     <div className="wps-body">
-      <details className="wps-connection">
+      {configError && (
+        <p className="error" role="alert">
+          配置保存失败：{configError}
+        </p>
+      )}
+      {operationError && (
+        <p className="error" role="alert">
+          {operationError}
+        </p>
+      )}
+      <details
+        className="wps-connection"
+        open={connectionOpen}
+        onToggle={(event) => setConnectionOpen(event.currentTarget.open)}
+      >
         <summary>
           浏览器连接{" "}
           <span className="muted" role="status">
@@ -584,6 +705,7 @@ export function WpsEditor({
           <div className="form-row">
             <label>连接方式</label>
             <Segments
+              label="连接方式"
               field="browser_mode"
               choices={[
                 ["managed_cdp", "WPS 专用浏览器（推荐）"],
@@ -603,6 +725,10 @@ export function WpsEditor({
               label="浏览器连接地址"
               value={config.cdp_url}
               onChange={(cdp_url) => {
+                setLogin({
+                  state: "unknown",
+                  message: "连接地址已修改，请检查登录状态",
+                });
                 void persist({ cdp_url });
               }}
             />
@@ -637,6 +763,8 @@ export function WpsEditor({
         <div className="table-toolbar">
           <Button run={() => edit(-1)}>添加配置</Button>
           <Button
+            disabled={selected.length !== 1}
+            title={selected.length !== 1 ? "请先选择适用的行" : "编辑"}
             run={() => {
               if (selected.length) edit(selected[0]);
             }}
@@ -644,6 +772,8 @@ export function WpsEditor({
             编辑
           </Button>
           <Button
+            disabled={selected.length !== 1}
+            title={selected.length !== 1 ? "请先选择适用的行" : "复制"}
             run={() => {
               if (selected.length) {
                 const result = copyTableRow(configs, selected[0], true);
@@ -655,6 +785,8 @@ export function WpsEditor({
             复制
           </Button>
           <Button
+            disabled={!selected.length}
+            title={!selected.length ? "请先选择适用的行" : "删除"}
             run={() => {
               if (selected.length)
                 void ask("确认删除选中的配置？", {
@@ -718,6 +850,12 @@ export function WpsEditor({
           </Button>
           <span className="toolbar-spacer" />
           <Button
+            disabled={selected.length !== 1 || selected[0] === 0}
+            title={
+              selected.length !== 1 || selected[0] === 0
+                ? "请先选择适用的行"
+                : "上移"
+            }
             run={() => {
               void move(-1);
             }}
@@ -725,6 +863,14 @@ export function WpsEditor({
             上移
           </Button>
           <Button
+            disabled={
+              selected.length !== 1 || selected[0] === configs.length - 1
+            }
+            title={
+              selected.length !== 1 || selected[0] === configs.length - 1
+                ? "请先选择适用的行"
+                : "下移"
+            }
             run={() => {
               void move(1);
             }}
@@ -741,22 +887,35 @@ export function WpsEditor({
           ])}
           selected={selected}
           onSelect={setSelected}
-          onEdit={() => {
-            if (selected.length) edit(selected[0]);
-          }}
+          onEdit={edit}
         />
         <div className="wps-execution">
+          {(!selection.length || login.state !== "logged_in") && (
+            <p id="wps-run-reason" className="muted">
+              {!selection.length
+                ? "请先选择写入配置。"
+                : login.state === "logged_out"
+                  ? "请在浏览器中登录 WPS，随后刷新登录状态。"
+                  : "请确认浏览器已登录 WPS。"}
+            </p>
+          )}
           {!!selection.length && (
             <span className="muted">
               已选 {selection.length} 个配置，共{" "}
-              {selection.reduce((sum, row) => sum + row.regions.length, 0)} 个写入区域
+              {selection.reduce((sum, row) => sum + row.regions.length, 0)}{" "}
+              个写入区域
             </span>
           )}
           <span className="toolbar-spacer" />
           <Button
             id="wps-writer-action-preview"
             data-action="preview"
-            disabled={busy || !selection.length}
+            disabled={busy || !selection.length || login.state === "logged_out"}
+            aria-describedby={
+              !selection.length || login.state !== "logged_in"
+                ? "wps-run-reason"
+                : undefined
+            }
             run={() => {
               void apply(true);
             }}
@@ -766,7 +925,12 @@ export function WpsEditor({
           <Button
             id="wps-writer-action-run"
             data-action="run"
-            disabled={busy || !selection.length}
+            disabled={busy || !selection.length || login.state === "logged_out"}
+            aria-describedby={
+              !selection.length || login.state !== "logged_in"
+                ? "wps-run-reason"
+                : undefined
+            }
             primary
             run={() => {
               void apply();
@@ -801,7 +965,7 @@ export function WpsEditor({
           config={config}
           onClose={() => setEditing(null)}
           execute={execute}
-          save={(draft, close) => {
+          save={async (draft, close) => {
             const current = configRef.current;
             const rows = [...current.configs];
             let index = editIndex.current;
@@ -824,13 +988,16 @@ export function WpsEditor({
                 ].filter(Boolean),
               ),
             ];
-            void persist({
+            const error = await persist({
               configs: rows,
               document_titles: titles,
               recent_urls: urls,
             });
-            setSelected([index]);
-            if (close) setEditing(null);
+            if (!error && close) {
+              setSelected([index]);
+              setEditing(null);
+            }
+            return error;
           }}
         />
       )}

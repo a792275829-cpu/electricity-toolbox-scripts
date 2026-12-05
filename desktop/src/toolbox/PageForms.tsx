@@ -15,6 +15,7 @@ import {
   Frame,
   Segments,
   choosePath,
+  copyText,
   shiftDate,
 } from "./controls";
 import type { Tool, Values } from "./types";
@@ -47,6 +48,7 @@ export function TextField({
   label,
   readOnly = false,
   list,
+  errorId,
 }: {
   field: string;
   value: any;
@@ -57,6 +59,7 @@ export function TextField({
   label?: string;
   readOnly?: boolean;
   list?: string;
+  errorId?: string;
 }) {
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -69,6 +72,8 @@ export function TextField({
       id={`field-${field}`}
       data-field={field}
       aria-label={label ?? field}
+      aria-invalid={errorId ? true : undefined}
+      aria-describedby={errorId}
       type={type}
       defaultValue={value ?? ""}
       onInput={(event) => onChange(event.currentTarget.value)}
@@ -138,7 +143,6 @@ type Props = {
   manual: () => void;
   editor: () => void;
   reportDate: (path: string, reportError?: boolean) => void;
-  results?: ReactNode;
   resultPaths?: string[];
   uploadPreview?: {
     source: string;
@@ -166,6 +170,7 @@ export function PageForms(props: Props) {
   const id = tool.id;
   const pdfPath = id === "daily-pdf-parser" ? String(v.pdf_path ?? "") : "";
   const [pdfDate, setPdfDate] = useState({ path: "", date: "" });
+  const [copiedPath, setCopiedPath] = useState({ field: "", text: "" });
   useEffect(() => {
     if (!pdfPath) return;
     let ignored = false;
@@ -204,17 +209,27 @@ export function PageForms(props: Props) {
     label: string,
     taskAction = "run",
     primary = true,
-    disabled = false,
+    reason = "",
   ) => (
-    <Button
-      id={`${id}-action-${taskAction}`}
-      data-action={taskAction}
-      primary={primary}
-      disabled={busy || disabled}
-      run={() => run(taskAction)}
-    >
-      {label}
-    </Button>
+    <div className="business-action" key={taskAction}>
+      <Button
+        id={`${id}-action-${taskAction}`}
+        data-action={taskAction}
+        primary={primary}
+        disabled={busy || !!reason}
+        aria-describedby={
+          reason ? `${id}-action-${taskAction}-reason` : undefined
+        }
+        run={() => run(taskAction)}
+      >
+        {label}
+      </Button>
+      {reason && (
+        <p id={`${id}-action-${taskAction}-reason`} className="muted">
+          {reason}
+        </p>
+      )}
+    </div>
   );
   const options = (
     <div className="form-options">
@@ -232,14 +247,11 @@ export function PageForms(props: Props) {
       />
     </div>
   );
-  const dates = (
-    label: string,
-    single?: string,
-    optional = false,
-  ) => (
+  const dates = (label: string, single?: string, optional = false) => (
     <div className="form-row">
-      <label>{label}</label>
+      <label htmlFor={`${single ?? id}-start`}>{label}</label>
       <DateFields
+        label={label}
         key={id + single}
         id={single ?? id}
         start={String(v[single ?? "start_date"] ?? "")}
@@ -350,6 +362,25 @@ export function PageForms(props: Props) {
                   : undefined
               }
             />
+            {v[field] && (
+              <div className="path-copy">
+                <Button
+                  run={() => {
+                    void copyText(String(v[field])).then(
+                      () => setCopiedPath({ field, text: "路径已复制" }),
+                      () => setCopiedPath({ field, text: "路径复制失败" }),
+                    );
+                  }}
+                >
+                  复制路径
+                </Button>
+                {copiedPath.field === field && (
+                  <span className="muted" role="status">
+                    {copiedPath.text}
+                  </span>
+                )}
+              </div>
+            )}
           </details>
           {detail && <p className="muted file-context">{detail}</p>}
         </div>
@@ -380,7 +411,10 @@ export function PageForms(props: Props) {
         multiple
         aria-label={title ?? "待处理文件"}
         className="file-list"
-        size={12}
+        size={6}
+        value={(v._selected_files ?? []).filter((file: string) =>
+          (v.files ?? []).includes(file),
+        )}
         onChange={(event) =>
           update({
             _selected_files: Array.from(event.target.selectedOptions).map(
@@ -395,10 +429,24 @@ export function PageForms(props: Props) {
           </option>
         ))}
       </select>
+      <p className="muted" role="status">
+        已选{" "}
+        {
+          (v._selected_files ?? []).filter((file: string) =>
+            (v.files ?? []).includes(file),
+          ).length
+        }{" "}
+        / 共 {(v.files ?? []).length} 个文件
+      </p>
     </div>
   );
   const updateFiles = (paths: string[]) => {
-    update({ files: paths });
+    update({
+      files: paths,
+      _selected_files: (v._selected_files ?? []).filter((file: string) =>
+        paths.includes(file),
+      ),
+    });
     if (id !== "private-batch-upload")
       void call("ui.dialog.remember", { key: `${id}.files`, paths }).catch(
         (error) =>
@@ -434,7 +482,6 @@ export function PageForms(props: Props) {
             {action("打开输出目录", openOutput)}
           </div>
         </Frame>
-        {props.results}
       </>
     );
   } else if (id === "wind-forecast") {
@@ -447,34 +494,14 @@ export function PageForms(props: Props) {
             {action("打开输出目录", openOutput)}
           </div>
         </Frame>
-        {props.results}
       </>
     );
   } else if (id === "market-table") {
-    const workbook = String(v.workbook ?? "");
     body = (
       <>
         <Frame title="更新设置">
           {dates("日前日期范围")}
-          <div className="form-row market-workbook">
-            <label htmlFor="field-workbook">市场 Excel</label>
-            <span title={workbook}>
-              {workbook.split(/[\\/]/).filter(Boolean).at(-1) || "未选择工作簿"}
-            </span>
-            <Button disabled={busy} run={() => void choose("workbook")}>
-              选择文件
-            </Button>
-          </div>
-          <details className="market-workbook-path">
-            <summary>完整路径</summary>
-            <TextField
-              field="workbook"
-              label="市场 Excel"
-              value={workbook}
-              onChange={(value) => update({ workbook: value })}
-              disabled={busy}
-            />
-          </details>
+          {path("workbook", "市场 Excel")}
           {options}
           <div className="page-actions">{businessAction("开始更新")}</div>
         </Frame>
@@ -575,9 +602,21 @@ export function PageForms(props: Props) {
               true,
               transaction
                 ? !v.workbook
-                : missingStation ||
-                    !stations.some(([key]) => v[key + "_selected"]) ||
-                    (benefit && v.haifeng_selected && !start),
+                  ? "请选择工作簿。"
+                  : ""
+                : !stations.some(([key]) => v[key + "_selected"])
+                  ? "请至少选择一个场站。"
+                  : missingStation
+                    ? `请选择${stations
+                        .filter(
+                          ([key]) =>
+                            v[key + "_selected"] && !v[key + "_workbook"],
+                        )
+                        .map(([, name]) => name)
+                        .join("、")}工作簿。`
+                    : benefit && v.haifeng_selected && !start
+                      ? "请填写海风更新的开始日期。"
+                      : "",
             )}
             {action("打开工作簿目录", openOutput)}
           </div>
@@ -667,6 +706,7 @@ export function PageForms(props: Props) {
           <div className="form-row">
             <label>执行功能</label>
             <Segments
+              label="执行功能"
               field="mode"
               choices={
                 summary
@@ -716,11 +756,22 @@ export function PageForms(props: Props) {
               true,
               summary
                 ? !v.input_dir
-                : !v.pdf_path || (uploadMode && !v.output_path),
+                  ? "请选择复盘文件夹。"
+                  : ""
+                : !v.pdf_path
+                  ? "请选择运行日报 PDF。"
+                  : uploadMode && !v.output_path
+                    ? "请选择已有报价容量 Excel。"
+                    : "",
             )}
             {summary &&
               v.mode !== "summary" &&
-              businessAction("预览上传文件", "preview", false, !v.input_dir)}
+              businessAction(
+                "预览上传文件",
+                "preview",
+                false,
+                !v.input_dir ? "请选择复盘文件夹。" : "",
+              )}
             {action("打开输出目录", openOutput)}
           </div>
         </Frame>
@@ -798,7 +849,12 @@ export function PageForms(props: Props) {
           path("output_dir", "输出目录", true, "选择目录")
         )}
         <div className="page-actions">
-          {businessAction("开始分析", "run", true, !selectedFiles.length)}
+          {businessAction(
+            "开始分析",
+            "run",
+            true,
+            !selectedFiles.length ? "请至少添加一个输入文件。" : "",
+          )}
           {action(section ? "打开结果目录" : "打开输出目录", openOutput)}
         </div>
         {section && (
@@ -917,8 +973,17 @@ export function PageForms(props: Props) {
             "run",
             true,
             market
-              ? !v._report_date || reportSources.some(([field]) => !v[field])
-              : !v.fetch_data && !v.generate_word,
+              ? reportSources.some(([field]) => !v[field])
+                ? `请选择${reportSources
+                    .filter(([field]) => !v[field])
+                    .map(([, label]) => label)
+                    .join("、")}。`
+                : !v._report_date
+                  ? "报告日期尚未识别，请检查 D 日收益表。"
+                  : ""
+              : !v.fetch_data && !v.generate_word
+                ? "请选择至少一项报告操作。"
+                : "",
           )}
           {market &&
             action(v.manual_market ? "查看已补录数据" : "手动填写数据", manual)}
@@ -937,6 +1002,7 @@ export function PageForms(props: Props) {
             <div className="form-row">
               <label>上传单元</label>
               <Segments
+                label="上传单元"
                 field="unit"
                 choices={["海风", "鮀莲", "归湖", "东莞", "汕头", "海门"].map(
                   (name) => [name, name],
@@ -955,6 +1021,7 @@ export function PageForms(props: Props) {
                 }
               />
               <Segments
+                label="账单类型"
                 field="summary_type"
                 choices={[
                   ["formal", "正式账单"],
@@ -1018,7 +1085,13 @@ export function PageForms(props: Props) {
             "开始上传",
             "run",
             true,
-            group ? !v._selection : !selectedFiles.length,
+            group
+              ? !v._selection
+                ? "请添加可识别的能销文件。"
+                : ""
+              : !selectedFiles.length
+                ? "请至少添加一个上传文件。"
+                : "",
           )}
         </div>
       </Frame>

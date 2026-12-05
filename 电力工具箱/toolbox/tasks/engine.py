@@ -4,6 +4,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -37,6 +38,11 @@ class TaskEngine:
         created = TaskSnapshot(task_id=task_id, name=name, cancellable=cancellable)
 
         def emit(event: TaskEvent) -> None:
+            if event.kind is TaskEventKind.PROGRESS and event.progress is not None:
+                with self._lock:
+                    current = self._snapshots[task_id]
+                    if current.state in ACTIVE_STATES:
+                        self._snapshots[task_id] = replace(current, progress=event.progress)
             self._events.publish(event if event.task_id == task_id else replace(event, task_id=task_id))
 
         def transition(state: TaskState, **changes: Any) -> TaskSnapshot:
@@ -59,7 +65,7 @@ class TaskEngine:
         def target() -> None:
             try:
                 token.raise_if_cancelled()
-                transition(TaskState.RUNNING)
+                transition(TaskState.RUNNING, started_at=datetime.now().astimezone())
                 with cancellation_scope(lambda: token.cancelled):
                     token.raise_if_cancelled()
                     result = worker(token, emit)
