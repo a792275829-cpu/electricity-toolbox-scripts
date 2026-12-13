@@ -123,12 +123,10 @@ def audit(pid):
         try: readbacks.append(dict(file=path.name,value=book['汇总']['A3'].value,format=book['汇总']['A3'].number_format))
         finally: book.close()
     if [row['value'] for row in readbacks] != [12.5,13.5] or any(row['format']!='General' for row in readbacks): raise RuntimeError('XLSX readback failed')
-    if any(n['title'] == '展开辅助面板' for n in final['nodes']):
-        capture('--press', '展开辅助面板')
-        wait(lambda s: any(n['title'] == '收起辅助面板' for n in s['nodes']))
-    capture('--press', '收起辅助面板')
-    wait(lambda s: any(n['title'] == '展开辅助面板' for n in s['nodes']))
-    summary=dict(pid=pid,pages=pages,checks=dict(all_pages=len(pages)==16,native_dates_and_export=True,cancellation=True,rail_toggle=True,wps_region_native_edit=True,calendar_selection=True),workbooks=readbacks,scope='isolated sample; no login, upload or production workbook writes')
+    capture('--press-id', 'toolbox-status-trigger')
+    wait(lambda s: any(n['title'] == '清能账号' for n in s['nodes']))
+    capture('--press-id', 'toolbox-status-trigger')
+    summary=dict(pid=pid,pages=pages,checks=dict(all_pages=len(pages)==16,native_dates_and_export=True,cancellation=True,status_popover=True,wps_region_native_edit=True,calendar_selection=True),workbooks=readbacks,scope='isolated sample; no login, upload or production workbook writes')
     (OUTPUT/'summary.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2))
     print(json.dumps(summary,ensure_ascii=False,indent=2))
 

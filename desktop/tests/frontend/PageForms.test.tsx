@@ -82,12 +82,38 @@ describe("all original business routes are reachable in React", () => {
         /<button[^>]*data-action="(?:run|predict)"[^>]*>/,
       )?.[0];
       expect(action, tool.id).toBeDefined();
-      if (tool.id !== "wps-writer")
-        expect(html, tool.id).toContain('class="tb-frame ');
+      if (tool.id !== "wps-writer") {
+        expect(html, tool.id).toContain('class="section-block"');
+        expect(html, tool.id).not.toContain('class="tb-frame ');
+      }
       if (tool.id === "wps-writer")
         expect(action).toMatch(/\bdisabled(?:=|[ >])/);
       else expect(action, tool.id).not.toMatch(/\bdisabled(?:=|[ >])/);
     }
+  });
+  it("hides low-frequency write protection options inside dock capsule popovers", () => {
+    for (const id of [
+      "market-table",
+      "spot-price",
+      "power-benefit",
+      "transaction-info",
+    ]) {
+      const html = render(tools.find((tool) => tool.id === id)!);
+      expect(html, id).toContain("capsule-trigger");
+      expect(html, id).toContain('data-popover-panel="true"');
+      expect(html, id).toContain('data-field="overwrite"');
+      expect(html, id).toContain('data-field="create_backup"');
+    }
+  });
+  it("uses interactive file slots and unified Guangdong price flow", () => {
+    const market = render(tools.find((tool) => tool.id === "market-table")!);
+    expect(market).toContain("file-slot");
+    const gd = render(tools.find((tool) => tool.id === "guangdong-price")!);
+    expect(gd).toContain("1. 补齐数据总表");
+    expect(gd).toContain("2. 运行日前预测");
+    expect(gd).toContain("自动训练");
+    expect(gd).toContain('data-action="update"');
+    expect(gd).toContain('data-action="predict"');
   });
   for (const tool of tools) {
     it(`${tool.id}: exposes business operations and the appropriate login entrance`, () => {

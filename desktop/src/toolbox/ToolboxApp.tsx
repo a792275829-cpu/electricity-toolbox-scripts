@@ -1,8 +1,8 @@
 import {
   useCallback,
   useEffect,
-  useMemo,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -10,14 +10,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ask, message } from "@tauri-apps/plugin-dialog";
 import { call } from "../api";
-import { Button, Check, Modal, choosePath, copyText } from "./controls";
+import { Button, Modal } from "./controls";
 import { ExecutionDock, TaskResults } from "./ExecutionDock";
 import { Icon } from "./icons";
-import { PageForms, TextField } from "./PageForms";
+import { PageForms } from "./PageForms";
 import { WpsEditor } from "./WpsEditor";
 import { ManualMarket } from "./ManualMarket";
 import { Commands } from "./Commands";
-import { DailyWorkflow } from "./DailyWorkflow";
+import { SystemStatusPopover, type SystemTab } from "./SystemStatusPopover";
 import {
   terminal,
   taskLabels,
@@ -27,405 +27,11 @@ import {
   type EventBatch,
   type Bootstrap,
   type Task,
-  type Tool,
   type Values,
 } from "./types";
 import "./toolbox.css";
 
 const stamp = () => new Date().toLocaleTimeString("zh-CN", { hour12: false });
-
-function Credentials({
-  register,
-  login,
-  sample,
-  loginAvailable,
-  loginTask,
-  onStatus,
-}: {
-  register: (flush: (required?: boolean) => Promise<boolean>) => void;
-  login: () => void;
-  sample: boolean;
-  loginAvailable: boolean;
-  loginTask?: Task;
-  onStatus: (status: string) => void;
-}) {
-  const [pair, setPair] = useState({ username: "", password: "" });
-  const latest = useRef(pair);
-  latest.current = pair;
-  const [show, setShow] = useState(false);
-  const [state, setState] = useState<any>({
-    text: "",
-    kind: "neutral",
-  });
-  useEffect(() => onStatus(state.text), [onStatus, state.text]);
-  const dirty = useRef(false);
-  const box = useRef<HTMLDivElement>(null);
-  const usernameInput = useRef<HTMLInputElement>(null);
-  const passwordInput = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (usernameInput.current) usernameInput.current.value = pair.username;
-  }, [pair.username]);
-  useEffect(() => {
-    if (passwordInput.current) passwordInput.current.value = pair.password;
-  }, [pair.password]);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const generation = useRef(0);
-  async function verify() {
-    clearTimeout(timer.current);
-    if (!(await flush(true, false))) return;
-    try {
-      setState(await call("ui.credentials.verify"));
-    } catch {
-      setState({ text: "✗ 验证失败，请重试", kind: "error", retry: true });
-    }
-  }
-  async function flush(required = false, autoVerify = true) {
-    clearTimeout(timer.current);
-    const current = {
-      username: usernameInput.current?.value ?? latest.current.username,
-      password: passwordInput.current?.value ?? latest.current.password,
-    };
-    if (
-      current.username !== latest.current.username ||
-      current.password !== latest.current.password
-    ) {
-      latest.current = current;
-      generation.current++;
-      dirty.current = true;
-      setPair(current);
-    }
-    if (!current.username.trim() || !current.password) {
-      if (required)
-        setState({ text: "账号和密码需填写完整，尚未保存", kind: "error" });
-      return !required;
-    }
-    if (!dirty.current) return true;
-    try {
-      const revision = generation.current;
-      const result = await call("ui.credentials.save", current);
-      if (generation.current === revision) {
-        dirty.current = false;
-        setState(result);
-        if (autoVerify && !box.current?.contains(document.activeElement))
-          timer.current = setTimeout(() => {
-            void verify();
-          }, 500);
-      }
-      return true;
-    } catch {
-      setState({ text: "保存失败，请检查本机文件写入权限", kind: "error" });
-      return false;
-    }
-  }
-  register(flush);
-  useEffect(() => {
-    let disposed = false;
-    void call<{ username: string; password: string }>("ui.credentials.load")
-      .then((saved) => {
-        if (disposed) return;
-        latest.current = saved;
-        setPair(saved);
-        if (saved.username && saved.password) {
-          setState({
-            text: "账号已保存，待验证",
-            kind: "neutral",
-            retry: true,
-          });
-          timer.current = setTimeout(() => {
-            void verify();
-          }, 300);
-        }
-      })
-      .catch(() =>
-        setState({ text: "读取失败，请检查本机账号配置文件", kind: "error" }),
-      );
-    return () => {
-      disposed = true;
-      clearTimeout(timer.current);
-    };
-  }, []);
-  useEffect(() => {
-    if (!state.running) return;
-    let disposed = false;
-    let timeout: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      const result = await call<any>("ui.credentials.status").catch(() => ({
-        text: "验证状态读取失败，请重试",
-        kind: "error",
-        retry: true,
-        running: false,
-      }));
-      if (disposed) return;
-      setState(result);
-      if (result.running)
-        timeout = setTimeout(() => {
-          void poll();
-        }, 350);
-    };
-    void poll();
-    return () => {
-      disposed = true;
-      clearTimeout(timeout);
-    };
-  }, [state.running]);
-  function edit(key: "username" | "password", value: string) {
-    generation.current++;
-    dirty.current = true;
-    latest.current = { ...latest.current, [key]: value };
-    setPair(latest.current);
-    clearTimeout(timer.current);
-    void call("ui.credentials.cancel");
-    setState({ text: "账号已修改，等待自动保存", kind: "neutral" });
-    timer.current = setTimeout(() => {
-      void flush();
-    }, 1000);
-  }
-  return (
-    <div
-      ref={box}
-      className="credentials-panel"
-      onBlur={() => {
-        const needsVerification =
-          dirty.current || state.text === "账号已保存，待验证";
-        setTimeout(() => {
-          if (!box.current?.contains(document.activeElement)) {
-            void flush(false, false).then((ok) => {
-              if (
-                ok &&
-                needsVerification &&
-                !dirty.current &&
-                latest.current.username &&
-                latest.current.password
-              ) {
-                clearTimeout(timer.current);
-                timer.current = setTimeout(() => {
-                  void verify();
-                }, 500);
-              }
-            });
-          }
-        }, 0);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          event.preventDefault();
-          void verify();
-        }
-      }}
-    >
-      <h2>清能网站账号</h2>
-      <div className="account-fields">
-        <label htmlFor="account-username">账号</label>
-        <input
-          id="account-username"
-          ref={usernameInput}
-          autoComplete="username"
-          defaultValue={pair.username}
-          onInput={(event) => edit("username", event.currentTarget.value)}
-        />
-        <label htmlFor="account-password">密码</label>
-        <input
-          id="account-password"
-          ref={passwordInput}
-          type={show ? "text" : "password"}
-          autoComplete="current-password"
-          defaultValue={pair.password}
-          onInput={(event) => edit("password", event.currentTarget.value)}
-        />
-      </div>
-      <div className="account-actions">
-        <Check label="显示密码" value={show} onChange={setShow} />
-        {state.text && (
-          <span
-            className={`account-status ${state.kind ?? "neutral"}`}
-            role="status"
-          >
-            {state.text}
-          </span>
-        )}
-      </div>
-      {state.running && (
-        <Button
-          run={() => {
-            void call("ui.credentials.cancel").then(setState);
-          }}
-        >
-          停止验证
-        </Button>
-      )}
-      {state.retry && !state.running && (
-        <Button
-          run={() => {
-            void verify();
-          }}
-        >
-          重试验证
-        </Button>
-      )}
-      {!sample &&
-        loginAvailable &&
-        !state.running &&
-        (state.kind === "manual" || needsManualLogin(loginTask)) && (
-          <Button id="account-login" run={login}>
-            打开登录窗口
-          </Button>
-        )}
-    </div>
-  );
-}
-
-function Diagnostics() {
-  const [report, setReport] = useState<any>(null);
-  const [selected, setSelected] = useState(0);
-  const [copyStatus, setCopyStatus] = useState("");
-  const [fileReport, setFileReport] = useState("");
-  const [refreshing, setRefreshing] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  useEffect(() => {
-    if (!copyStatus) return;
-    const timer = setTimeout(() => setCopyStatus(""), 2500);
-    return () => clearTimeout(timer);
-  }, [copyStatus]);
-  async function refresh() {
-    setSelected(0);
-    setRefreshing(true);
-    try {
-      const next = await call<any>("ui.diagnostics");
-      setReport(next);
-      if (next?.errors || next?.warnings) setExpanded(true);
-    } catch (error) {
-      setReport({
-        errors: 1,
-        warnings: 0,
-        time: "",
-        summary: String(error),
-        issues: [],
-      });
-      setExpanded(true);
-    } finally {
-      setRefreshing(false);
-    }
-  }
-  useEffect(() => {
-    void refresh();
-  }, []);
-  const healthLabel = !report
-    ? "正在检查…"
-    : report.errors
-      ? `× 发现 ${report.errors} 项异常`
-      : report.warnings
-        ? `! 环境可用，有 ${report.warnings} 项提醒`
-        : "✓ 环境正常";
-  const healthKind = !report
-    ? ""
-    : report.errors
-      ? "error"
-      : report.warnings
-        ? "warning"
-        : "ok";
-  return (
-    <section className="diagnostic-panel">
-      <details
-        open={expanded}
-        onToggle={(event) => setExpanded(event.currentTarget.open)}
-      >
-        <summary className="diagnostic-trigger">
-          <span className="diagnostic-title">运行诊断</span>
-          <span className={`diagnostic-badge ${healthKind}`}>
-            {healthLabel}
-          </span>
-        </summary>
-        <div className="diagnostic-body">
-          <div className="rail-header">
-            <p className="muted">
-              {report?.warnings || report?.errors
-                ? `${report.warnings} 提醒 · ${report.errors} 异常 · ${report.time}`
-                : `检查于 ${report?.time ?? ""}`}
-            </p>
-            <Button
-              disabled={refreshing}
-              run={() => {
-                void refresh();
-              }}
-            >
-              {refreshing ? "检查中…" : "重新检查"}
-            </Button>
-          </div>
-          {report?.summary && (
-            <details className="diagnostic-full">
-              <summary>完整诊断报告</summary>
-              <pre className="diagnostic-summary">{report.summary}</pre>
-            </details>
-          )}
-          {!!report?.issues.length && (
-            <>
-              <select
-                size={Math.min(3, report.issues.length)}
-                aria-label="诊断检查项"
-                value={selected}
-                onChange={(event) => setSelected(Number(event.target.value))}
-              >
-                {report.issues.map((issue: any, index: number) => (
-                  <option key={index} value={index}>
-                    {issue.status === "error" ? "×" : "!"} {issue.name}
-                  </option>
-                ))}
-              </select>
-              <p className="muted">{report.issues[selected]?.detail}</p>
-            </>
-          )}
-          <div className="rail-two-buttons">
-            <Button
-              run={() => {
-                void choosePath("diagnostics", "", [
-                  "xlsx",
-                  "xls",
-                  "pdf",
-                  "docx",
-                  "json",
-                  "md",
-                  "txt",
-                ])
-                  .then(async (path) => {
-                    if (path) {
-                      const result = await call<any>("ui.diagnostics", {
-                        path,
-                      });
-                      setFileReport(result.summary);
-                    }
-                  })
-                  .catch((error) => setFileReport(String(error)));
-              }}
-            >
-              检查文件…
-            </Button>
-            <Button
-              run={() => {
-                if (report)
-                  void copyText(report.summary).then(
-                    () => setCopyStatus("诊断报告已复制"),
-                    () => setCopyStatus("诊断报告复制失败"),
-                  );
-              }}
-            >
-              复制报告
-            </Button>
-          </div>
-          {copyStatus && (
-            <p className="muted" role="status">
-              {copyStatus}
-            </p>
-          )}
-          {fileReport && (
-            <pre className="diagnostic-summary" role="status">
-              {fileReport}
-            </pre>
-          )}
-        </div>
-      </details>
-    </section>
-  );
-}
 
 function parseManualMarket(value: unknown): Values {
   if (typeof value !== "string" || !value) return {};
@@ -469,25 +75,15 @@ export function ToolboxApp({
   const tasksRef = useRef(tasks);
   const [logs, setLogs] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<Record<string, boolean>>({});
-  const [narrow, setNarrow] = useState(
-    () => window.matchMedia("(max-width: 1250px)").matches,
-  );
-  const [rail, setRail] = useState(false);
-  useEffect(() => {
-    const breakpoint = window.matchMedia("(max-width: 1250px)");
-    const resize = (event: MediaQueryListEvent) => setNarrow(event.matches);
-    breakpoint.addEventListener("change", resize);
-    return () => breakpoint.removeEventListener("change", resize);
-  }, []);
-  const [allTasks, setAllTasks] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [statusTab, setStatusTab] = useState<SystemTab>("tasks");
   const [hiddenTasks, setHiddenTasks] = useState<Set<string>>(() => new Set());
   const [taskDetails, setTaskDetails] = useState("");
   const [taskLogs, setTaskLogs] = useState<Record<string, string>>({});
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [actionSlot, setActionSlot] = useState<HTMLDivElement | null>(null);
+  const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
   const [notesOpen, setNotesOpen] = useState(false);
-  const [dailyOpen, setDailyOpen] = useState(false);
-  const [accountStatus, setAccountStatus] = useState("");
   const wpsSave = useRef(Promise.resolve());
   const [wps, setWps] = useState<Values | null>(null);
   const [editorEpoch, setEditorEpoch] = useState(0);
@@ -525,11 +121,13 @@ export function ToolboxApp({
     }
     waiters.current.clear();
   }, [backendDisconnected]);
+
   const page = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (canvas.current) canvas.current.scrollTop = 0;
   }, [current]);
+
   const flush = useRef<(required?: boolean) => Promise<boolean>>(
     async () => true,
   );
@@ -539,6 +137,7 @@ export function ToolboxApp({
   const changing = useRef(false);
   const refreshFlight = useRef<Promise<Task[]> | null>(null);
   const updateJob = useRef<string | null>(null);
+
   const append = (id: string, text: string) =>
     setLogs((previous) => ({
       ...previous,
@@ -549,15 +148,17 @@ export function ToolboxApp({
     setTaskLogs((previous) => {
       const next = { ...previous };
       for (const event of batch.events) {
-        if (event.kind === "log")
+        if (event.kind === "log") {
           next[event.task_id] = appendLog(
             next[event.task_id] ?? "",
             event.message,
           );
+        }
       }
       return next;
     });
   };
+
   useEffect(() => {
     void Promise.all([
       call<Bootstrap>("ui.bootstrap"),
@@ -583,7 +184,7 @@ export function ToolboxApp({
           ),
         );
         const restoredDayReport = data.initial?.["market-report"]?.day_report;
-        if (restoredDayReport)
+        if (restoredDayReport) {
           void call<string>("ui.market.report_date", {
             path: restoredDayReport,
           })
@@ -601,7 +202,8 @@ export function ToolboxApp({
                 };
               }),
             )
-            .catch(() => {}); // The report action can show a file-specific error.
+            .catch(() => {});
+        }
         setTasks(history);
         tasksRef.current = history;
         history.filter(terminal).forEach((task) => ended.current.add(task.id));
@@ -612,6 +214,7 @@ export function ToolboxApp({
       })
       .catch((error) => setBootError(String(error)));
   }, [bootAttempt]);
+
   const refresh = useCallback(async () => {
     if (refreshFlight.current) return refreshFlight.current;
     const work = (async () => {
@@ -654,11 +257,12 @@ export function ToolboxApp({
       for (const event of batch.events) {
         const task = byId.get(event.task_id);
         if (task && event.kind === "log") append(task.tool_id, event.message);
-        if (event.task_id === updateJob.current && event.kind === "progress")
+        if (event.task_id === updateJob.current && event.kind === "progress") {
           setUpdatePanel((previous: any) => ({
             ...previous,
             progress: event.progress,
           }));
+        }
       }
       for (const task of history) {
         if (!terminal(task)) continue;
@@ -682,7 +286,7 @@ export function ToolboxApp({
       refreshFlight.current = null;
     }
   }, []);
-  const runningCount = tasks.filter((task) => !terminal(task)).length;
+
   useEffect(() => {
     if (!boot || backendDisconnected) return;
     let disposed = false;
@@ -734,6 +338,7 @@ export function ToolboxApp({
     waiters.current.set(id, { promise, resolve, reject });
     return promise;
   }
+
   async function execute(
     toolId: string,
     action = "run",
@@ -812,8 +417,9 @@ export function ToolboxApp({
         })) &&
         !(await flush.current(true))
       ) {
-        setRail(true);
-        throw new Error("账号尚未保存，请在辅助面板填写账号和密码。");
+        setStatusTab("account");
+        setStatusOpen(true);
+        throw new Error("账号尚未保存，请在左下角「清能账号」中填写并保存。");
       }
       const confirmation = [replay?.gate, prepared.confirmation]
         .filter(Boolean)
@@ -862,6 +468,7 @@ export function ToolboxApp({
       setPending((previous) => ({ ...previous, [toolId]: false }));
     }
   }
+
   useEffect(() => {
     if (!formError) return;
     const candidates = Array.from(
@@ -877,25 +484,38 @@ export function ToolboxApp({
     }
     const details = field.closest("details");
     if (details) details.open = true;
-    const invalid = field.getAttribute("aria-invalid");
-    const description = field.getAttribute("aria-describedby");
-    field.setAttribute("aria-invalid", "true");
-    field.setAttribute(
+    const hiddenInput =
+      field instanceof HTMLInputElement && field.type === "hidden";
+    const target = hiddenInput
+      ? (field
+          .closest(".file-slot")
+          ?.querySelector<HTMLElement>(".file-slot-hit") ?? formAlert.current)
+      : field.closest("[data-popover-panel][hidden]")
+        ? formAlert.current
+        : field;
+    if (!target) return;
+    const invalid = target.getAttribute("aria-invalid");
+    const description = target.getAttribute("aria-describedby");
+    target.setAttribute("aria-invalid", "true");
+    target.setAttribute(
       "aria-describedby",
       [description, "tool-form-error"].filter(Boolean).join(" "),
     );
-    field.focus();
+    target.focus();
     return () => {
-      if (field.getAttribute("aria-invalid") === "true") {
-        if (invalid) field.setAttribute("aria-invalid", invalid);
-        else field.removeAttribute("aria-invalid");
+      if (target.getAttribute("aria-invalid") === "true") {
+        if (invalid) target.setAttribute("aria-invalid", invalid);
+        else target.removeAttribute("aria-invalid");
       }
-      if (field.getAttribute("aria-describedby")?.includes("tool-form-error")) {
-        if (description) field.setAttribute("aria-describedby", description);
-        else field.removeAttribute("aria-describedby");
+      if (
+        target.getAttribute("aria-describedby")?.includes("tool-form-error")
+      ) {
+        if (description) target.setAttribute("aria-describedby", description);
+        else target.removeAttribute("aria-describedby");
       }
     };
   }, [formError]);
+
   async function run(action = "run") {
     setFormError(null);
     try {
@@ -905,6 +525,7 @@ export function ToolboxApp({
         setFormError({ message: String(error) });
     }
   }
+
   async function cancel(id: string) {
     try {
       await call("cancel", { task_id: id });
@@ -913,6 +534,7 @@ export function ToolboxApp({
       await message(String(error), { title: "取消任务失败", kind: "error" });
     }
   }
+
   async function navigate(id: string) {
     if (id === current) return true;
     if (wpsClose.current && !(await wpsClose.current())) return false;
@@ -942,6 +564,7 @@ export function ToolboxApp({
     }
     return true;
   }
+
   async function close(restart = false) {
     if (changing.current) return;
     changing.current = true;
@@ -996,6 +619,7 @@ export function ToolboxApp({
   }
   const closeRef = useRef(close);
   closeRef.current = close;
+
   useEffect(() => {
     const unlistenClose = listen("toolbox-close-requested", () => {
       void closeRef.current();
@@ -1008,14 +632,7 @@ export function ToolboxApp({
       void unlistenUpdate.then((dispose) => dispose());
     };
   }, []);
-  useEffect(() => {
-    if (!narrow || !rail) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setRail(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [narrow, rail]);
+
   useEffect(() => {
     if (current !== "section-analysis") return;
     let stopped = false;
@@ -1052,6 +669,7 @@ export function ToolboxApp({
       clearTimeout(timer);
     };
   }, [current, editorEpoch]);
+
   const fetchUpdate = useCallback(() => {
     if (updateCheck.current) return updateCheck.current;
     const request = (async () => {
@@ -1095,9 +713,11 @@ export function ToolboxApp({
     });
     return request;
   }, []);
+
   useEffect(() => {
     if (boot && !sample) void fetchUpdate();
   }, [boot, sample, fetchUpdate]);
+
   async function checkUpdates() {
     if (sample) {
       setUpdatePanel({ error: "离线样例不连接更新服务。" });
@@ -1109,6 +729,7 @@ export function ToolboxApp({
   }
   const checkUpdatesRef = useRef(checkUpdates);
   checkUpdatesRef.current = checkUpdates;
+
   async function waitUpdateTask(id: string) {
     updateJob.current = id;
     const task = await awaitTask(id);
@@ -1118,6 +739,7 @@ export function ToolboxApp({
       );
     return task.result;
   }
+
   async function performUpdate() {
     const release = updatePanel?.release;
     if (!release || !release.asset || !(await flush.current())) return;
@@ -1157,6 +779,7 @@ export function ToolboxApp({
       updateJob.current = null;
     }
   }
+
   function dismissUpdate() {
     if (updatePanel?.installing) return;
     if (updatePanel?.downloading && updateJob.current) {
@@ -1167,6 +790,7 @@ export function ToolboxApp({
       }));
     } else setUpdatePanel(null);
   }
+
   const orderedTasks = useMemo(
     () =>
       [...tasks].sort(
@@ -1176,12 +800,14 @@ export function ToolboxApp({
       ),
     [tasks],
   );
+
   useEffect(() => {
     if (boot)
       document
         .getElementById(`nav-${current}`)
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [boot, current]);
+
   const hotkeys = useRef<(event: KeyboardEvent) => void>(() => {});
   hotkeys.current = (event) => {
     if (
@@ -1198,7 +824,7 @@ export function ToolboxApp({
     if (document.querySelector("dialog[open]")) return;
     if (["k", "Enter", "."].includes(event.key)) event.preventDefault();
     if (event.key === "k") setCommandsOpen(true);
-    if (event.key === ".") setRail((visible) => !visible);
+    if (event.key === ".") setStatusOpen((visible) => !visible);
     if (event.key === "Enter") {
       const selector = "button[data-action].primary:not(:disabled)";
       const focused = document.activeElement;
@@ -1214,12 +840,13 @@ export function ToolboxApp({
         primaryActions[0].click();
       } else if (focused && page.current?.contains(focused)) {
         focused
-          .closest(".tb-frame")
+          .closest(".tb-frame, .section-block")
           ?.querySelector<HTMLButtonElement>(selector)
           ?.click();
       }
     }
   };
+
   useEffect(() => {
     const handler = (event: KeyboardEvent) => hotkeys.current(event);
     window.addEventListener("keydown", handler);
@@ -1231,6 +858,7 @@ export function ToolboxApp({
       void menu.then((dispose) => dispose()).catch(() => {});
     };
   }, []);
+
   if (!boot)
     return (
       <main className="tb-loading">
@@ -1260,6 +888,7 @@ export function ToolboxApp({
         )}
       </main>
     );
+
   const tool =
     boot.catalog.find((item) => item.id === current) ?? boot.catalog[0];
   const toolStates = new Map<string, string>();
@@ -1273,7 +902,6 @@ export function ToolboxApp({
   const active = tasks.find(
     (task) => task.tool_id === current && !terminal(task),
   );
-
   const recentTask = orderedTasks
     .filter((task) => task.tool_id === current && terminal(task))
     .at(-1);
@@ -1284,6 +912,7 @@ export function ToolboxApp({
   const toolForRecord = boot.catalog.find(
     (item) => item.id === selectedRecord?.tool_id,
   );
+
   async function retry(task: Task) {
     if (task.tool_id === "wps-writer" && task.action === "run") {
       if (await navigate("wps-writer")) setTaskDetails("");
@@ -1321,6 +950,7 @@ export function ToolboxApp({
       await message(String(cause), { title: "重试任务失败", kind: "error" });
     }
   }
+
   async function manualLogin(toolId: string) {
     setTaskDetails("");
     if (toolId !== current && !(await navigate(toolId))) return;
@@ -1333,11 +963,13 @@ export function ToolboxApp({
       });
     }
   }
+
   const busy =
     !!active ||
     !!pending[current] ||
     !!updatePanel?.downloading ||
     !!updatePanel?.installing;
+
   const update = (patch: Values) => {
     if (formError) setFormError(null);
     setForms((previous) => ({
@@ -1345,6 +977,7 @@ export function ToolboxApp({
       [current]: { ...previous[current], ...patch },
     }));
   };
+
   async function openOutput() {
     const selected = { ...values };
     page.current
@@ -1365,6 +998,7 @@ export function ToolboxApp({
       await message(String(error), { title: "打开目录失败", kind: "error" });
     }
   }
+
   async function autoMatch() {
     if (matching) return;
     setMatching(true);
@@ -1409,32 +1043,29 @@ export function ToolboxApp({
       setMatching(false);
     }
   }
-  // The history keeps previous artifacts; the current page must never present
-  // a preceding run's artifacts as the result of a run still in progress.
+
   const completedRun = busy ? undefined : recentTask;
   const uploadPreview =
     current === "summary-upload" && completedRun?.result?.upload_preview;
+
   return (
-    <div className={`toolbox-app ${rail ? "with-rail" : ""}`}>
+    <div className="toolbox-app">
       <aside className="toolbox-sidebar">
-        <h2 className="sidebar-title">电力工作台</h2>
-        <div className="update-space">
-          {availableUpdate && (
-            <Button
-              className="new-update"
-              run={() => setUpdatePanel({ release: availableUpdate })}
-            >
-              有新版本
-            </Button>
-          )}
+        <div className="sidebar-drag-header" data-tauri-drag-region>
+          <span className="sidebar-traffic-spacer" data-tauri-drag-region />
+          <button
+            type="button"
+            className="cmd-trigger"
+            aria-label="查找工具或操作"
+            title="查找工具或操作（⌘K）"
+            onClick={() => setCommandsOpen(true)}
+          >
+            <Icon name="search" size={14} />
+            <span>搜索</span>
+            <kbd>⌘K</kbd>
+          </button>
         </div>
-        <Button
-          className="daily-workflow-entry"
-          icon={<Icon name="play" size={14} />}
-          run={() => setDailyOpen(true)}
-        >
-          每日工作流
-        </Button>
+
         <nav aria-label="工具模块">
           {[...new Set(boot.catalog.map((item) => item.category))].map(
             (category) => (
@@ -1467,37 +1098,83 @@ export function ToolboxApp({
             ),
           )}
         </nav>
+
+        <SystemStatusPopover
+          open={statusOpen}
+          tab={statusTab}
+          onOpenChange={setStatusOpen}
+          onTabChange={setStatusTab}
+          version={boot.version}
+          sample={sample}
+          dev={dev}
+          tasks={visibleTasks}
+          selectedTaskId={taskDetails}
+          onSelectTask={setTaskDetails}
+          onCancelTask={(id) => void cancel(id)}
+          hasSucceeded={visibleTasks.some((task) => task.state === "succeeded")}
+          onHideSucceeded={() => {
+            setHiddenTasks(
+              (previous) =>
+                new Set([
+                  ...previous,
+                  ...visibleTasks
+                    .filter((task) => task.state === "succeeded")
+                    .map((task) => task.id),
+                ]),
+            );
+          }}
+          registerFlush={(handler) => {
+            flush.current = handler;
+          }}
+          loginAvailable={
+            current !== "wps-writer" &&
+            current !== "section-analysis" &&
+            tool.actions.some((item) => item.id === "login")
+          }
+          loginTask={orderedTasks
+            .filter((task) => task.tool_id === current)
+            .at(-1)}
+          onManualLogin={() => void run("login")}
+          availableUpdate={availableUpdate}
+          onOpenUpdate={() => setUpdatePanel({ release: availableUpdate })}
+          onCheckUpdates={() => void checkUpdates()}
+          onRestartDev={dev ? () => void close(true) : undefined}
+        />
       </aside>
+
       <main
         ref={page}
         className={`tool-page ${current === "wps-writer" ? "wps-page" : ""}`}
         data-tool={current}
         id="tool-page"
       >
-        <header className="tool-page-header">
-          <div className="tool-page-title">
+        <header className="tool-page-header" data-tauri-drag-region>
+          <div className="tool-page-title" data-tauri-drag-region>
             <div className="tool-title-line">
-              <span className="badge">{tool.category}</span>
               <h1 id={`tool-heading-${current}`}>
                 {current === "wps-writer" ? "WPS 写入工具" : tool.name}
               </h1>
+              {(tool.description || tool.notes) && (
+                <button
+                  type="button"
+                  className="help-trigger"
+                  aria-label="查看口径说明"
+                  title="查看口径说明"
+                  onClick={() => setNotesOpen(true)}
+                >
+                  ?
+                </button>
+              )}
             </div>
-            {tool.description && (
+            {tool.description && current !== "wps-writer" && (
               <p className="muted" title={tool.description}>
                 {tool.description}
               </p>
             )}
           </div>
-          {(tool.description || tool.notes) && (
-            <Button
-              variant="quiet"
-              icon={<Icon name="info" />}
-              run={() => setNotesOpen(true)}
-            >
-              口径说明
-            </Button>
-          )}
+          <div className="tool-header-slot" ref={setHeaderSlot} />
         </header>
+
         {hostError && (
           <div className="error">
             <p role="alert">{hostError}</p>
@@ -1507,13 +1184,11 @@ export function ToolboxApp({
         {((!backendDisconnected && error) ||
           (current === "section-analysis" && editorError)) && (
           <div className="error">
-            <p role="alert">{(!backendDisconnected && error) || editorError}</p>
+            <p role="alert">
+              {(!backendDisconnected && error) || editorError}
+            </p>
             {!backendDisconnected && error && (
-              <Button
-                run={() => {
-                  void refresh().catch(() => {});
-                }}
-              >
+              <Button run={() => void refresh().catch(() => {})}>
                 重试读取任务状态
               </Button>
             )}
@@ -1535,11 +1210,14 @@ export function ToolboxApp({
             {formError.message}
           </p>
         )}
+
         <div className="form-canvas" ref={canvas}>
           {current === "wps-writer" ? (
             wps && (
               <WpsEditor
                 config={wps}
+                headerSlot={headerSlot}
+                actionSlot={actionSlot}
                 closeGuard={wpsClose}
                 busy={busy}
                 onConfig={async (config) => {
@@ -1557,21 +1235,16 @@ export function ToolboxApp({
             )
           ) : (
             <PageForms
+              headerSlot={headerSlot}
               actionSlot={actionSlot}
               tool={tool}
               values={values}
               setValues={update}
               busy={busy}
               matching={matching}
-              run={(action) => {
-                void run(action);
-              }}
-              openOutput={() => {
-                void openOutput();
-              }}
-              autoMatch={() => {
-                void autoMatch();
-              }}
+              run={(action) => void run(action)}
+              openOutput={() => void openOutput()}
+              autoMatch={() => void autoMatch()}
               editor={() => {
                 void call("ui.section.editor", {
                   input_path:
@@ -1644,6 +1317,7 @@ export function ToolboxApp({
             />
           )}
         </div>
+
         <ExecutionDock
           actionSlot={setActionSlot}
           key={current}
@@ -1675,154 +1349,11 @@ export function ToolboxApp({
           }}
         />
       </main>
-      {narrow && rail && (
-        <div
-          className="rail-backdrop"
-          aria-hidden="true"
-          onClick={() => setRail(false)}
-        />
-      )}
-      <aside id="toolbox-rail" className="toolbox-rail" hidden={!rail}>
-        <section className="task-center">
-          <h2>任务中心</h2>
-          {!visibleTasks.length ? (
-            <p className="empty-records">暂无运行记录</p>
-          ) : (
-            <>
-              <ul className="task-list" aria-label="运行记录">
-                {(allTasks ? visibleTasks : visibleTasks.slice(0, 12)).map(
-                  (task) => (
-                    <li key={task.id} className="task-item">
-                      <button
-                        aria-pressed={taskDetails === task.id}
-                        className={`${taskDetails === task.id ? "selected" : ""} ${task.state}`}
-                        title={
-                          task.tool_id
-                            ? `查看「${task.name}」本次运行`
-                            : task.name
-                        }
-                        onClick={() => {
-                          setTaskDetails(task.id);
-                        }}
-                      >
-                        <span>
-                          {taskLabels[task.state]} · {task.name}
-                        </span>
-                        {(task.started_at || task.created_at) && (
-                          <time dateTime={task.started_at || task.created_at}>
-                            {new Date(
-                              (task.started_at || task.created_at)!,
-                            ).toLocaleTimeString("zh-CN", { hour12: false })}
-                          </time>
-                        )}
-                      </button>
-                      {!terminal(task) && task.cancellable && (
-                        <Button
-                          className="quiet task-inline-cancel"
-                          aria-label={`取消 ${task.name}`}
-                          run={() => {
-                            void cancel(task.id);
-                          }}
-                        >
-                          取消
-                        </Button>
-                      )}
-                    </li>
-                  ),
-                )}
-              </ul>
-              {visibleTasks.length > 12 && (
-                <Button run={() => setAllTasks(!allTasks)}>
-                  {allTasks ? "仅看最近 12 条" : "查看全部"}
-                </Button>
-              )}
-            </>
-          )}
-          {visibleTasks.some((task) => task.state === "succeeded") && (
-            <Button
-              className="quiet"
-              run={() => {
-                setHiddenTasks(
-                  (previous) =>
-                    new Set([
-                      ...previous,
-                      ...visibleTasks
-                      .filter((task) => task.state === "succeeded")
-                      .map((task) => task.id),
-                    ]),
-                );
-              }}
-            >
-              隐藏成功记录
-            </Button>
-          )}
-        </section>
-        <Credentials
-          sample={sample}
-          loginAvailable={
-            current !== "wps-writer" &&
-            current !== "section-analysis" &&
-            tool.actions.some((item) => item.id === "login")
-          }
-          loginTask={orderedTasks
-            .filter((task) => task.tool_id === current)
-            .at(-1)}
-          onStatus={setAccountStatus}
-          register={(handler) => {
-            flush.current = handler;
-          }}
-          login={() => {
-            void run("login");
-          }}
-        />
-        <Diagnostics />
-      </aside>
-      <footer className="toolbox-status">
-        {!rail && accountStatus && (
-          <span className="account-summary" role="status">
-            {accountStatus}
-          </span>
-        )}
-        <span className="toolbar-spacer" />
-        {(sample || dev) && (
-          <span className={`sample-indicator ${sample ? "sample" : ""}`}>
-            {sample ? "离线样例" : "开发调试模式"}
-          </span>
-        )}
-        <Button
-          className="quiet"
-          aria-controls="toolbox-rail"
-          aria-expanded={rail}
-          run={() => setRail(!rail)}
-        >
-          {runningCount > 0
-            ? `辅助面板 · ${runningCount} 运行中`
-            : rail
-              ? "收起辅助面板"
-              : "展开辅助面板"}
-        </Button>
-        <span className="version">v{boot.version}</span>
-        {dev && (
-          <Button
-            className="quiet"
-            run={() => {
-              void close(true);
-            }}
-          >
-            重启源码版
-          </Button>
-        )}
-      </footer>
+
       {commandsOpen && (
         <Commands
           onClose={() => setCommandsOpen(false)}
           entries={[
-            {
-              id: "daily",
-              label: "每日工作流",
-              keywords: "串联 日清 复盘",
-              run: () => setDailyOpen(true),
-            },
             {
               id: "update",
               label: "检查更新",
@@ -1831,9 +1362,21 @@ export function ToolboxApp({
             },
             {
               id: "tasks",
-              label: "任务中心",
-              keywords: "历史 日志",
-              run: () => setRail(true),
+              label: "任务与状态",
+              keywords: "历史 日志 账号 诊断",
+              run: () => {
+                setStatusTab("tasks");
+                setStatusOpen(true);
+              },
+            },
+            {
+              id: "account",
+              label: "清能网站账号",
+              keywords: "登录 密码 凭据",
+              run: () => {
+                setStatusTab("account");
+                setStatusOpen(true);
+              },
             },
             ...(tool.description || tool.notes
               ? [
@@ -1854,27 +1397,17 @@ export function ToolboxApp({
           ]}
         />
       )}
+
       {notesOpen && (
         <Modal
-          title={`${tool.name} · 说明`}
+          title={`${tool.name} · 口径说明`}
           onClose={() => setNotesOpen(false)}
         >
           {tool.description && <p>{tool.description}</p>}
           {tool.notes && <p>{tool.notes}</p>}
         </Modal>
       )}
-      <DailyWorkflow
-        open={dailyOpen}
-        onClose={() => setDailyOpen(false)}
-        catalog={boot.catalog}
-        forms={forms}
-        tasks={tasks}
-        sample={sample}
-        execute={(id, action, input, gate) =>
-          execute(id, action, input, false, { gate })
-        }
-        awaitTask={awaitTask}
-      />
+
       {selectedRecord && (
         <Modal
           title={`${selectedRecord.name} · 本次运行`}
@@ -1938,6 +1471,7 @@ export function ToolboxApp({
           </div>
         </Modal>
       )}
+
       {manual && current === "market-report" && (
         <ManualMarket
           reportDate={values._report_date}
@@ -1955,6 +1489,7 @@ export function ToolboxApp({
           }}
         />
       )}
+
       {updatePanel && (
         <Modal
           title={updatePanel.release ? "软件更新" : "检查更新"}
@@ -2006,9 +1541,7 @@ export function ToolboxApp({
                     !!updatePanel.installing ||
                     !updatePanel.release.asset
                   }
-                  run={() => {
-                    void performUpdate();
-                  }}
+                  run={() => void performUpdate()}
                 >
                   {updatePanel.installing
                     ? "安装准备中…"

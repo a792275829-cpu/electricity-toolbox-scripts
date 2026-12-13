@@ -40,8 +40,11 @@ export const TaskResults = memo(function TaskResults({
   if (!outputs.length && !missing.length && !caption) return null;
   return (
     <section className="task-results" aria-label="本次结果">
-      <span className="muted">本次结果</span>
-      {caption && !outputs.length && <span role="status">{caption}</span>}
+      {caption && !outputs.length && (
+        <span className="result-caption" role="status">
+          {caption}
+        </span>
+      )}
       {typeof thumbnail === "string" &&
         thumbnail.startsWith("data:image/jpeg;base64,") && (
           <Button
@@ -86,20 +89,20 @@ export function ExecutionDock({
   actionSlot,
   resultTask,
   ...props
-}: ComponentProps<typeof LogConsole> & {
+}: ComponentProps<typeof DockConsole> & {
   actionSlot?: Ref<HTMLDivElement>;
   resultTask?: Task;
 }) {
   return (
-    <div className="execution-dock">
-      <LogConsole {...props} />
-      <TaskResults task={props.busy ? undefined : resultTask} />
-      {actionSlot && <div className="dock-actions" ref={actionSlot} />}
-    </div>
+    <DockConsole
+      {...props}
+      actionSlot={actionSlot}
+      resultTask={props.busy ? undefined : resultTask}
+    />
   );
 }
 
-function LogConsole({
+function DockConsole({
   tool,
   text,
   status,
@@ -108,7 +111,9 @@ function LogConsole({
   cancellable,
   version,
   task,
+  resultTask,
   manualLogin,
+  actionSlot,
 }: {
   tool: Tool;
   text: string;
@@ -118,29 +123,35 @@ function LogConsole({
   cancellable: boolean;
   version: string;
   task?: Task;
+  resultTask?: Task;
   manualLogin?: () => void;
+  actionSlot?: Ref<HTMLDivElement>;
 }) {
-  const [expanded, setExpanded] = useState(false);
-  const [inlineOpen, setInlineOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
   const [now, setNow] = useState(Date.now);
-  const inlineLogRef = useRef<HTMLPreElement>(null);
+  const logRef = useRef<HTMLPreElement>(null);
+
   useEffect(() => {
     if (!copyStatus) return;
     const timer = setTimeout(() => setCopyStatus(""), 2500);
     return () => clearTimeout(timer);
   }, [copyStatus]);
+
   useEffect(() => {
-    if (inlineOpen && inlineLogRef.current)
-      inlineLogRef.current.scrollTop = inlineLogRef.current.scrollHeight;
-  }, [inlineOpen, text]);
+    if (drawerOpen && logRef.current) {
+      logRef.current.scrollTop = logRef.current.scrollHeight;
+    }
+  }, [drawerOpen, text]);
+
   useEffect(() => {
     if (!busy || !task?.started_at) return;
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [busy, task?.started_at]);
+
   const started = task?.started_at ? new Date(task.started_at) : null;
   const elapsed = started
     ? Math.max(0, Math.floor((now - started.getTime()) / 1000))
@@ -151,140 +162,94 @@ function LogConsole({
     ? contents.split("\n").filter((line) => line.includes(query))
     : [];
   const trimmed = text.trimEnd();
-  const showLog = busy || !!trimmed;
-  const summary =
+  const hasLog = busy || !!trimmed;
+  const latestLine =
     trimmed.slice(trimmed.lastIndexOf("\n") + 1) || "暂无运行日志";
-  if (!showLog && !status && task?.state !== "failed") return null;
+  const isFailed = !busy && task?.state === "failed";
+  const isRunning = busy && !!task && !terminal(task);
+  const progressPct =
+    isRunning && task.progress != null
+      ? Math.round(task.progress * 100)
+      : null;
+
+  const hasResults =
+    !busy &&
+    !!resultTask &&
+    ((resultTask.result?.outputs?.length ?? 0) > 0 ||
+      (resultTask.result?.missing?.length ?? 0) > 0 ||
+      !!resultTask.result?.message ||
+      !!resultTask.result?.thumbnail);
+
+  function copyErrors() {
+    const errors = text
+      .split("\n")
+      .filter((line) => /错误|失败|Error|Exception|Traceback/.test(line));
+    if (!errors.length) {
+      setCopyStatus("未发现错误行");
+      return;
+    }
+    void copyText(errors.join("\n")).then(
+      () => setCopyStatus(`已复制 ${errors.length} 行`),
+      () => setCopyStatus("复制失败"),
+    );
+  }
+
   return (
     <div
-      className={`task-console ${tool.id === "wps-writer" ? "wps-log" : ""}`}
+      className={`execution-dock ${busy ? "is-busy" : isFailed ? "is-failed" : hasResults ? "is-done" : "is-idle"}`}
     >
-      <div className="task-feedback" hidden={!busy && !status}>
-        <span id={`${tool.id}-status`} role="status" aria-live="polite">
-          {busy && task && !terminal(task)
-            ? (taskLabels[task.state] ?? status)
-            : status}
-        </span>
-        {busy && task && !terminal(task) && (
-          <>
-            <progress
-              aria-label="任务进度"
-              max={1}
-              value={task.progress ?? undefined}
-            />
-            {task.progress != null && (
-              <span>{Math.round(task.progress * 100)}%</span>
-            )}
-            {started && (
-              <span className="muted">
-                已用 {String(Math.floor(elapsed / 60)).padStart(2, "0")}:
-                {String(elapsed % 60).padStart(2, "0")}
-              </span>
-            )}
-          </>
-        )}
-        {busy && (
-          <Button
-            variant="danger"
-            icon={<Icon name="stop" size={14} />}
-            disabled={!cancellable}
-            run={cancel}
-          >
-            取消任务
-          </Button>
-        )}
-      </div>
-      {!busy && task?.state === "failed" && (
-        <div className="error">
-          <p role="alert">{task.error || "任务执行失败"}</p>
-          {manualLogin && needsManualLogin(task) && (
-            <Button run={manualLogin}>打开浏览器人工登录</Button>
-          )}
-          {showLog && (
-            <Button run={() => setExpanded(true)}>查看运行日志</Button>
-          )}
+      {busy && (
+        <div className="dock-progress-track" aria-hidden="true">
+          <div
+            className={`dock-progress-fill ${progressPct === null ? "indeterminate" : ""}`}
+            style={
+              progressPct !== null ? { width: `${progressPct}%` } : undefined
+            }
+          />
         </div>
       )}
-      {showLog && (
-        <div className="log-toolbar">
-          <span aria-label="运行日志">
-            <Icon name="terminal" />
-          </span>
-          <span className="log-summary" title={summary}>
-            {summary}
-          </span>
 
-          <Button
-            icon={<Icon name="copy" size={14} />}
-            run={() => {
-              const errors = text
-                .split("\n")
-                .filter((line) =>
-                  /错误|失败|Error|Exception|Traceback/.test(line),
-                );
-              if (!errors.length) {
-                setCopyStatus("未发现错误行");
-                return;
-              }
-              void copyText(errors.join("\n")).then(
-                () => setCopyStatus(`已复制 ${errors.length} 行`),
-                () => setCopyStatus("复制失败"),
-              );
-            }}
-          >
-            复制错误
-          </Button>
-          <Button
-            icon={<Icon name="chevron" size={14} />}
-            aria-expanded={inlineOpen}
-            run={() => setInlineOpen((open) => !open)}
-          >
-            {inlineOpen ? "收起日志" : "展开日志"}
-          </Button>
-          <Button
-            icon={<Icon name="search" size={14} />}
-            run={() => {
-              setCopyStatus("");
-              setExpanded(true);
-            }}
-          >
-            查找/导出
-          </Button>
-        </div>
-      )}
-      {showLog && inlineOpen && (
-        <pre ref={inlineLogRef} className="inline-log" tabIndex={0}>
-          {text.trim() ? contents : "暂无运行日志"}
-        </pre>
-      )}
-      {!expanded && copyStatus && (
-        <p className="muted" role="status">
-          {copyStatus}
-        </p>
-      )}
-      {expanded && (
-        <Modal title="运行日志" wide onClose={() => setExpanded(false)}>
-          <div className="table-toolbar">
-            <label>
-              查找{" "}
+      {hasLog && drawerOpen && (
+        <section className="log-drawer" aria-label="运行日志">
+          <div className="log-drawer-head">
+            <strong>运行日志</strong>
+            <div className="log-drawer-search">
+              <Icon name="search" size={14} />
               <input
+                type="search"
+                aria-label="查找日志"
+                placeholder="查找日志…"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
-            </label>
-            {query && <span role="status">匹配 {matches.length} 行</span>}
-            {copyStatus && <span role="status">{copyStatus}</span>}
+            </div>
+            {query && (
+              <span className="muted" role="status">
+                匹配 {matches.length} 行
+              </span>
+            )}
+            {copyStatus && (
+              <span className="muted" role="status">
+                {copyStatus}
+              </span>
+            )}
+            <span className="toolbar-spacer" />
+            <Button variant="quiet" run={copyErrors}>
+              复制错误
+            </Button>
             <Button
+              variant="quiet"
               run={() => {
                 void copyText(contents).then(
-                  () => setCopyStatus("运行日志已复制"),
+                  () => setCopyStatus("日志已复制"),
                   () => setCopyStatus("复制失败"),
                 );
               }}
             >
-              复制所保留日志
+              复制全部
             </Button>
             <Button
+              variant="quiet"
               run={() => {
                 void call<string>("ui.logs.save", {
                   tool_id: tool.id,
@@ -301,12 +266,23 @@ function LogConsole({
                   );
               }}
             >
-              保存日志
+              导出
+            </Button>
+            <Button
+              variant="quiet"
+              className="micro-action"
+              icon={<Icon name="x" size={14} />}
+              aria-label="收起日志"
+              run={() => setDrawerOpen(false)}
+            >
+              {null}
             </Button>
           </div>
-          <pre className="expanded-log" tabIndex={0}>
+          <pre ref={logRef} className="inline-log" tabIndex={0}>
             {!query
-              ? contents
+              ? text.trim()
+                ? contents
+                : "暂无运行日志"
               : matches.length
                 ? matches.map((line, index) => {
                     const match = line.indexOf(query);
@@ -321,7 +297,115 @@ function LogConsole({
                   })
                 : "未找到匹配内容"}
           </pre>
-        </Modal>
+        </section>
+      )}
+
+      {isFailed && (
+        <div className="dock-error-strip">
+          <p role="alert" className="dock-error-text" title={task.error || ""}>
+            {task.error || "任务执行失败"}
+          </p>
+          <div className="dock-error-actions">
+            {manualLogin && needsManualLogin(task) && (
+              <Button run={manualLogin}>打开浏览器人工登录</Button>
+            )}
+            {hasLog && (
+              <Button variant="quiet" run={copyErrors}>
+                复制错误
+              </Button>
+            )}
+            {hasLog && (
+              <Button
+                variant="quiet"
+                aria-expanded={drawerOpen}
+                run={() => setDrawerOpen((open) => !open)}
+              >
+                {drawerOpen ? "收起日志" : "查看日志"}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {!busy && (hasResults || (status && !isFailed)) && (
+        <div className="dock-result-strip">
+          {status && (
+            <span
+              id={`${tool.id}-status`}
+              className={`dock-state-tag ${task?.state ?? ""}`}
+              role="status"
+              aria-live="polite"
+            >
+              {status}
+            </span>
+          )}
+          {resultTask?.result?.message &&
+            (resultTask?.result?.outputs?.length ?? 0) > 0 && (
+              <span
+                className="muted dock-result-message"
+                title={resultTask.result.message}
+              >
+                {resultTask.result.message}
+              </span>
+            )}
+          <TaskResults task={resultTask} />
+          {!isFailed && hasLog && (
+            <Button
+              variant="quiet"
+              className="dock-log-toggle"
+              icon={<Icon name="terminal" size={14} />}
+              aria-expanded={drawerOpen}
+              run={() => setDrawerOpen((open) => !open)}
+            >
+              {drawerOpen ? "收起日志" : "日志"}
+            </Button>
+          )}
+          {copyStatus && !drawerOpen && (
+            <span className="muted" role="status">
+              {copyStatus}
+            </span>
+          )}
+        </div>
+      )}
+
+      {busy && (
+        <div className="dock-live-bar">
+          <button
+            type="button"
+            className="dock-live-trigger"
+            aria-expanded={drawerOpen}
+            title="点击展开或收起实时日志"
+            onClick={() => setDrawerOpen((open) => !open)}
+          >
+            <span className="status-dot run" aria-hidden="true" />
+            <span
+              id={`${tool.id}-status`}
+              className="dock-live-state"
+              role="status"
+              aria-live="polite"
+            >
+              {isRunning ? (taskLabels[task.state] ?? status) : status}
+              {progressPct !== null ? ` · ${progressPct}%` : ""}
+              {isRunning && started
+                ? ` · ${String(Math.floor(elapsed / 60)).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`
+                : ""}
+            </span>
+            {hasLog && <span className="dock-live-line">{latestLine}</span>}
+            <Icon name="chevron" size={14} />
+          </button>
+          <Button
+            variant="danger"
+            icon={<Icon name="stop" size={14} />}
+            disabled={!cancellable}
+            run={cancel}
+          >
+            取消任务
+          </Button>
+        </div>
+      )}
+
+      {actionSlot && (
+        <div className="dock-actions" ref={actionSlot} hidden={busy} />
       )}
     </div>
   );

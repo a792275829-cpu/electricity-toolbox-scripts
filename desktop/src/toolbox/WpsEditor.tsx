@@ -5,10 +5,13 @@ import {
   useState,
   type Ref,
 } from "react";
+import { createPortal } from "react-dom";
 import { ask, message } from "@tauri-apps/plugin-dialog";
 import { call } from "../api";
 import { Button, Frame, Modal, Segments, choosePath } from "./controls";
+import { FileSlot } from "./FileSlot";
 import { Icon } from "./icons";
+import { Popover } from "./Popover";
 import {
   appendWpsTemplates,
   normalizeCell,
@@ -198,7 +201,6 @@ function DocumentEditor({
     }
     if (choice === "放弃修改" || choice === "No") return true;
     if (choice !== "保存并继续" && choice !== "Yes") return false;
-    // 保存失败（校验不通过或写入报错）时留在当前编辑态，错误已在详情底栏展示。
     return await saveDraft();
   }
 
@@ -212,6 +214,7 @@ function DocumentEditor({
         : "";
     },
   }));
+
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (
@@ -232,6 +235,7 @@ function DocumentEditor({
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   });
+
   useEffect(() => {
     if (regionFocus.current === null) return;
     form.current
@@ -248,11 +252,12 @@ function DocumentEditor({
     setReading(false);
   }, [draft.source_url, draft.local_file, draft.source_type]);
 
-  async function read(target = false) {
+  async function read(target = false, overridePath?: string) {
     const token = ++revision.current;
     setReading(true);
-    setStatus("正在后台读取工作表，您可以继续编辑配置…");
+    setStatus("正在读取工作表列表…");
     const candidate = readDraft();
+    if (overridePath !== undefined) candidate.local_file = overridePath;
     latest.current = candidate;
     setDraft(candidate);
     try {
@@ -286,10 +291,10 @@ function DocumentEditor({
           [target ? "target_doc_title" : "source_doc_title"]: info.title ?? "",
         }));
       }
-      if (token === revision.current) setStatus("工作表读取完成。");
+      if (token === revision.current) setStatus("工作表列表已更新");
     } catch (error) {
       if (token === revision.current)
-        setStatus(`读取失败，已保留原有工作表配置。${String(error)}`);
+        setStatus(`读取失败，已保留原有配置：${String(error)}`);
     } finally {
       if (token === revision.current) setReading(false);
     }
@@ -305,36 +310,39 @@ function DocumentEditor({
     }));
   };
 
-  const row = (key: string, label: string, button?: string, target = false) => (
-    <div className="form-row" key={key}>
+  const urlRow = (key: string, label: string, target = false) => (
+    <div className="form-row wps-url-row" key={key}>
       <label htmlFor={`field-${key}`}>{label}</label>
-      <TextField
-        field={key}
-        label={label}
-        value={draft[key]}
-        readOnly={key === "source_doc_title"}
-        list={key.endsWith("url") ? "wps-url-history" : undefined}
-        onChange={(value) => {
-          set(key, value);
-          if (key === "kdocs_url") {
-            revision.current++;
-            setTargetSheets([]);
-            setReading(false);
-          }
-        }}
-      />
-      {button && (
+      <div className="wps-url-field">
+        <TextField
+          field={key}
+          label={label}
+          value={draft[key]}
+          placeholder="粘贴金山文档链接"
+          list="wps-url-history"
+          onChange={(value) => {
+            set(key, value);
+            if (key === "kdocs_url") {
+              revision.current++;
+              setTargetSheets([]);
+              setReading(false);
+            }
+          }}
+        />
         <Button
           id={`wps-inspect-${key}`}
           data-action="inspect"
-          disabled={reading}
-          run={() => {
-            void read(target);
-          }}
+          variant="quiet"
+          className="micro-action"
+          icon={<Icon name="refresh" size={14} />}
+          aria-label={target ? "刷新目标工作表" : "刷新来源工作表"}
+          title={target ? "读取目标文档工作表" : "读取来源文档工作表"}
+          disabled={reading || !String(draft[key] ?? "").trim()}
+          run={() => void read(target)}
         >
-          {reading ? "读取中…" : button}
+          {null}
         </Button>
-      )}
+      </div>
     </div>
   );
 
@@ -361,6 +369,8 @@ function DocumentEditor({
     setSaveState({ text: "", failed: false });
   }
 
+  const showDirtyBar = dirty || saving || !!saveState.text;
+
   return (
     <div className="wps-detail" ref={form}>
       <div className="wps-back">
@@ -376,69 +386,92 @@ function DocumentEditor({
             </option>
           ))}
         </datalist>
-        <Frame title="来源与目标">
-          <div className="dialog-form">
-            {row("name", "配置名称")}
-            <div className="form-row">
-              <label>数据来源</label>
-              <Segments
-                label="数据来源"
-                choices={[
-                  ["excel", "本地表格"],
-                  ["kdocs", "金山文档"],
-                ]}
-                value={draft.source_type}
-                onChange={(value) => set("source_type", value)}
-              />
-            </div>
+
+        <section className="wps-section">
+          <div className="wps-name-bar">
+            <TextField
+              field="name"
+              label="配置名称"
+              placeholder="输入配置名称"
+              value={draft.name}
+              onChange={(value) => set("name", value)}
+            />
+            <Segments
+              label="数据来源"
+              choices={[
+                ["excel", "本地表格"],
+                ["kdocs", "金山文档"],
+              ]}
+              value={draft.source_type}
+              onChange={(value) => set("source_type", value)}
+            />
+          </div>
+
+          <div className="wps-io-rows">
             {isOnlineSource ? (
               <>
-                {row("source_url", "来源表格链接", "刷新来源工作表")}
-                {draft.source_doc_title &&
-                  row("source_doc_title", "来源表格名称")}
+                {urlRow("source_url", "来源链接")}
+                {draft.source_doc_title && (
+                  <p className="muted wps-doc-title">
+                    来源文档：{draft.source_doc_title}
+                  </p>
+                )}
               </>
             ) : (
-              <div className="form-row">
-                <label htmlFor="field-local_file">本地文件</label>
-                <TextField
-                  field="local_file"
-                  label="本地文件"
-                  value={draft.local_file}
-                  onChange={(value) => set("local_file", value)}
-                />
-                <Button
-                  run={() => {
-                    void choosePath("wps.local_file", draft.local_file)
-                      .then((value) => {
-                        if (value) set("local_file", String(value));
-                      })
-                      .catch((error) => setStatus(String(error)));
-                  }}
-                >
-                  选择文件
-                </Button>
-                <Button
-                  disabled={reading || !draft.local_file}
-                  run={() => {
-                    void read(false);
-                  }}
-                >
-                  {reading ? "读取中…" : "刷新工作表"}
-                </Button>
-              </div>
+              <FileSlot
+                field="local_file"
+                label="本地文件"
+                value={String(draft.local_file ?? "")}
+                editableWhenEmpty
+                extensions={["xlsx", "xls"]}
+                onChange={(value) => set("local_file", value)}
+                onChoose={() => {
+                  void choosePath("wps.local_file", draft.local_file)
+                    .then((value) => {
+                      if (value) {
+                        const path = String(value);
+                        set("local_file", path);
+                        void read(false, path);
+                      }
+                    })
+                    .catch((error) => setStatus(String(error)));
+                }}
+                extraActions={
+                  draft.local_file ? (
+                    <Button
+                      variant="quiet"
+                      className="micro-action"
+                      icon={<Icon name="refresh" size={14} />}
+                      aria-label="刷新工作表"
+                      title="读取本地工作表列表"
+                      disabled={reading}
+                      run={() => void read(false)}
+                    >
+                      {null}
+                    </Button>
+                  ) : undefined
+                }
+              />
             )}
-            {row("kdocs_url", "目标表格链接", "刷新目标工作表", true)}
+            {urlRow("kdocs_url", "目标链接", true)}
+            {draft.target_doc_title && (
+              <p className="muted wps-doc-title">
+                目标文档：{draft.target_doc_title}
+              </p>
+            )}
           </div>
           {status && (
-            <p className="muted" role="status">
+            <p className="muted wps-read-status" role="status">
               {status}
             </p>
           )}
-        </Frame>
-        <Frame
-          title={`写入区域（${draft.regions.length}）`}
-          actions={
+        </section>
+
+        <section className="wps-section wps-regions-section">
+          <div className="section-head">
+            <span>写入区域（{draft.regions.length}）</span>
             <Button
+              variant="quiet"
               icon={<Icon name="plus" size={14} />}
               run={() =>
                 changeRegions((rows) => {
@@ -457,8 +490,7 @@ function DocumentEditor({
             >
               添加区域
             </Button>
-          }
-        >
+          </div>
           <datalist id="wps-source-sheets">
             {sourceSheets.map((sheet) => (
               <option key={sheet} value={sheet} />
@@ -478,7 +510,7 @@ function DocumentEditor({
                       {label.replace("单元格", "")}
                     </th>
                   ))}
-                  <th scope="col">操作</th>
+                  <th scope="col" aria-label="行操作" />
                 </tr>
               </thead>
               <tbody>
@@ -531,7 +563,7 @@ function DocumentEditor({
                         </td>
                       );
                     })}
-                    <td className="wps-row-actions">
+                    <td className="wps-row-actions hover-reveal">
                       <Button
                         variant="quiet"
                         icon={<Icon name="copy" size={14} />}
@@ -562,49 +594,61 @@ function DocumentEditor({
               </tbody>
             </table>
             {!draft.regions.length && (
-              <p className="muted">添加区域以设置来源与目标单元格。</p>
+              <p className="muted empty-hint">
+                点击右上角「添加区域」设置来源与目标单元格映射。
+              </p>
             )}
           </div>
-        </Frame>
+        </section>
       </fieldset>
-      <footer className="wps-detail-footer">
-        <span
-          className={saveState.failed ? "field-error" : "muted"}
-          role={saveState.failed ? "alert" : "status"}
-        >
-          {saveState.text || (dirty ? "有未保存修改" : "无未保存修改")}
-        </span>
-        <span className="toolbar-spacer" />
-        <Button
-          disabled={saving}
-          run={() => {
-            setDraft(copy(baseline.current));
-            setRegionErrors({});
-            setSaveState({ text: "", failed: false });
-            form.current
-              ?.querySelectorAll<HTMLInputElement>(
-                "input[data-field], input[data-wps-region]",
-              )
-              .forEach((input) => {
-                const { field, wpsRegion, wpsKey } = input.dataset;
-                const saved = field
-                  ? baseline.current[field]
-                  : baseline.current.regions[Number(wpsRegion)]?.[wpsKey!];
-                input.value = saved ?? "";
-              });
-          }}
-        >
-          还原更改
-        </Button>
-        <Button
-          primary
-          disabled={saving || reading}
-          shortcut="⌘S"
-          run={() => void saveDraft()}
-        >
-          {saving ? "保存中…" : "保存配置"}
-        </Button>
-      </footer>
+
+      {showDirtyBar && (
+        <footer className="wps-detail-footer">
+          <span
+            className={`status-dot ${saveState.failed ? "err" : dirty ? "warn" : "ok"}`}
+            aria-hidden="true"
+          />
+          <span
+            className={saveState.failed ? "field-error" : "muted"}
+            role={saveState.failed ? "alert" : "status"}
+          >
+            {saveState.text || "有未保存修改"}
+          </span>
+          <span className="toolbar-spacer" />
+          {dirty && (
+            <Button
+              variant="quiet"
+              disabled={saving}
+              run={() => {
+                setDraft(copy(baseline.current));
+                setRegionErrors({});
+                setSaveState({ text: "", failed: false });
+                form.current
+                  ?.querySelectorAll<HTMLInputElement>(
+                    "input[data-field], input[data-wps-region]",
+                  )
+                  .forEach((input) => {
+                    const { field, wpsRegion, wpsKey } = input.dataset;
+                    const saved = field
+                      ? baseline.current[field]
+                      : baseline.current.regions[Number(wpsRegion)]?.[wpsKey!];
+                    input.value = saved ?? "";
+                  });
+              }}
+            >
+              还原
+            </Button>
+          )}
+          <Button
+            primary
+            disabled={saving || reading}
+            shortcut="⌘S"
+            run={() => void saveDraft()}
+          >
+            {saving ? "保存中…" : "保存配置"}
+          </Button>
+        </footer>
+      )}
     </div>
   );
 }
@@ -620,12 +664,16 @@ type Recovery = { revision: string; targets: WriteTarget[] };
 
 export function WpsEditor({
   config,
+  headerSlot,
+  actionSlot,
   onConfig,
   execute,
   busy = false,
   closeGuard,
 }: {
   config: Values;
+  headerSlot?: HTMLDivElement | null;
+  actionSlot?: HTMLDivElement | null;
   busy?: boolean;
   closeGuard?: Ref<() => Promise<boolean>>;
   onConfig: (value: Values) => Promise<void>;
@@ -643,12 +691,14 @@ export function WpsEditor({
   const detailGuard = useRef<DocumentEditorGuard>(null);
   const persisting = useRef(false);
   const [persistBusy, setPersistBusy] = useState(false);
+
   async function canLeave() {
     return (
       !persisting.current && ((await detailGuard.current?.canLeave()) ?? true)
     );
   }
   useImperativeHandle(closeGuard, () => canLeave);
+
   const [login, setLogin] = useState({ state: "unknown", message: "尚未检查" });
   const [checkingAction, setCheckingAction] = useState<"" | "login" | "status">(
     "",
@@ -657,16 +707,22 @@ export function WpsEditor({
   const [configError, setConfigError] = useState("");
   const [operationError, setOperationError] = useState("");
   const [connectionOpen, setConnectionOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const configRef = useRef(config);
   configRef.current = config;
 
   const configs: Values[] = config.configs ?? [];
   const selection = selected.map((index) => configs[index]).filter(Boolean);
+  const selectedRegionCount = selection.reduce(
+    (sum, row) => sum + (row.regions?.length ?? 0),
+    0,
+  );
   const target = (row: Values) =>
     row.target_doc_title ||
     config.document_titles?.[row.kdocs_url] ||
     row.kdocs_url ||
     "未设置目标";
+
   const persist = async (patch: Values) => {
     const value = { ...configRef.current, ...patch };
     if (persisting.current) return "正在保存另一项更改，请稍后重试。";
@@ -686,6 +742,7 @@ export function WpsEditor({
       setPersistBusy(false);
     }
   };
+
   async function status(action: "login" | "status") {
     setCheckingAction(action);
     try {
@@ -712,6 +769,7 @@ export function WpsEditor({
       setCheckingAction("");
     }
   }
+
   const recheck = useRef(() => {});
   recheck.current = () => {
     if (login.state === "logged_out" && !checkingAction && !busy)
@@ -722,6 +780,7 @@ export function WpsEditor({
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, []);
+
   function canApply() {
     const reason = persisting.current
       ? "正在保存配置，请稍后重试。"
@@ -836,6 +895,7 @@ export function WpsEditor({
       if (!previewOnly) await readRecovery(true);
     }
   }
+
   const disabled = busy || !!checkingAction || persistBusy;
   const everySelected = !!configs.length && selected.length === configs.length;
   const initialDraft =
@@ -891,26 +951,25 @@ export function WpsEditor({
 
   async function move(index: number, delta: number) {
     if (!(await canLeave())) return;
-    // 「保存并继续」可能刚写入配置，须读取最新值而非本次渲染的闭包。
-    const configs: Values[] = configRef.current.configs ?? [];
-    const editing = editingRef.current;
+    const rowsCurrent: Values[] = configRef.current.configs ?? [];
+    const curEditing = editingRef.current;
     const next = index + delta;
-    if (next < 0 || next >= configs.length) return;
-    const rows = [...configs];
+    if (next < 0 || next >= rowsCurrent.length) return;
+    const rows = [...rowsCurrent];
     [rows[index], rows[next]] = [rows[next], rows[index]];
     const relocate = (row: number) =>
       row === index ? next : row === next ? index : row;
     await changeRows(
       rows,
       selected.map(relocate).sort((a, b) => a - b),
-      editing === null ? null : relocate(editing),
+      curEditing === null ? null : relocate(curEditing),
     );
   }
 
   async function duplicate(index: number) {
     if (!(await canLeave())) return;
-    const configs: Values[] = configRef.current.configs ?? [];
-    const result = copyTableRow(configs, index, true);
+    const rowsCurrent: Values[] = configRef.current.configs ?? [];
+    const result = copyTableRow(rowsCurrent, index, true);
     await changeRows(
       result.rows,
       selected.map((row) => (row >= result.selected ? row + 1 : row)),
@@ -929,19 +988,19 @@ export function WpsEditor({
       }))
     )
       return;
-    const configs: Values[] = configRef.current.configs ?? [];
-    const editing = editingRef.current;
-    const rows = configs.filter((_, row) => row !== index);
+    const rowsCurrent: Values[] = configRef.current.configs ?? [];
+    const curEditing = editingRef.current;
+    const rows = rowsCurrent.filter((_, row) => row !== index);
     const next =
-      editing === null
+      curEditing === null
         ? null
-        : editing === index
+        : curEditing === index
           ? rows.length
             ? Math.min(index, rows.length - 1)
             : null
-          : editing > index
-            ? editing - 1
-            : editing;
+          : curEditing > index
+            ? curEditing - 1
+            : curEditing;
     await changeRows(
       rows,
       selected
@@ -982,34 +1041,49 @@ export function WpsEditor({
     return error;
   }
 
-  return (
-    <div
-      className="wps-body"
-      ref={body}
-      data-drilled={drilled && !!initialDraft}
-    >
-      <div className="wps-topbar">
-        <span
-          className={`badge ${login.state === "logged_in" ? "success" : login.state === "logged_out" ? "warning" : ""}`}
+  const connectionPill = (
+    <Popover
+      open={connectionOpen}
+      onOpenChange={setConnectionOpen}
+      placement="bottom-end"
+      className="wps-connection-popover"
+      label="WPS 浏览器连接"
+      trigger={(props) => (
+        <button
+          type="button"
+          className={`capsule-trigger ${login.state === "logged_in" ? "success" : login.state === "logged_out" ? "warning" : ""}`}
           title={login.message}
           role="status"
-        >
-          <Icon
-            name={
-              login.state === "logged_in"
-                ? "success"
-                : login.state === "logged_out"
-                  ? "warning"
-                  : "info"
+          {...props}
+          onClick={() => {
+            if (login.state === "logged_out" && !connectionOpen && !disabled) {
+              void status("login");
+            } else {
+              props.onClick();
             }
-            size={14}
+          }}
+        >
+          <span
+            className={`status-dot ${login.state === "logged_in" ? "ok" : login.state === "logged_out" ? "warn" : "idle"}`}
+            aria-hidden="true"
           />
-          {login.state === "logged_in"
-            ? "浏览器已连接"
-            : login.state === "logged_out"
-              ? "等待 WPS 登录"
-              : "尚未检查连接"}
-        </span>
+          <span>
+            {checkingAction === "status"
+              ? "检查连接中…"
+              : checkingAction === "login"
+                ? "正在打开登录…"
+                : login.state === "logged_in"
+                  ? "WPS 已连接"
+                  : login.state === "logged_out"
+                    ? "等待 WPS 登录"
+                    : "WPS 未检查"}
+          </span>
+          <Icon name="chevron" size={14} />
+        </button>
+      )}
+    >
+      <p className="popover-heading">WPS 浏览器连接</p>
+      <div className="popover-two-actions">
         <Button
           id="wps-writer-action-status"
           data-action="status"
@@ -1026,99 +1100,100 @@ export function WpsEditor({
         >
           {checkingAction === "login" ? "登录中…" : "打开登录窗口"}
         </Button>
-        <Button
-          variant="quiet"
-          icon={<Icon name="chevron" size={14} />}
-          aria-expanded={connectionOpen}
-          aria-controls="wps-connection-settings"
-          run={() => setConnectionOpen((open) => !open)}
-        >
-          连接设置
-        </Button>
-        <span className="toolbar-spacer" />
-        <div
-          role="group"
-          aria-label="预览与写入"
-          style={{
-            display: "inline-flex",
-            gap: "var(--space-2)",
-            marginInlineStart: "auto",
-          }}
-        >
-          <Button
-            id="wps-writer-action-preview"
-            data-action="preview"
-            disabled={disabled || !selection.length}
-            title={!selection.length ? "请勾选要预览的配置" : undefined}
-            run={() => void apply(true)}
-          >
-            预览选中（{selection.length}）
-          </Button>
-          <Button
-            id="wps-writer-action-run"
-            data-action="run"
-            primary
-            icon={<Icon name="play" size={14} />}
-            shortcut="⌘↩"
-            disabled={
-              disabled || !!recoveryError || (!recovery && !selection.length)
-            }
-            title={
-              recovery
-                ? "上次写入尚未核对"
-                : !selection.length
-                  ? "请勾选要写入的配置"
-                  : undefined
-            }
-            run={() => void apply()}
-          >
-            {recovery ? "核对上次写入" : `写入选中（${selection.length}）`}
-          </Button>
+      </div>
+      <div className="wps-connection-fields">
+        <div className="form-row">
+          <label>连接方式</label>
+          <Segments
+            label="连接方式"
+            field="browser_mode"
+            choices={[
+              ["managed_cdp", "WPS 专用浏览器"],
+              ["cdp", "已有浏览器"],
+            ]}
+            value={config.browser_mode}
+            disabled={disabled}
+            onChange={(browser_mode) => {
+              void persist({ browser_mode });
+              setLogin({ state: "unknown", message: "尚未检查" });
+            }}
+          />
+        </div>
+        <div className="form-row">
+          <label htmlFor="field-cdp_url">连接地址</label>
+          <TextField
+            field="cdp_url"
+            label="浏览器连接地址"
+            value={config.cdp_url}
+            disabled={disabled}
+            onChange={() => {
+              setLogin({
+                state: "unknown",
+                message: "连接地址已修改，请检查登录状态",
+              });
+            }}
+            onBlur={(cdp_url) => {
+              if (cdp_url !== config.cdp_url) void persist({ cdp_url });
+            }}
+          />
         </div>
       </div>
-      <div
-        id="wps-connection-settings"
-        hidden={!connectionOpen}
-        className="wps-connection"
+    </Popover>
+  );
+
+  const dockActions = (
+    <>
+      <span className="muted wps-dock-summary">
+        {recovery
+          ? "上次写入批次待核对"
+          : selection.length
+            ? `将写入 ${selection.length} 份配置 · 共 ${selectedRegionCount} 个区域`
+            : "勾选左侧配置以预览或写入"}
+      </span>
+      <Button
+        id="wps-writer-action-preview"
+        data-action="preview"
+        disabled={disabled || !selection.length}
+        title={!selection.length ? "请勾选要预览的配置" : undefined}
+        run={() => void apply(true)}
       >
-        <Frame>
-          <div className="form-row">
-            <label>连接方式</label>
-            <Segments
-              label="连接方式"
-              field="browser_mode"
-              choices={[
-                ["managed_cdp", "WPS 专用浏览器（推荐）"],
-                ["cdp", "连接已打开的浏览器"],
-              ]}
-              value={config.browser_mode}
-              disabled={disabled}
-              onChange={(browser_mode) => {
-                void persist({ browser_mode });
-                setLogin({ state: "unknown", message: "尚未检查" });
-              }}
-            />
-          </div>
-          <div className="form-row">
-            <label htmlFor="field-cdp_url">浏览器连接地址</label>
-            <TextField
-              field="cdp_url"
-              label="浏览器连接地址"
-              value={config.cdp_url}
-              disabled={disabled}
-              onChange={() => {
-                setLogin({
-                  state: "unknown",
-                  message: "连接地址已修改，请检查登录状态",
-                });
-              }}
-              onBlur={(cdp_url) => {
-                if (cdp_url !== config.cdp_url) void persist({ cdp_url });
-              }}
-            />
-          </div>
-        </Frame>
-      </div>
+        预览选中（{selection.length}）
+      </Button>
+      <Button
+        id="wps-writer-action-run"
+        data-action="run"
+        primary
+        icon={<Icon name="play" size={14} />}
+        shortcut="⌘↩"
+        disabled={
+          disabled || !!recoveryError || (!recovery && !selection.length)
+        }
+        title={
+          recovery
+            ? "上次写入尚未核对"
+            : !selection.length
+              ? "请勾选要写入的配置"
+              : undefined
+        }
+        run={() => void apply()}
+      >
+        {recovery ? "核对上次写入" : `写入选中（${selection.length}）`}
+      </Button>
+    </>
+  );
+
+  return (
+    <div
+      className="wps-body"
+      ref={body}
+      data-drilled={drilled && !!initialDraft}
+    >
+      {headerSlot ? (
+        createPortal(connectionPill, headerSlot)
+      ) : (
+        <div className="wps-inline-header">{connectionPill}</div>
+      )}
+
       {recoveryError && (
         <p role="alert" className="error">
           无法读取上次写入记录，暂不能写入：{recoveryError}{" "}
@@ -1135,9 +1210,10 @@ export function WpsEditor({
           {operationError}
         </p>
       )}
+
       <div className="wps-workspace">
         <section className="wps-master" aria-label="写入配置">
-          <div className="table-toolbar">
+          <div className="wps-master-head">
             <label className="tb-check">
               <input
                 type="checkbox"
@@ -1157,77 +1233,102 @@ export function WpsEditor({
                 }
               />
               <span>
-                已选 {selected.length} / 共 {configs.length}
+                已选 {selected.length} / {configs.length}
               </span>
             </label>
             <span className="toolbar-spacer" />
             <Button
               id="wps-add-config"
+              variant="quiet"
               icon={<Icon name="plus" size={14} />}
               disabled={disabled}
               run={() => void edit(-1)}
             >
-              新建配置
+              新建
             </Button>
-          </div>
-          <div className="table-toolbar">
-            <Button
-              disabled={disabled}
-              run={() => {
-                void (async () => {
-                  if (!(await canLeave())) return;
-                  const path = await choosePath("wps.import", "", ["json"]);
-                  if (!path) return;
-                  const imported = await call<Values>("wps.import", { path });
-                  const original = configRef.current;
-                  if (
-                    !(await ask(
-                      `将追加 ${imported.configs.length} 份模板，保留现有 ${original.configs.length} 份配置和连接设置。模板不含文件路径或文档链接，需重新指定来源和目标。\n${imported.configs.map((row: Values) => row.name).join("、")}`,
-                      {
-                        title: "导入写入模板",
-                        okLabel: "追加模板",
-                        cancelLabel: "取消",
-                      },
-                    ))
-                  )
-                    return;
-                  if (original !== configRef.current || !canApply()) return;
-                  if (
-                    await persist({
-                      configs: appendWpsTemplates(
-                        original.configs,
-                        imported.configs,
-                      ),
-                    })
-                  )
-                    return;
-                  setSelected([]);
-                  setEditing(original.configs.length);
-                  setEditorVersion((version) => version + 1);
-                })().catch((error) => setOperationError(String(error)));
-              }}
+            <Popover
+              open={moreOpen}
+              onOpenChange={setMoreOpen}
+              placement="bottom-end"
+              className="menu-popover"
+              label="更多配置操作"
+              trigger={(props) => (
+                <Button
+                  variant="quiet"
+                  className="micro-action"
+                  icon={<Icon name="more" size={14} />}
+                  aria-label="导入或导出配置"
+                  title="导入 / 导出配置"
+                  disabled={disabled}
+                  {...props}
+                >
+                  {null}
+                </Button>
+              )}
             >
-              导入
-            </Button>
-            <Button
-              disabled={disabled}
-              run={() => {
-                void (async () => {
-                  const path = await choosePath(
-                    "wps.export",
-                    "WPS写入配置.json",
-                    ["json"],
-                    false,
-                    false,
-                    true,
-                  );
-                  if (path) await call("wps.export", { path, config });
-                })().catch((error) => setOperationError(String(error)));
-              }}
-            >
-              导出
-            </Button>
+              <Button
+                variant="quiet"
+                disabled={disabled}
+                run={() => {
+                  setMoreOpen(false);
+                  void (async () => {
+                    if (!(await canLeave())) return;
+                    const path = await choosePath("wps.import", "", ["json"]);
+                    if (!path) return;
+                    const imported = await call<Values>("wps.import", { path });
+                    const original = configRef.current;
+                    if (
+                      !(await ask(
+                        `将追加 ${imported.configs.length} 份模板，保留现有 ${original.configs.length} 份配置和连接设置。模板不含文件路径或文档链接，需重新指定来源和目标。\n${imported.configs.map((row: Values) => row.name).join("、")}`,
+                        {
+                          title: "导入写入模板",
+                          okLabel: "追加模板",
+                          cancelLabel: "取消",
+                        },
+                      ))
+                    )
+                      return;
+                    if (original !== configRef.current || !canApply()) return;
+                    if (
+                      await persist({
+                        configs: appendWpsTemplates(
+                          original.configs,
+                          imported.configs,
+                        ),
+                      })
+                    )
+                      return;
+                    setSelected([]);
+                    setEditing(original.configs.length);
+                    setEditorVersion((version) => version + 1);
+                  })().catch((error) => setOperationError(String(error)));
+                }}
+              >
+                导入 JSON 模板…
+              </Button>
+              <Button
+                variant="quiet"
+                disabled={disabled}
+                run={() => {
+                  setMoreOpen(false);
+                  void (async () => {
+                    const path = await choosePath(
+                      "wps.export",
+                      "WPS写入配置.json",
+                      ["json"],
+                      false,
+                      false,
+                      true,
+                    );
+                    if (path) await call("wps.export", { path, config });
+                  })().catch((error) => setOperationError(String(error)));
+                }}
+              >
+                导出当前配置…
+              </Button>
+            </Popover>
           </div>
+
           <ul className="wps-config-list">
             {configs.map((row, index) => (
               <li key={index} data-editing={editing === index || undefined}>
@@ -1257,8 +1358,8 @@ export function WpsEditor({
                     {target(row)}
                   </small>
                 </Button>
-                <span className="badge">{row.regions.length} 区</span>
-                <div className="wps-config-row-actions">
+                <span className="wps-row-count">{row.regions.length} 区</span>
+                <div className="wps-config-row-actions hover-reveal">
                   <Button
                     variant="quiet"
                     icon={<Icon name="up" size={14} />}
@@ -1303,12 +1404,17 @@ export function WpsEditor({
               </li>
             ))}
           </ul>
+
           {!configs.length && (
-            <p className="muted">新建配置，或导入已有的 WPS 写入配置。</p>
+            <p className="muted empty-hint">
+              点击上方「新建」或「⋯ 导入」添加 WPS 写入配置。
+            </p>
           )}
           {!!selection.length && (
             <details className="wps-target-summary">
-              <summary>已选目标（{selection.length}）</summary>
+              <summary>
+                已选目标（{selection.length} 项 · {selectedRegionCount} 区）
+              </summary>
               <ul>
                 {selection.map((row, index) => (
                   <li key={selected[index]} title={row.kdocs_url}>
@@ -1329,6 +1435,7 @@ export function WpsEditor({
             </details>
           )}
         </section>
+
         {initialDraft && (
           <DocumentEditor
             key={editorVersion}
@@ -1341,6 +1448,13 @@ export function WpsEditor({
           />
         )}
       </div>
+
+      {actionSlot ? (
+        createPortal(dockActions, actionSlot)
+      ) : (
+        <div className="dock-actions">{dockActions}</div>
+      )}
+
       {reviewOpen && recovery && (
         <Modal title="核对上次写入" wide onClose={() => setReviewOpen(false)}>
           <p>已回读一致的目标不会重写。续写会重新读取来源，仅处理所选目标。</p>
@@ -1392,32 +1506,25 @@ export function WpsEditor({
           </footer>
         </Modal>
       )}
+
       {preview && (
         <Modal title="预览写入数据" wide onClose={() => setPreview(null)}>
           <p>{preview.message}</p>
           {preview.regions?.map((region: any) => (
             <Frame
               key={region.index}
-              title={`${region.target} · ${region.sheet}!${region.range}`}
+              title={`#${region.index} ${region.name} · ${region.source_sheet}!${region.source_range} → ${region.target_sheet}!${region.target_range}`}
             >
+              <p className="muted" style={{ overflowWrap: "anywhere" }}>
+                目标：{region.target_label || region.kdocs_url}
+              </p>
               <div className="preview-values">
-                <table
-                  aria-label={`${region.target} · ${region.sheet}!${region.range}`}
-                >
-                  <thead>
-                    <tr>
-                      {region.values[0]?.map((_: unknown, index: number) => (
-                        <th key={index} scope="col">
-                          {index + 1}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
+                <table>
                   <tbody>
-                    {region.values.map((row: any[], index: number) => (
-                      <tr key={index}>
-                        {row.map((value, cell) => (
-                          <td key={cell}>{String(value ?? "")}</td>
+                    {region.values?.slice(0, 20).map((row: any[], r: number) => (
+                      <tr key={r}>
+                        {row.slice(0, 12).map((cell: any, c: number) => (
+                          <td key={c}>{cell ?? ""}</td>
                         ))}
                       </tr>
                     ))}
@@ -1426,9 +1533,6 @@ export function WpsEditor({
               </div>
             </Frame>
           ))}
-          <footer>
-            <Button run={() => setPreview(null)}>关闭</Button>
-          </footer>
         </Modal>
       )}
     </div>
