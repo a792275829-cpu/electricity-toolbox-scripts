@@ -18,6 +18,8 @@ reports and older ``release-v*`` copies are moved into
 ``logs/release-archive/`` (never deleted), keeping the archive itself, the test
 reports and the newest ``--keep-release`` release directories in place.
 
+Default cleanup includes Markdown reviews older than seven days in logs/.
+Use --prune-reviews to select only those reports.
 Dry run by default; pass ``--apply`` to delete (or, with ``--archive-logs``,
 to move).
 """
@@ -25,10 +27,12 @@ to move).
 from __future__ import annotations
 
 import argparse
+import os
 import platform
 import re
 import shutil
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -190,6 +194,47 @@ def kept_release_dirs(names, keep):
     return {versions[version] for version in ordered[:keep]}
 
 
+REVIEW_TTL = 7 * 24 * 60 * 60
+REVIEW_NAME = re.compile(
+    r"(?:^|[-_. ])(?:reviews?|audit|validation|evaluation|comparison|test-results?)(?:$|[-_. ])"
+    r"|审查|审计|评审|检查|验证|测试结果|测试报告|功能测试|评估报告|对比报告|性能测试",
+    re.I,
+)
+
+
+def log_document_kind(relative):
+    """Classify a Markdown path relative to logs/. Keep release and staging evidence."""
+    if {'staged', 'payload', 'node_modules', '.git', '.venv', 'target'} & set(relative.parts[:-1]):
+        return 'artifact'
+    stem = re.sub(r'\.md(?:-\d+)?$', '', relative.name, flags=re.I)
+    if re.fullmatch(r'release-v\d+\.\d+\.\d+|release-notes(?:-.*)?|更新说明|发布说明|'
+                    r'changelog(?:-before-.*)?', stem, re.I):
+        return 'artifact'
+    if stem.lower() == 'notes' and RELEASE_DIR_RE.fullmatch(relative.parent.name):
+        return 'artifact'
+    if REVIEW_NAME.search(stem) or stem == '试验说明':
+        return 'review'
+    return 'document'
+
+
+def expired_reviews(*, logs=LOGS, now=None):
+    """Only regular report files. Do not follow symlinks or remove directories."""
+    if logs.is_symlink() or not logs.is_dir():
+        return []
+    cutoff = (time.time() if now is None else now) - REVIEW_TTL
+    expired = []
+    for folder, _, names in os.walk(logs):
+        for name in names:
+            if not re.search(r'\.md(?:-\d+)?$', name, re.I):
+                continue
+            path = Path(folder) / name
+            if log_document_kind(path.relative_to(logs)) != 'review':
+                continue
+            if not path.is_symlink() and path.is_file() and path.stat().st_mtime <= cutoff:
+                expired.append(path)
+    return sorted(expired)
+
+
 def plan_logs(*, logs=LOGS, keep_release=2):
     """Top-level ``logs/`` entries that :func:`archive` would move away."""
 
@@ -233,7 +278,10 @@ def main(argv=None):
                         help="保留 target 与整个 payload，只清理安装包与 dist 残留")
     parser.add_argument("--drop-runtime", action="store_true",
                         help="连 payload/runtime 一起清掉；默认保留可复用的运行时")
-    parser.add_argument("--archive-logs", action="store_true",
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--prune-reviews", action="store_true",
+                       help="只清理 logs/ 下最后修改已满 7 天的 Markdown 审查与验证报告")
+    modes.add_argument("--archive-logs", action="store_true",
                         help="只把 logs/ 顶层的一次性报告与旧版释放目录移入 logs/release-archive/")
     parser.add_argument("--keep-release", type=int, default=2,
                         help="logs/ 顶层保留最新几个 release-v* 目录（配合 --archive-logs）")
@@ -253,7 +301,8 @@ def main(argv=None):
         print(f"已归档 {len(moved)} 项；logs/ 顶层剩余 {len(list(LOGS.iterdir()))} 项")
         return 0
 
-    items = plan(args.keep, keep_runtime=not args.drop_runtime)
+    items = [] if args.prune_reviews else plan(args.keep, keep_runtime=not args.drop_runtime)
+    items.extend(expired_reviews())
     if args.keep_build:
         items = [item for item in items
                  if item != PAYLOAD and PAYLOAD not in item.parents
@@ -266,7 +315,10 @@ def main(argv=None):
         print("干跑：确认后加 --apply 执行删除")
         return 0
     removed = apply(items)
-    print(f"已删除 {human(removed)}；当前工作区 {human(path_size(ROOT))}")
+    if args.prune_reviews:
+        print(f"已删除过期报告 {human(removed)}")
+    else:
+        print(f"已删除 {human(removed)}；当前工作区 {human(path_size(ROOT))}")
     return 0
 
 

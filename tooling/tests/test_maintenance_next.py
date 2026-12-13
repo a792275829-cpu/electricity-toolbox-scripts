@@ -19,6 +19,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT/'电力工具箱')]
 
 
+from tooling import clean_workspace  # noqa: E402
+
+
 class MaintenanceNextTests(unittest.TestCase):
     def test_tracked_python_does_not_import_tkinter(self):
         names = subprocess.check_output(
@@ -231,6 +234,52 @@ r.run(['fixture'],report=Path({str(report)!r}))
         return [line for line in raw.split('\0') if line and (ROOT / line).is_file()]
 
     @staticmethod
+    def _local_markdown_files(root):
+        # Skip dependency trees, generated application copies and business data only.
+        skip = {'.git', '.codegraph', '.venv', 'node_modules', 'site-packages', '__pycache__',
+                '.browser-profile', '.browser-profile-uploader', 'wps-browser-profile'}
+        generated = {'.worktrees', '.toolbox', 'dist', 'desktop/src-tauri/target',
+                     'desktop/src-tauri/payload', 'desktop/frontend-dist', 'native/price-xlsx/target',
+                     '500kV断面分析/local_data', '广东电价预测/历史分析'}
+        for folder, dirs, names in os.walk(root):
+            relative = Path(folder).relative_to(root)
+            dirs[:] = [d for d in dirs if d not in skip and (relative / d).as_posix() not in generated
+                       and not (len(relative.parts) == 1 and d == '输出' and relative.name != 'logs')]
+            for name in names:
+                path = relative / name
+                if not re.search(r'\.md(?:-\d+)?$', name, re.I) or (root / path).is_symlink():
+                    continue
+                if path.parts[0] == 'logs' and clean_workspace.log_document_kind(path.relative_to('logs')) == 'artifact':
+                    continue
+                yield path.as_posix()
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tracked = set(cls._tracked_markdown_files())
+        cls.documents = sorted(cls.tracked | set(cls._local_markdown_files(ROOT)))
+        cls.reports = {rel for rel in cls.documents if rel.startswith('logs/') and
+                       clean_workspace.log_document_kind(Path(rel).relative_to('logs')) == 'review'}
+
+    def test_local_document_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            included = ['logs/notes.md', 'draft.md', 'docs/new.MD', 'logs/notes/draft.md', 'logs/release-archive/audit.md-1',
+                        '.superpowers/plans/plan.md', 'tool/logs/guide.md']
+            excluded = ['.venv/library.md', 'logs/staged/README.md', 'logs/release-v1.2.3/notes.md',
+                        '500kV断面分析/local_data/report.md', 'desktop/src-tauri/payload/app/README.md']
+            for name in included + excluded:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            self.assertEqual(set(self._local_markdown_files(root)), set(included))
+
+    def test_review_reports_are_local_and_recent(self):
+        self.assertFalse(self.tracked & self.reports, '审查报告只能临时保存在本地 logs/')
+        expired = clean_workspace.expired_reviews()
+        self.assertFalse(expired, f'{len(expired)} 份报告已满 7 天，请运行 '
+                         '.venv/bin/python tooling/clean_workspace.py --prune-reviews --apply')
+
+    @staticmethod
     def _slugify_heading(text):
         cleaned = re.sub(r'`', '', text.strip().lower())
         return ''.join(
@@ -240,8 +289,8 @@ r.run(['fixture'],report=Path({str(report)!r}))
         )
 
     def test_markdown_internal_links_and_anchors_exist(self):
-        """所有受版本控制的 Markdown 内部链接与锚点必须有效。"""
-        md_files = self._tracked_markdown_files()
+        """所有项目 Markdown 内部链接与锚点必须有效。"""
+        md_files = self.documents
         headings = {}
         for rel in md_files:
             hs = set()
@@ -272,6 +321,8 @@ r.run(['fixture'],report=Path({str(report)!r}))
                             target_rel = resolved.relative_to(ROOT.resolve()).as_posix()
                         except ValueError:
                             continue
+                    if rel in self.tracked and target_rel in headings and target_rel not in self.tracked:
+                        failures.append(f'{rel}:{idx} 引用了未纳入 Git 的文档 -> {target}')
                     if anchor and target_rel in headings:
                         if (
                             self._slugify_heading(anchor) not in headings[target_rel]
@@ -300,7 +351,7 @@ r.run(['fixture'],report=Path({str(report)!r}))
             '各原版模块',
         )
         violations = []
-        for rel in self._tracked_markdown_files():
+        for rel in self.documents:
             if rel in ('CHANGELOG.md', 'AGENTS.md'):
                 continue
             for idx, line in enumerate((ROOT / rel).read_text(encoding='utf-8').splitlines(), 1):
@@ -331,9 +382,9 @@ r.run(['fixture'],report=Path({str(report)!r}))
         return graph
 
     def test_docs_directories_have_complete_readme_indexes(self):
-        """每个 docs/ 目录都必须提供 README.md，并索引该目录下所有受版本控制的文档。"""
+        """每个 docs/ 目录都必须提供 README.md，并索引该目录下所有项目文档。"""
         docs_groups = {}
-        graph = self._markdown_graph(set(self._tracked_markdown_files()))
+        graph = self._markdown_graph(set(self.documents))
         for rel in graph:
             parts = Path(rel).parts
             if 'docs' not in parts:
@@ -394,15 +445,15 @@ r.run(['fixture'],report=Path({str(report)!r}))
                 violations.append(f'{rel} 包含易过时的手写目录树符号（├──/└──）')
         self.assertEqual(violations, [], '\n'.join(violations))
 
-    def test_no_orphan_tracked_markdown_docs(self):
-        """所有受版本控制的 Markdown 文档必须可从顶层入口经文档链接到达，杜绝孤岛文档。"""
+    def test_no_orphan_project_markdown_docs(self):
+        """所有项目 Markdown 文档必须可从顶层入口经文档链接到达，杜绝孤岛文档。"""
         entry_allowlist = {
             'README.md',
             'AGENTS.md',
             'CHANGELOG.md',
             'packaging/tauri/release_notes.md',
         }
-        md_files = set(self._tracked_markdown_files())
+        md_files = set(self.documents)
         graph = self._markdown_graph(md_files)
         reachable = set(entry_allowlist & md_files)
         queue = list(reachable)
@@ -413,14 +464,14 @@ r.run(['fixture'],report=Path({str(report)!r}))
                     reachable.add(nxt)
                     queue.append(nxt)
 
-        orphans = sorted(md_files - reachable)
+        orphans = sorted(md_files - reachable - self.reports)
         self.assertEqual(orphans, [], '发现孤儿文档（无法从顶层入口到达）：\n' + '\n'.join(orphans))
 
     @staticmethod
     def _historical_doc_path(rel):
         path = Path(rel.lower())
         reserved = {
-            'superpowers', 'plan', 'plans', 'roadmap', 'roadmaps', 'archive',
+            '.superpowers', '.archive', 'superpowers', 'plan', 'plans', 'roadmap', 'roadmaps', 'archive',
             'archives', 'snapshot', 'snapshots', 'history', '计划', '规划', '路线图', '归档', '历史', '快照',
         }
         if reserved.intersection((*path.parts[:-1], path.stem)):
@@ -441,8 +492,10 @@ r.run(['fixture'],report=Path({str(report)!r}))
             re.I,
         )
         violations = []
-        for rel in self._tracked_markdown_files():
-            if self._historical_doc_path(rel):
+        for rel in self.documents:
+            # Temporary reports may have a date but cannot create plan/archive trees.
+            check_path = str(Path(rel).with_name('report.md')) if rel in self.reports else rel
+            if self._historical_doc_path(check_path):
                 violations.append(f'{rel} 为计划、归档或日期快照，请只保留现行指南')
             if rel == 'CHANGELOG.md':
                 continue
@@ -459,7 +512,7 @@ r.run(['fixture'],report=Path({str(report)!r}))
         )
 
         violations = []
-        for rel in self._tracked_markdown_files():
+        for rel in self.documents:
             if rel in {'CHANGELOG.md', '500kV断面分析/500kV节点拓扑.md'}:
                 continue
             path = Path(rel)

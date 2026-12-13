@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import sys
 import tempfile
 import unittest
@@ -9,6 +10,41 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from tooling import clean_workspace  # noqa: E402
+
+
+class ReviewRetentionTests(unittest.TestCase):
+    def test_expiry_boundary_and_protected_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = Path(tmp) / 'logs'
+            now = 2_000_000_000
+            cutoff = now - clean_workspace.REVIEW_TTL
+            old = ['code-review.md', 'release-archive/代码审查.md-1', '子目录/评估报告.MD',
+                   '发布验证.md', 'performance-audit.md', '检查结果.md', '模块测试结果.md']
+            protected = ['review.json', 'release-notes.md', 'staged/review.md', 'README.md',
+                         'payload/验证报告.md', '个人笔记.md', 'release-v0.1.1/notes.md']
+            for name in old + protected + ['recent-review.md']:
+                path = logs / name
+                path.parent.mkdir(exist_ok=True, parents=True)
+                path.touch()
+                stamp = cutoff + int(name == 'recent-review.md')
+                os.utime(path, (stamp, stamp))
+            (logs / 'link-review.md').symlink_to(logs / '个人笔记.md')
+            (logs / 'external').symlink_to(logs / 'staged', target_is_directory=True)
+            expired = clean_workspace.expired_reviews(logs=logs, now=now)
+            self.assertEqual(expired, sorted(logs / name for name in old))
+            clean_workspace.apply(expired)
+            self.assertTrue(all((logs / name).exists() for name in protected + ['recent-review.md']))
+            self.assertEqual(clean_workspace.expired_reviews(logs=logs, now=now), [])
+
+    def test_review_only_mode_never_plans_build_cleanup(self):
+        from unittest.mock import patch
+        with patch.object(clean_workspace, 'expired_reviews', return_value=[]), \
+             patch.object(clean_workspace, 'plan') as plan, patch.object(clean_workspace, 'apply', return_value=0) as apply:
+            clean_workspace.main(['--prune-reviews'])
+            apply.assert_not_called()
+            clean_workspace.main(['--prune-reviews', '--apply'])
+            apply.assert_called_once_with([])
+            plan.assert_not_called()
 
 
 def installer(version):

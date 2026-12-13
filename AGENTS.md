@@ -46,6 +46,7 @@
 
 - 单一事实源：根 `README.md` 只放全局入口与 16 工具索引；跨模块工程手册集中于 `docs/`（总索引 `docs/README.md`、桌面端与恢复 `docs/desktop.md`、构建发布与体积 `docs/release.md`、公共库/服务层/工具链 `docs/engineering.md`）；各业务工具契约就近放各自 `README.md` 并统一采用三段骨架（`## 业务与数据契约`、`## 配置与登录态`、`## 命令行与测试`），不写易漂移目录树。
 - 只写当前行为与操作方法。计划、路线图、实验快照和验收记录只留在 Git 历史，禁止日期快照及计划、归档目录。新增工程指南须从对应 `docs/README.md` 直接链接。
+- 文档限制覆盖已跟踪、未跟踪和被忽略的项目 Markdown。临时审查、检查、测试验证和评估报告放根 `logs/`，文件名含 `review`、`audit`、审查、检查、验证或评估报告等标识，可带日期、免入口索引，禁止入 Git。最后修改满 7 天用 `tooling/clean_workspace.py --prune-reviews --apply` 清理，保留发布说明、构建副本和业务数据。
 - `tooling/tests/test_maintenance_next.py` 检查配置字段、链接与锚点、废弃引用、索引可达性、16 工具目录与三段骨架。单篇上限按 KiB 计，工程索引 2、其他工程手册和 `AGENTS.md` 10、其余 README 16、其他文档 12。机读拓扑数据豁免，`CHANGELOG.md` 按最近 3 个已发布版本控制。
 
 ## 安装包体积与压缩
