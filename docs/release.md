@@ -54,17 +54,10 @@ cd desktop && npm ci && npm run build -- --bundles app && cd ..
 
 ## 安装包体积控制
 
-### 基准测量（2026-12-10）
-
-| 产物 | 裁剪前 | 裁剪后 | 减少 |
-| --- | ---: | ---: | ---: |
-| `.app`（`du -sk`，比较基准） | 1,205,400 KiB | 1,174,016 KiB | 30.65 MiB |
-| DMG（ULMO） | 438,902,073 字节 | 428,863,678 字节 | 9.57 MiB |
-
-### 裁剪与压缩规则
+用 `du -sk <应用路径.app>` 比较应用体积。DMG 分块压缩会引入波动。耗时和内存对比见[安装包性能对比](engineering.md#维护验证与清理tooling)。
 
 - **`prune_runtime.py`**：签名前移除独立 `runtime/node`（JS 复用 Playwright 轮子自带 `driver/node`）、`pip`/`setuptools`/`_distutils_hack`/`ensurepip`、Tcl/Tk、Python 头文件与明确列出的测试目录（保留 NumPy 测试树、许可证与元数据），硬链接 `python3`/`python` 到 `python3.11`，产出 `payload/runtime-pruning.json` 并由 `validate_runtime.py` 离线验签。
-- **保留双浏览器（A 方案）**：同时打包完整 Chromium 与 `chromium_headless_shell`（删 headless shell 虽减约 82 MiB，但实测启动 0.12→0.21 秒、RSS 255→743 MiB，双并发约 1.5 GB，故不采用）。
-- **`subset_font.py`**：将兜底中文字体裁为 GB2312 + 模块源码非 ASCII + ASCII + FreeType 参考字形（23.96 → 5.47 MiB），保留可变字重轴；风力 7 日样图（1842×1980）逐像素一致；缺 `fontTools` 时退回完整字体。
-- **`forecast_seed.py`**：仅在打包阶段将首次安装总表裁为近 12 个月、模型读取的 13 列（24.3 → 2.9 MiB）并回读校验，不动仓库原表。
-- **镜像压缩**：发布 DMG 固定用 LZMA（`hdiutil -format ULMO`，`RELEASE_FORMAT`，比默认 `UDZO` 小约 165 MiB / −28%）；应用内增量更新本地重建镜像用 `ULFO`（`LOCAL_FORMAT`）。同内容 `UDZO` 波动可达 20 MiB，`ULMO` 约 1.6 MiB，因此体积评估一律以 `.app` 的 `du -sk` 为准。
+- **运行依赖**同时保留 Chromium 和 `chromium_headless_shell`，避免无头任务改用完整浏览器后增加并发内存开销。保留 sklearn、scipy 和无损的 `500kV断面分析/接线图.png`。
+- **`subset_font.py`** 按 GB2312、模块源码非 ASCII 字符、ASCII 和 FreeType 参考字形裁剪兜底中文字体，保留可变字重轴。缺少 `fontTools` 或业务截图字形不一致时使用完整字体。
+- **`forecast_seed.py`** 仅在打包阶段将首次安装总表裁为近 12 个月、模型读取的 13 列并回读校验，保留仓库原表。
+- **镜像压缩**使用 `desktop/python/installer_image.py` 中的格式常量。发布 DMG 使用 `RELEASE_FORMAT`（LZMA，`ULMO`），应用内增量更新本地重建使用 `LOCAL_FORMAT`（`ULFO`）。

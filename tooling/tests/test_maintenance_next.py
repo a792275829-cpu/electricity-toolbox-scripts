@@ -224,11 +224,11 @@ r.run(['fixture'],report=Path({str(report)!r}))
     @staticmethod
     def _tracked_markdown_files():
         raw = subprocess.check_output(
-            ['git', '-c', 'core.quotepath=false', 'ls-files', '*.md'],
+            ['git', '-c', 'core.quotepath=false', 'ls-files', '-z', ':(icase)*.md'],
             cwd=ROOT,
             text=True,
         )
-        return [line for line in raw.splitlines() if line and (ROOT / line).is_file()]
+        return [line for line in raw.split('\0') if line and (ROOT / line).is_file()]
 
     @staticmethod
     def _slugify_heading(text):
@@ -309,10 +309,32 @@ r.run(['fixture'],report=Path({str(report)!r}))
                         violations.append(f'{rel}:{idx} 包含已废弃引用 {token!r}')
         self.assertEqual(violations, [], '\n'.join(violations))
 
+    @staticmethod
+    def _markdown_graph(md_files):
+        link_re = re.compile(r'\[[^\]]*\]\(([^)]+)\)')
+        graph = {rel: set() for rel in md_files}
+        for rel in md_files:
+            path = ROOT / rel
+            text = path.read_text(encoding='utf-8')
+            for match in link_re.finditer(text):
+                target = match.group(1).strip().split('#', 1)[0]
+                if not target or target.startswith(('http://', 'https://', 'mailto:')):
+                    continue
+                resolved = (path.parent / target).resolve()
+                try:
+                    target_rel = resolved.relative_to(ROOT.resolve()).as_posix()
+                except ValueError:
+                    continue
+                if target_rel in md_files:
+                    graph[rel].add(target_rel)
+
+        return graph
+
     def test_docs_directories_have_complete_readme_indexes(self):
         """每个 docs/ 目录都必须提供 README.md，并索引该目录下所有受版本控制的文档。"""
         docs_groups = {}
-        for rel in self._tracked_markdown_files():
+        graph = self._markdown_graph(set(self._tracked_markdown_files()))
+        for rel in graph:
             parts = Path(rel).parts
             if 'docs' not in parts:
                 continue
@@ -323,17 +345,12 @@ r.run(['fixture'],report=Path({str(report)!r}))
         self.assertTrue(docs_groups)
         missing = []
         for docs_dir, files in sorted(docs_groups.items()):
-            index_path = ROOT / docs_dir / 'README.md'
-            if not index_path.is_file():
-                missing.append(f'{docs_dir}/README.md 缺失')
+            index = f'{docs_dir}/README.md'
+            if index not in graph:
+                missing.append(f'{index} 缺失')
                 continue
-            index_text = index_path.read_text(encoding='utf-8')
-            for rel in files:
-                sub = Path(rel).relative_to(docs_dir).as_posix()
-                if sub == 'README.md':
-                    continue
-                if sub not in index_text:
-                    missing.append(f'{docs_dir}/README.md 未索引 {sub}')
+            for rel in sorted(set(files) - {index} - graph[index]):
+                missing.append(f'{index} 未直接链接 {rel}')
         self.assertEqual(missing, [], '\n'.join(missing))
 
     def test_root_readme_indexes_all_catalog_tools(self):
@@ -386,23 +403,7 @@ r.run(['fixture'],report=Path({str(report)!r}))
             'packaging/tauri/release_notes.md',
         }
         md_files = set(self._tracked_markdown_files())
-        link_re = re.compile(r'\[[^\]]*\]\(([^)]+)\)')
-        graph = {rel: set() for rel in md_files}
-        for rel in md_files:
-            path = ROOT / rel
-            text = path.read_text(encoding='utf-8')
-            for match in link_re.finditer(text):
-                target = match.group(1).strip().split('#', 1)[0]
-                if not target or target.startswith(('http://', 'https://', 'mailto:')):
-                    continue
-                resolved = (path.parent / target).resolve()
-                try:
-                    target_rel = resolved.relative_to(ROOT.resolve()).as_posix()
-                except ValueError:
-                    continue
-                if target_rel in md_files:
-                    graph[rel].add(target_rel)
-
+        graph = self._markdown_graph(md_files)
         reachable = set(entry_allowlist & md_files)
         queue = list(reachable)
         while queue:
@@ -415,37 +416,64 @@ r.run(['fixture'],report=Path({str(report)!r}))
         orphans = sorted(md_files - reachable)
         self.assertEqual(orphans, [], '发现孤儿文档（无法从顶层入口到达）：\n' + '\n'.join(orphans))
 
-    def test_markdown_size_and_changelog_budgets(self):
-        """长期防膨胀守卫：控制 AGENTS、README、非 README 文档体积与 CHANGELOG 版本数。"""
-        agents_bytes = (ROOT / 'AGENTS.md').stat().st_size
-        self.assertLessEqual(agents_bytes, 10240, f'AGENTS.md 超出 10 KB 预算：{agents_bytes} B')
+    @staticmethod
+    def _historical_doc_path(rel):
+        path = Path(rel.lower())
+        reserved = {
+            'superpowers', 'plan', 'plans', 'roadmap', 'roadmaps', 'archive',
+            'archives', 'snapshot', 'snapshots', 'history', '计划', '规划', '路线图', '归档', '历史', '快照',
+        }
+        if reserved.intersection((*path.parts[:-1], path.stem)):
+            return True
+        return bool(re.search(r'(?<!\d)20\d{2}[-_.年]?\d{2}[-_.月]?\d{2}(?!\d)', rel))
 
+    def test_document_path_examples(self):
+        for rel in ('docs/2026-12-10.md', 'docs/20261210/report.md', 'docs/Plans/task.md',
+                    '归档/README.md', 'docs/archive/a.md', 'ROADMAP.md'):
+            self.assertTrue(self._historical_doc_path(rel), rel)
+        for rel in ('docs/guide.md', '500kV断面分析/README.md', 'docs/2027年数据口径.md'):
+            self.assertFalse(self._historical_doc_path(rel), rel)
+
+    def test_active_docs_exclude_plans_and_snapshots(self):
+        heading = re.compile(
+            r'^ {0,3}#{1,6}\s+(?:计划\s*$|.*(?:路线图|待实施|远期评估|未实现|实施计划|开发计划|'
+            r'后续计划|待办事项|验收记录|实验记录|变更历史|\b(?:roadmap|implementation plan|todo)\b))',
+            re.I,
+        )
+        violations = []
+        for rel in self._tracked_markdown_files():
+            if self._historical_doc_path(rel):
+                violations.append(f'{rel} 为计划、归档或日期快照，请只保留现行指南')
+            if rel == 'CHANGELOG.md':
+                continue
+            for idx, line in enumerate((ROOT / rel).read_text(encoding='utf-8').splitlines(), 1):
+                if heading.match(line):
+                    violations.append(f'{rel}:{idx} 请移除计划或历史记录章节')
+        self.assertEqual(violations, [], '\n'.join(violations))
+
+    def test_markdown_size_and_changelog_budgets(self):
         changelog = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
         releases = re.findall(r'^## \[\d+\.\d+\.\d+\] - \d{4}-\d{2}-\d{2}$', changelog, re.M)
         self.assertLessEqual(
             len(releases), 3, f'CHANGELOG.md 仅保留最新 3 个正式版本，当前有 {len(releases)} 个'
         )
 
-        # 仅排除按版本数受控的 CHANGELOG 与机读拓扑数据文件
-        non_readme_exempt = {
-            'AGENTS.md',
-            'CHANGELOG.md',
-            '500kV断面分析/500kV节点拓扑.md',
-        }
         violations = []
-        date_re = re.compile(r'20\d{2}-\d{2}-\d{2}')
         for rel in self._tracked_markdown_files():
-            parts = Path(rel).parts
-            if 'superpowers' in parts:
-                violations.append(f'禁止保留历史 superpowers 目录文档：{rel}')
-            if date_re.search(Path(rel).name) and 'docs' not in parts:
-                violations.append(f'带日期的阶段快照文档须放入 docs/ 并登记索引：{rel}')
+            if rel in {'CHANGELOG.md', '500kV断面分析/500kV节点拓扑.md'}:
+                continue
+            path = Path(rel)
+            if path.parent.name == 'docs' and path.name == 'README.md':
+                limit = 2
+            elif 'docs' in path.parts or rel == 'AGENTS.md':
+                limit = 10
+            elif path.name == 'README.md':
+                limit = 16
+            else:
+                limit = 12
             size = (ROOT / rel).stat().st_size
-            if Path(rel).name == 'README.md':
-                if size > 16384:
-                    violations.append(f'{rel} 超出 16 KB README 预算（{size} B > 16384 B）')
-            elif rel not in non_readme_exempt and size > 12288:
-                violations.append(f'{rel} 超出 12 KB 非 README 文档预算（{size} B > 12288 B）')
+            if size > limit * 1024:
+                violations.append(f'{rel} 超出 {limit} KiB 预算（{size} B）')
         self.assertEqual(violations, [], '\n'.join(violations))
 
 

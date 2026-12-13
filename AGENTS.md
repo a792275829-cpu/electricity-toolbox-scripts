@@ -44,14 +44,14 @@
 
 ## 文档
 
-- 单一事实源：根 `README.md` 只放全局入口与 16 工具索引；跨模块工程手册集中于 `docs/`（总索引与路线图 `docs/README.md`、桌面端与恢复 `docs/desktop.md`、构建发布与体积 `docs/release.md`、公共库/服务层/工具链 `docs/engineering.md`）；各业务工具契约就近放各自 `README.md` 并统一采用三段骨架（`## 业务与数据契约`、`## 配置与登录态`、`## 命令行与测试`），不写易漂移目录树。
-- 活跃文档只写当前行为，不堆变更史；已完结的旧实验/计划以 Git 历史留底，不长期留在工作树。
-- `tooling/tests/test_maintenance_next.py` 自动守卫：`config.example.json` 字段一致性、全仓 Markdown 断链/断锚点、活跃文档废弃符号/旧称谓、`docs/` 索引完整性、顶层入口可达性（孤儿文档）、根 README 与 `catalog.py` 16 工具一致性、16 工具 README 三段骨架与禁目录树，以及文档体积预算（`AGENTS.md` ≤ 10 KB、所有 `README.md` ≤ 16 KB、非 README 文档 ≤ 12 KB、`CHANGELOG.md` ≤ 3 个已发布版本）。
+- 单一事实源：根 `README.md` 只放全局入口与 16 工具索引；跨模块工程手册集中于 `docs/`（总索引 `docs/README.md`、桌面端与恢复 `docs/desktop.md`、构建发布与体积 `docs/release.md`、公共库/服务层/工具链 `docs/engineering.md`）；各业务工具契约就近放各自 `README.md` 并统一采用三段骨架（`## 业务与数据契约`、`## 配置与登录态`、`## 命令行与测试`），不写易漂移目录树。
+- 只写当前行为与操作方法。计划、路线图、实验快照和验收记录只留在 Git 历史，禁止日期快照及计划、归档目录。新增工程指南须从对应 `docs/README.md` 直接链接。
+- `tooling/tests/test_maintenance_next.py` 检查配置字段、链接与锚点、废弃引用、索引可达性、16 工具目录与三段骨架。单篇上限按 KiB 计，工程索引 2、其他工程手册和 `AGENTS.md` 10、其余 README 16、其他文档 12。机读拓扑数据豁免，`CHANGELOG.md` 按最近 3 个已发布版本控制。
 
 ## 安装包体积与压缩
 
-- 体积比较一律以 `.app` 的 `du -sk` 为准（DMG 分块压缩波动大）。发布 DMG 固定用 LZMA（`desktop/python/installer_image.py` 的 `RELEASE_FORMAT` / `ULMO`，比默认 `UDZO` 小约 165 MiB）；本地增量重建镜像用 `LOCAL_FORMAT`（`ULFO`）。
-- 减包只在打包阶段执行（`prune_runtime.py`、`subset_font.py`、`forecast_seed.py`），不动仓库源文件，缺依赖时回退完整资源。禁止删 `chromium_headless_shell`、对 `500kV断面分析/接线图.png` 有损量化或删 sklearn/scipy。完整测量见 `docs/release.md`。
+- 体积比较一律以 `.app` 的 `du -sk` 为准（DMG 分块压缩波动大）。发布 DMG 固定用 LZMA（`desktop/python/installer_image.py` 的 `RELEASE_FORMAT` / `ULMO`）；本地增量重建镜像用 `LOCAL_FORMAT`（`ULFO`）。
+- 减包只在打包阶段执行（`prune_runtime.py`、`subset_font.py`、`forecast_seed.py`），不动仓库源文件，缺依赖时回退完整资源。禁止删 `chromium_headless_shell`、对 `500kV断面分析/接线图.png` 有损量化或删 sklearn/scipy。裁剪与测量方法见 `docs/release.md`。
 
 ## 版本与更新日志
 

@@ -155,7 +155,7 @@ TOOLBOX_SMOKE=1 ./00_启动/电力工具箱.command
 .venv/bin/python tooling/run_tests.py --native --report logs/tests.json
 ```
 
-[工程手册与路线图](docs/README.md) · [桌面端与故障恢复](docs/desktop.md) · [构建与发布](docs/release.md) · [共享库与验证工具链](docs/engineering.md) · [贡献指南](CONTRIBUTING.md) · [安全政策](SECURITY.md)
+[工程手册索引](docs/README.md) · [桌面端与故障恢复](docs/desktop.md) · [构建与发布](docs/release.md) · [共享库与验证工具链](docs/engineering.md) · [贡献指南](CONTRIBUTING.md) · [安全政策](SECURITY.md)
 
 ## 许可证
 
