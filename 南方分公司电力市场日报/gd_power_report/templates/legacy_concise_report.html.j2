@@ -14,16 +14,16 @@
       {% set row = fuel_rows[loop.index0] if loop.index0 < (fuel_rows | length) else {} %}
       <div class="thermal-breakdown-row">
         <dt class="thermal-breakdown-label">{{ fuel_label }}</dt>
-        <dd class="thermal-breakdown-value">{{ row.value_text if row.value_text is defined and row.value_text is not none and row.value_text != '' else '—' }}</dd>
+        <dd class="thermal-breakdown-value{% if row.value_text == '待补充' %} metric-delta--pending{% endif %}">{{ row.value_text if row.value_text is defined and row.value_text is not none and row.value_text != '' else '—' }}</dd>
         <dd class="thermal-breakdown-delta metric-delta--{{ row.delta_class | default('flat', true) }}">{% if row.delta_prefix %}{{ row.delta_prefix }} {% endif %}{{ row.delta_text if row.delta_text is defined and row.delta_text is not none and row.delta_text != '' else '—' }}</dd>
       </div>
       {% endfor %}
     </dl>
     {% else %}
     <div class="metric-value-row">
-      <div class="metric-value"><b>{{ card.value_text }}</b></div>
+      <div class="metric-value"><b{% if card.value_text == '待补充' %} class="metric-delta--pending"{% endif %}>{{ card.value_text }}</b></div>
       {% if card.delta_text %}<em class="metric-delta metric-delta--{{ card.delta_class }}">{% if card.delta_prefix %}{{ card.delta_prefix }} {% endif %}{{ card.delta_text }}</em>{% endif %}
-      {% if card.pending %}<em class="pending-label">数据待更新</em>{% endif %}
+      {% if card.pending and card.value_text != '待补充' %}<em class="pending-label">数据待更新</em>{% endif %}
     </div>
     {% endif %}
   </article>

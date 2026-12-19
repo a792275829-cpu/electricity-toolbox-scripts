@@ -113,6 +113,8 @@ class PartialCollectorTests(unittest.TestCase):
         class Context:
             def __init__(self): self.request, self.closed = self, False
             def get(self, url, **kwargs):
+                if url.endswith("/cockpit/extremePrice"):
+                    return Response({"avgList": [None, -20, 0, "bad", 5]})
                 if url.endswith("/spot/market/info"):
                     raise RuntimeError("board HTTP 503")
                 return Response({"dataNetLoadDTOList": [{
@@ -138,7 +140,9 @@ class PartialCollectorTests(unittest.TestCase):
         )
         with mock.patch.object(market, "load_toolbox_auth_module", return_value=legacy), \
              mock.patch.object(market, "sync_playwright", return_value=nullcontext(object())):
-            raw = market.collect_realtime_market_comparison(AppConfig(ROOT), date(2026, 10, 13), day_ahead_date=DAY, allow_partial_market=True)
+            raw = market.collect_realtime_market_comparison(AppConfig(ROOT), date(2026, 10, 13), day_ahead_date=DAY, allow_partial_market=True,
+                                                            price_requests=[("2026-10-13", "RT")])
+        self.assertEqual(raw["prices"], {"2026-10-13:RT": -5})
         self.assertTrue(context.closed)
         lock.__exit__.assert_called_once()
         self.assertIn("HTTP 503", raw["errors"]["market_board_status"])
@@ -186,18 +190,21 @@ class ManualPipelineTests(unittest.TestCase):
             self.assertEqual(set(result.run_dir.iterdir()), {result.preview_pdf_path, result.print_pdf_path})
             self.assertEqual(len(PdfReader(result.preview_pdf_path).pages), 1)
             price = next(c for c in captured["market"]["realtime"] if c["label"] == "全省实时均价")
-            self.assertEqual((price["value"], price["comparison_value"], price["delta"]), (100, 90, 10))
+            self.assertEqual((price["value"], price["comparison_value"], price["delta"]), (300, 250, 50))
 
-    def test_missing_manual_baseline_stops_without_publishing(self):
+    def test_missing_manual_baseline_marks_pending(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             collect, render = self.setup_pipeline(stack)
             collect.side_effect = RuntimeError("site HTTP 503")
             data = complete_manual()
             del data["realtime"]["gas"]["comparison"]
-            with self.assertRaisesRegex(ValueError, "气机开机台数对比值"):
+            render.side_effect = RuntimeError("reached renderer")
+            with self.assertRaisesRegex(RuntimeError, "reached renderer"):
                 self.run_pipeline(directory, data)
-            render.assert_not_called()
-            self.assertFalse(AppConfig.from_workspace(directory).outputs_dir.exists())
+            cards = render.call_args.args[1]["market"]["realtime"]
+            fuel = next(c["thermal_breakdown"] for c in cards if "thermal_breakdown" in c)
+            self.assertIsNone(fuel["gas_delta"])
+            self.assertIsNotNone(fuel["coal_delta"])
 
     def test_workbook_prices_fill_missing_manual_price_fields(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
@@ -216,6 +223,16 @@ class ManualPipelineTests(unittest.TestCase):
             render.side_effect = inspect
             with self.assertRaisesRegex(RuntimeError, "price source verified"):
                 self.run_pipeline(directory, data)
+
+    def test_combines_workbook_website_then_manual_before_subtraction(self):
+        report = {"market": {"day_ahead": [{"label": "全省日前均价", "value": -12, "delta": 300}]}}
+        response = {"prices": {"2026-10-14:PRE": 0, "2026-10-13:RT": -5}}
+        manual = {"realtime": {"price": {"value": 9, "comparison": 2}}}
+        with mock.patch.object(pipeline, "collect_realtime_market_comparison", return_value=response) as collect:
+            pipeline._resolve_market(report, {}, {}, AppConfig(ROOT), DAY, manual, None, lambda _: None)
+        self.assertNotIn(("2026-10-15", "PRE"), collect.call_args.kwargs["price_requests"])
+        self.assertEqual(pipeline._province_card(report, "day_ahead")["delta"], -12)
+        self.assertEqual(pipeline._province_card(report, "realtime")["delta"], -7)
 
     def test_website_price_survives_d2_adoption(self):
         report = {"market": {"realtime": [{"label": "全省实时均价", "value": -5, "comparison_value": 0,

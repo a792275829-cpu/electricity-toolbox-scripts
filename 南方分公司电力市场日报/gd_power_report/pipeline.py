@@ -51,84 +51,71 @@ def _render_concise_outputs(
     return html_path, pdf_path, print_pdf_path
 
 
-def _merge_market_text_cards(
-    website_cards: list[dict[str, Any]],
-    workbook_cards: list[dict[str, Any]],
-    labels: set[str],
-) -> list[dict[str, Any]]:
-    """Keep workbook-only metrics and comparisons when website cards replace values."""
+def _province_card(report, period):
+    label = "全省日前均价" if period == "day_ahead" else "全省实时均价"
+    return next((c for c in report.get("market", {}).get(period, []) if c.get("label") == label), {})
 
-    labels = set(labels) | {"必开机组容量"}
-    workbook_by_label = {
-        str(card.get("label") or ""): card
-        for card in workbook_cards
+
+def _resolve_market(report, previous, detail, config, day, manual, maintenance, progress):
+    realtime = day - timedelta(days=2)
+    current = _province_card(report, "day_ahead")
+    actual = _province_card(detail, "realtime")
+    if detail.get("realtime_date") not in (None, realtime.isoformat()):
+        actual = {}
+    pairs = {
+        "day_ahead": (current, previous.get("province_price"), day, day - timedelta(days=1), "PRE"),
+        "realtime": (actual, _province_card(detail, "day_ahead").get("value"), realtime, realtime, "RT"),
     }
-    aliases = {"在线机组数": "市场开机", "市场开机": "在线机组数"}
-    merged: list[dict[str, Any]] = []
-    for website_card in website_cards:
-        card = dict(website_card)
-        card.setdefault("source_kind", "website")
-        label = str(card.get("label") or "")
-        workbook_card = workbook_by_label.get(label) or workbook_by_label.get(
-            aliases.get(label, "")
+    requests = []
+    for card, baseline, date1, date2, kind in pairs.values():
+        if card.get("value") is None:
+            requests.append((date1.isoformat(), kind))
+        if baseline is None:
+            requests.append((date2.isoformat(), "PRE"))
+    try:
+        raw = collect_realtime_market_comparison(
+            config, realtime, progress, day_ahead_date=day, allow_partial_market=True,
+            price_requests=requests,
         )
-        if (
-            workbook_card is not None
-            and not card.get("pending")
-            and not card.get("comparison_note")
-            and card.get("delta") is None
-            and workbook_card.get("delta") is not None
-        ):
-            card["delta"] = workbook_card["delta"]
-            card["comparison_source_kind"] = "workbook"
-            for key in ("delta_prefix", "delta_unit"):
-                if workbook_card.get(key) is not None:
-                    card[key] = workbook_card[key]
-        merged.append(card)
-    existing = {str(card.get("label") or "") for card in merged}
-    for card in workbook_cards:
-        label = str(card.get("label") or "")
-        if label in labels and label not in existing:
-            merged.append({**card, "source_kind": "workbook"})
-            existing.add(label)
-    return merged
-
-
-def _override_market_card_value(
-    cards: list[dict[str, Any]],
-    label: str,
-    value: float,
-    unit: str,
-) -> list[dict[str, Any]]:
-    updated: list[dict[str, Any]] = []
-    found = False
-    for source in cards:
-        card = dict(source)
-        if str(card.get("label") or "") == label:
-            card.update({"value": value, "unit": unit, "pending": False})
-            if label == "检修容量":
-                card["value_basis"] = "manual_override"
-                baseline = card.get("comparison_value")
-                if isinstance(baseline, (int, float)) and isfinite(baseline):
-                    card["delta"] = value - baseline
-                    card.pop("comparison_note", None)
-                else:
-                    card["delta"] = None
-                    card["comparison_note"] = "同日日前对比待更新"
-                card.pop("pending_reason", None)
-            found = True
-        updated.append(card)
-    if not found:
-        updated.append(
-            {
-                "label": label,
-                "value": value,
-                "unit": unit,
-                "delta": None,
-                "pending": False,
-            }
-        )
-    return updated
+    except Exception as exc:
+        progress(f"网站读取失败（日前 {day}、实时 {realtime}），继续使用工作簿和手动补值：{exc}")
+        raw = {}
+    for error in (raw.get("errors") or {}).values():
+        progress(f"市场数据提示：{error}")
+    prices = raw.get("prices") or {}
+    for period, (source, baseline, date1, date2, kind) in pairs.items():
+        label = "全省日前均价" if kind == "PRE" else "全省实时均价"
+        cards = list(raw.get(f"market_{period}_cards") or [])
+        website = next((c for c in cards if c.get("label") == label), {})
+        cards = [c for c in cards if c.get("label") != label]
+        value = source.get("value")
+        price = {
+            "label": label, "unit": "元/兆瓦时",
+            "value": value if value is not None else prices.get(f"{date1}:{kind}", website.get("value")),
+            "comparison_value": baseline if baseline is not None else prices.get(f"{date2}:PRE", website.get("comparison_value")),
+            "value_source_kind": "workbook" if value is not None else "website",
+            "comparison_source_kind": "workbook" if baseline is not None else "website",
+        }
+        cards.append(price)
+        if period == "realtime" and maintenance is not None and not manual.get(period, {}).get("maintenance"):
+            manual = {**manual, "report_date": day.isoformat(),
+                      period: {**manual.get(period, {}), "maintenance": {"value": maintenance}}}
+        merged = merge_manual_market(cards, period, manual, day)
+        price = next(c for c in merged["cards"] if c["label"] == label)
+        prefix = "环比" if kind == "PRE" else "较日前"
+        if (value is not None and price.get("delta") is None and source.get("delta") is not None
+                and source.get("delta_prefix", "环比") == prefix):
+            price["delta"] = source["delta"]
+            price["comparison_value"] = value - source["delta"]
+            price.pop("comparison_note", None)
+            price["comparison_source_kind"] = "workbook"
+            merged["missing"] = [key for key in merged["missing"] if key != "全省市场均价对比值"]
+        price["source_kind"] = price["value_source_kind"]
+        price["delta_prefix"] = prefix
+        if merged["missing"]:
+            progress(f"{date1} 市场数据缺项：{'、'.join(merged['missing'])}")
+        report["market"][period] = merged["cards"]
+        progress(f"{'日前' if kind == 'PRE' else '实时'}市场手动补齐 {merged['used']} 项。")
 
 
 def _apply_day_ahead_comparisons(
@@ -192,48 +179,6 @@ def _adopt_realtime_detail_source(
             card["delta"] = float(current_value) - float(baseline_value)
             card["delta_prefix"] = "较日前"
 
-    detail_market = detail_report.get("market", {})
-    detail_realtime_price = next(
-        (
-            card
-            for card in detail_market.get("realtime", [])
-            if card.get("label") == "全省实时均价"
-            and isinstance(card.get("value"), (int, float))
-        ),
-        None,
-    )
-    detail_day_price = next(
-        (
-            card
-            for card in detail_market.get("day_ahead", [])
-            if card.get("label") == "全省日前均价"
-            and isinstance(card.get("value"), (int, float))
-        ),
-        None,
-    )
-    if detail_realtime_price is not None:
-        realtime_price_value = float(detail_realtime_price["value"])
-        updated_market_cards: list[dict[str, Any]] = []
-        for source in report.get("market", {}).get("realtime", []):
-            market_card = dict(source)
-            if market_card.get("label") == "全省实时均价":
-                if (market_card.get("value_source_kind", market_card.get("source_kind")) == "website"
-                        and isinstance(market_card.get("value"), (int, float))
-                        and not isinstance(market_card["value"], bool)
-                        and isfinite(market_card["value"]) and not market_card.get("pending")):
-                    updated_market_cards.append(market_card)
-                    continue
-                market_card.update(detail_realtime_price)
-                market_card.update(source_kind="workbook", value_source_kind="workbook", comparison_source_kind="workbook")
-                market_card["pending"] = False
-                if detail_day_price is not None:
-                    market_card["comparison_value"] = float(detail_day_price["value"])
-                    market_card["delta"] = (
-                        realtime_price_value - float(detail_day_price["value"])
-                    )
-                    market_card["delta_prefix"] = "较日前"
-            updated_market_cards.append(market_card)
-        report.setdefault("market", {})["realtime"] = updated_market_cards
     report["realtime"]["cards"] = detail_cards
     detail_appendix = detail_report.get("appendices", {}).get("realtime")
     if detail_appendix is not None:
@@ -414,110 +359,11 @@ def run_pipeline(
     )
 
     progress(f"读取 {realtime_market_date.isoformat()} 市场实时数据（输入日期 D-2）")
-    workbook_day_ahead_market = list(report["market"]["day_ahead"])
-    workbook_realtime_market = list(report["market"]["realtime"])
-    # These comparisons require matching website records, even when collection fails.
-    for period, labels in (
-        ("day_ahead", ("检修容量",)),
-        ("realtime", ("检修容量", "西电东送电力")),
-    ):
-        report["market"][period] = [
-            card for card in report["market"][period] if card.get("label") not in labels
-        ] + [
-            {
-                "label": label,
-                "value": None,
-                "unit": "万千瓦",
-                "delta": None,
-                "pending": True,
-                "pending_reason": "未取得清能系统对应日期的有效数据",
-            }
-            for label in labels
-        ]
-    try:
-        try:
-            raw = collect_realtime_market_comparison(
-                config, realtime_market_date, progress, day_ahead_date=analysis_date,
-                **({"allow_partial_market": True} if manual_market else {}),
-            )
-        except Exception as exc:
-            if not manual_market:
-                raise
-            progress(f"网站读取失败，保留可用输入并检查手动补值：{exc}")
-            raw = {"errors": {"website_unavailable": str(exc)}}
-        if manual_market:
-            for period, workbook_cards, price_label in (
-                ("day_ahead", workbook_day_ahead_market, "全省日前均价"),
-                ("realtime", workbook_realtime_market, "全省实时均价"),
-            ):
-                cards = _merge_market_text_cards(raw.get(f"market_{period}_cards") or [], workbook_cards, {price_label})
-                merged = merge_manual_market(cards, period, manual_market, analysis_date)
-                raw[f"market_{period}_cards"] = merged["cards"]
-                progress(f"{'日前' if period == 'day_ahead' else '实时'}市场：手动补齐 {merged['used']} 个数值，网站有效值优先。")
-        errors = raw.get("errors") or {}
-        for topic, error in errors.items():
-            progress(f"网站数据提示：{topic}：{error}")
-        for period, label, current_date, baseline_date, error_topics in (
-            ("day_ahead", "日前", analysis_date, comparison_date,
-             ("market_day_ahead", "thermal_unit_count")),
-            ("realtime", "实时", realtime_market_date, realtime_market_date,
-             ("market_realtime", "realtime_thermal_unit_count")),
-        ):
-            details = "；".join(str(errors[topic]) for topic in error_topics if topic in errors)
-            if not raw.get(f"market_{period}_cards"):
-                raise RuntimeError(f"{current_date} {label}市场数据缺失。{details}")
-            unit_label = "市场开机" if period == "day_ahead" else "在线机组数"
-            thermal = next((c for c in raw[f"market_{period}_cards"] if c.get("label") == unit_label), {})
-            breakdown = thermal.get("thermal_breakdown") or {}
-            missing = [name for fuel, name in (("coal", "煤机"), ("gas", "气机"))
-                       if breakdown.get(f"{fuel}_delta") is None]
-            if missing and not manual_market:
-                baseline = "前一日日前" if period == "day_ahead" else "同日日前"
-                raise RuntimeError(
-                    f"{current_date} {label}煤机、气机台数读取不完整："
-                    f"缺少{'、'.join(missing)}台数或 {baseline_date} {baseline}对比数据"
-                    f"（分时分类型出清接口）。{details}"
-                )
-        if raw.get("market_day_ahead_cards"):
-            report["market"]["day_ahead"] = _merge_market_text_cards(
-                raw["market_day_ahead_cards"],
-                workbook_day_ahead_market,
-                {"全省日前均价"},
-            )
-        if raw.get("market_realtime_cards"):
-            report["market"]["realtime"] = _merge_market_text_cards(
-                raw["market_realtime_cards"],
-                workbook_realtime_market,
-                {"全省实时均价"},
-            )
-    except Exception as exc:
-        message = f"市场数据读取失败（日前 {analysis_date}、实时 {realtime_market_date}）：{exc}"
-        progress(message)
-        raise RuntimeError(message) from exc
-
-    if realtime_maintenance_capacity is not None and not manual_market.get("realtime", {}).get("maintenance"):
-        report["market"]["realtime"] = _override_market_card_value(
-            report["market"]["realtime"],
-            "检修容量",
-            realtime_maintenance_capacity,
-            "万千瓦",
-        )
-        report["realtime_maintenance_override"] = realtime_maintenance_capacity
-        raw["manual_realtime_maintenance_capacity"] = realtime_maintenance_capacity
-        progress(f"实时检修容量按手动修正值 {realtime_maintenance_capacity:g} 万千瓦生成。")
-
     company_realtime_total, unit_realtime_total = _adopt_realtime_detail_source(
-        report,
-        detail_report,
-        unit_rows,
+        report, detail_report, unit_rows,
     )
-    if manual_market:
-        for period in ("day_ahead", "realtime"):
-            merged = merge_manual_market(report["market"][period], period, manual_market, analysis_date)
-            if merged["missing"]:
-                name = "日前" if period == "day_ahead" else "实时"
-                raise ValueError(f"{name}市场数据尚未完整，请补充手动输入或检查自动读取：{'、'.join(merged['missing'])}")
-            report["market"][period] = merged["cards"]
+    _resolve_market(report, comparison_report, detail_report, config, analysis_date,
+                    manual_market, realtime_maintenance_capacity, progress)
     report["realtime_date"] = realtime_market_date.isoformat()
     report["realtime_energy_comparison_source_path"] = parsed_units["source_path"]
     report["realtime_energy_comparison_date"] = realtime_market_date.isoformat()

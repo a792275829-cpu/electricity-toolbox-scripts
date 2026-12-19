@@ -49,7 +49,7 @@ def desktop_catalog(paths):
                         f("overwrite", "覆盖非空单元格", "boolean", True), backup], [("run", "开始更新")]),
         "market-report": ([workbook("day_report", "D 日收益表"),
                            workbook("previous_report", "D-1 日收益表"), workbook("d2_report", "D-2 日收益表"),
-                           f("manual_market", "市场补录（网站优先，手填补缺）", "json")], [("run", "生成日报")]),
+                           f("manual_market", "市场补录（均价优先用简析，手填补缺）", "json")], [("run", "生成日报")]),
         "report": ([f("report_date", "报告日期", "date", day), workbook("online_workbook", "前一日 Excel（上网电量）"),
                     workbook("day_ahead_workbook", "报告日 Excel（日前电量/价格）"), workbook("daily_workbook", "前两日 Excel（日清数据）"),
                     f("template_report", "Word 模板（可选）", "file", extensions=["docx"]),

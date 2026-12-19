@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import json
 import sys
 from datetime import datetime, timedelta
@@ -152,7 +153,12 @@ def build_summary(series: dict[str, Any], start_date: str, end_date: str, *, poi
         total_energy += safe_float(period.get("sum"))
 
         for index, raw_value in enumerate(values):
-            value = safe_float(raw_value)
+            try:
+                value = float(raw_value)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(raw_value, bool) or not math.isfinite(value):
+                continue
             weighted_total += value
             total_points += 1
             timestamp = format_timestamp(day_text, index, point)

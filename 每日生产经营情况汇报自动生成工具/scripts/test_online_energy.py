@@ -107,39 +107,45 @@ class OnlineEnergyTests(unittest.TestCase):
                     output = self.path.with_suffix(".docx")
                     doc.save(output)
                     actual = Document(output).paragraphs[0]
-                    self.assertEqual(actual.runs[0].text, "【上网电量未更新，旧数字需人工核对】11月9日分公司上网电量6228万千瓦时；")
-                    self.assertEqual(str(actual.runs[0].font.color.rgb), "FF0000")
-                    self.assertEqual(str(actual.runs[1].font.color.rgb), "000000")
-                    self.assertEqual(actual.runs[1].font.name, "仿宋")
-                    self.assertIn("分公司日前均价300厘/千瓦时，其中汕头410厘、海门-50厘、东莞434厘", actual.text)
-                    self.assertIn("6228", actual.text)
-                    self.assertNotIn("待补", actual.text)
+                    self.assertNotIn("6228", actual.text)
                     self.assertNotIn("160厘", actual.text)
+                    self.assertIn("分公司日前均价300厘/千瓦时", actual.text)
+                    self.assertIn("上网电量待补充" if energy is None else "上网电量0", actual.text)
+                    for run in actual.runs:
+                        self.assertEqual(str(run.font.color.rgb), "FF0000" if run.text == "待补充" else "000000")
+                        self.assertEqual(run.font.name, "仿宋")
 
-    def test_price_boundary_split_across_runs_preserves_energy_runs(self) -> None:
-        _build_workbook(self.path, fire=(0, 0, 0), qingyuan=0, offshore=0, tuolian=0, guihu=0)
-        prices = load_online_price_summary("2026-11-09", self.path)
+    def test_missing_haimen_preserves_total_and_other_plants(self):
+        from openpyxl import load_workbook
+        _build_workbook(self.path, fire=(100, 200, 300), qingyuan=40, offshore=10, tuolian=3, guihu=2)
+        book = load_workbook(self.path)
+        book["快报"]["J13"] = None
+        book.save(self.path)
+        energy = load_online_energy_summary("2026-11-09", self.path)
+        self.assertEqual(energy["total"], 655)
+        self.assertEqual(energy["companies"]["汕头"], 100)
+        self.assertIsNone(energy["companies"]["海门"])
+        self.assertIsNone(energy["companies"]["清远"])
         doc = Document()
-        paragraph = doc.add_paragraph()
-        first = paragraph.add_run("11月3日分公司上网电量6228万千瓦时；分公司日前")
-        first.font.color.rgb = RGBColor(255, 0, 0)
-        first.bold = True
-        paragraph.add_run("均价160厘/千瓦时。")
-        fill_online_completion(paragraph, "2026-11-09", None, prices)
-        self.assertEqual(paragraph.runs[0].text, "【上网电量未更新，旧数字需人工核对】11月9日分公司上网电量6228万千瓦时；")
-        self.assertTrue(paragraph.runs[0].bold)
-        self.assertEqual(str(paragraph.runs[0].font.color.rgb), "FF0000")
-        self.assertIn("分公司日前均价300厘/千瓦时", paragraph.text)
+        paragraph = doc.add_paragraph("旧电量6228")
+        fill_online_completion(paragraph, "2026-11-09", energy, load_online_price_summary("2026-11-09", self.path))
+        output = self.path.with_suffix(".docx")
+        doc.save(output)
+        actual = Document(output).paragraphs[0]
+        self.assertEqual([r.text for r in actual.runs if str(r.font.color.rgb) == "FF0000"], ["待补充"] * 2)
+        self.assertIn("海门待补充", actual.text)
+        self.assertIn("清远待补充", actual.text)
 
-    def test_pending_warning_is_not_duplicated_in_reused_template(self) -> None:
-        _build_workbook(self.path, fire=(0, 0, 0), qingyuan=0, offshore=0, tuolian=0, guihu=0)
-        prices = load_online_price_summary("2026-11-09", self.path)
-        paragraph = Document().add_paragraph("11月3日分公司上网电量6228万千瓦时；分公司日前均价160厘/千瓦时。")
-        fill_online_completion(paragraph, "2026-11-08", None, prices)
-        fill_online_completion(paragraph, "2026-11-09", None, prices)
-        self.assertEqual(paragraph.text.count("【上网电量未更新，旧数字需人工核对】"), 1)
-        self.assertIn("11月9日分公司上网电量", paragraph.text)
-        self.assertNotIn("11月8日", paragraph.text)
+    def test_missing_solar_preserves_thermal(self):
+        from openpyxl import load_workbook
+        _build_workbook(self.path, fire=(100, 200, 300), qingyuan=40, offshore=10, tuolian=3, guihu=2)
+        book = load_workbook(self.path)
+        book["快报"]["K33"] = "=1+2"
+        book.save(self.path)
+        energy = load_online_energy_summary("2026-11-09", self.path)
+        self.assertIsNone(energy["total"])
+        self.assertIsNone(energy["companies"]["光伏"])
+        self.assertEqual(energy["companies"]["清远"], 40)
 
     def test_available_energy_and_prices_are_both_black(self) -> None:
         _build_workbook(self.path, fire=(100, 200, 300), qingyuan=40, offshore=50, tuolian=6, guihu=7)

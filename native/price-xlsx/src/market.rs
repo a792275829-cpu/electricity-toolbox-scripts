@@ -262,11 +262,7 @@ fn merge(payload: &Value) -> Result<Value, String> {
         let mut used = Vec::new();
         for (key, old) in [("value", &mut value), ("comparison", &mut baseline)] {
             let source_key = format!("{key}_source_kind");
-            let source = card
-                .get(&source_key)
-                .or_else(|| card.get("source_kind"))
-                .and_then(Value::as_str);
-            if old.is_none() || (!thermal && source == Some("workbook")) {
+            if old.is_none() {
                 if let Some(number) = numeric(&pair[key], field) {
                     *old = Some(number);
                     used.push(key);
@@ -395,12 +391,12 @@ mod tests {
         assert_eq!(r["used"], 1);
     }
     #[test]
-    fn replaces_workbook_but_keeps_website_baseline() {
+    fn keeps_workbook_and_website_baseline() {
         let mut p = input();
         p["cards"] = json!([{"label":"全省实时均价","value":10,"comparison_value":8,"value_source_kind":"workbook","comparison_source_kind":"website"}]);
         p["data"] = json!({"realtime":{"price":{"value":12,"comparison":99}}});
         let r = merge(&p).unwrap();
-        assert_eq!(r["cards"][0]["delta"], 4.0);
+        assert_eq!(r["cards"][0]["delta"], 2.0);
     }
     #[test]
     fn fills_partial_fuels_and_rejects_wrong_date() {

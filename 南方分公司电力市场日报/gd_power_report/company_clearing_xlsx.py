@@ -767,7 +767,9 @@ def parse_day_ahead_comparison_workbook(path: str | Path) -> dict[str, Any]:
     energy = comparison_metrics["energy"] or recap_metrics["energy"]
     capacity_energy_price = recap_metrics["capacity_energy_price"]
     report_date = infer_day_ahead_comparison_date(source)
+    narrative = _date_matched_day_narrative(workbook, report_date, recap_sheet)
     return {
+        "province_price": _market_average_price_card(narrative)["value"],
         "report_date": report_date.isoformat(),
         "report_date_label": _date_label(report_date),
         "source_path": str(source),
@@ -1335,27 +1337,13 @@ def _text_delta(text: str, pattern: str) -> float | None:
 
 
 def _market_average_price_card(text: str, *, realtime: bool = False) -> dict[str, Any]:
-    if realtime:
-        marker = r"(?:全省实时(?:发电侧)?(?:出清)?均价|全省日前发电侧出清均价|全天实时均价)"
-        label = "全省实时均价"
-    else:
-        marker = r"(?:全省日前(?:发电侧)?(?:出清)?均价|全省日前均价)"
-        label = "全省日前均价"
-    unit = r"元/(?:兆瓦时|MWh)"
-    value = _text_number(text, rf"{marker}(?:为)?\s*([\d,.]+)\s*{unit}")
-    delta = None
-    delta_prefix = None
-    for prefix in (("较日前", "环比") if realtime else ("环比",)):
-        delta = _text_delta(
-            text,
-            rf"{marker}(?:为)?\s*[\d,.]+\s*{unit}[^。；]*?{prefix}(下降|降低|上涨|上升|减少|增加)\s*([\d,.]+)\s*{unit}",
-        )
-        if delta is not None:
-            delta_prefix = prefix
-            break
-    card = _card(label, value, "元/兆瓦时", delta=delta)
-    if delta_prefix is not None:
-        card["delta_prefix"] = delta_prefix
+    from toolbox_shared.morning_prices import parse_province_price
+
+    parsed = parse_province_price(text, realtime=realtime) or {}
+    label = "全省实时均价" if realtime else "全省日前均价"
+    card = _card(label, parsed.get("price"), "元/兆瓦时", delta=parsed.get("difference"))
+    if card["delta"] is not None:
+        card["delta_prefix"] = parsed["differenceLabel"]
     return card
 
 

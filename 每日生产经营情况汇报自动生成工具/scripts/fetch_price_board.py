@@ -84,12 +84,10 @@ def fetch_extreme_price(context, date_text: str, data_type: str) -> dict[str, An
 
 def build_price_summary(date_text: str, type_name: str, data_type: str, payload: dict[str, Any]) -> dict[str, Any]:
     data = payload.get("data") or {}
-    avg_values = [safe_number(value) for value in data.get("avgList") or []]
-    max_values = [safe_number(value) for value in data.get("maxList") or []]
-    min_values = [safe_number(value) for value in data.get("minList") or []]
-    avg_values = [value for value in avg_values if value is not None]
-    max_values = [value for value in max_values if value is not None]
-    min_values = [value for value in min_values if value is not None]
+    from toolbox_shared.morning_prices import valid_points
+    avg_values = valid_points(data.get("avgList"))
+    max_values = valid_points(data.get("maxList"))
+    min_values = valid_points(data.get("minList"))
 
     return {
         "date": date_text,
@@ -97,7 +95,7 @@ def build_price_summary(date_text: str, type_name: str, data_type: str, payload:
         "dataType": data_type,
         "unit": "厘/kWh",
         "pointCount": len(avg_values),
-        "dailyAvgPrice": round_or_none(average(avg_values), 4),
+        "dailyAvgPrice": average(avg_values),
         "maxPrice": round_or_none(max(max_values), 4) if max_values else None,
         "minPrice": round_or_none(min(min_values), 4) if min_values else None,
         "avgList": avg_values,
@@ -107,10 +105,16 @@ def build_price_summary(date_text: str, type_name: str, data_type: str, payload:
     }
 
 
-def fetch_price_summaries(context, date_text: str) -> list[dict[str, Any]]:
+def fetch_price_summaries(context, date_text: str, *, partial=False) -> list[dict[str, Any]]:
     summaries: list[dict[str, Any]] = []
     for type_name, data_type in PRICE_DATA_TYPES.items():
-        payload = fetch_extreme_price(context, date_text, data_type)
+        try:
+            payload = fetch_extreme_price(context, date_text, data_type)
+        except Exception as exc:
+            if not partial:
+                raise
+            log(f"{date_text} {type_name}价格看板读取失败：{exc}")
+            payload = {}
         summaries.append(build_price_summary(date_text, type_name, data_type, payload))
     return summaries
 
@@ -146,7 +150,7 @@ def build_output_payload(selected_date: str, compare_date: str | None, selected:
         "rows": rows,
         "selected": selected,
         "compare": compare or [],
-        "note": "日均值取 avgList 有效点位的算术平均，结果保留 4 位小数；无实时数据时单元格留空。",
+        "note": "日均值取 avgList 有效点位的算术平均，差值保留 4 位小数；无实时数据时单元格留空。",
     }
 
 

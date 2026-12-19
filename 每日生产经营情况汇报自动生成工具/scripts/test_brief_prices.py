@@ -67,10 +67,13 @@ class BriefPriceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_brief_prices(self.path, day_ahead=True)
 
-    def test_mismatched_run_date_is_rejected(self):
+    def test_filename_overrides_mismatched_run_date(self):
         self.write("日前简析：全省日前出清均价334.57元/兆瓦时。")
-        with self.assertRaisesRegex(ValueError, "运行日"):
-            read_brief_prices(self.path, day_ahead=True, expected_date="2026-11-09")
+        named = self.path.with_name("出清情况2026.11.9.xlsx")
+        self.path.rename(named)
+        self.assertEqual(read_brief_prices(named, day_ahead=True, expected_date="2026-11-09")["PRE"]["price"], 334.57)
+        with self.assertRaisesRegex(ValueError, "文件名"):
+            read_brief_prices(named, day_ahead=True, expected_date="2026-11-10")
 
     def payload(self):
         board = {"selectedDate": "2026-11-10", "rows": [dict(dataType=kind, typeName=name,
@@ -90,6 +93,15 @@ class BriefPriceTests(unittest.TestCase):
         self.assertEqual(payload["priceBoard"]["rows"][1], realtime)
         self.assertEqual(sources[0]["website"]["selectedDailyAvgPrice"], 352.1543)
         self.assertIsNone(row["selectedPointCount"])
+
+    def test_website_baseline_beats_narrative_and_keeps_zero(self):
+        self.write("日前简析：全省日前均价-15元/MWh，环比上升20元/MWh。")
+        payload = self.payload()
+        payload["priceBoard"]["compareDate"] = "2026-11-09"
+        row = payload["priceBoard"]["rows"][0]
+        row["compareDailyAvgPrice"] = 0
+        apply_brief_prices(payload, day_ahead_workbook=self.path, daily_clearing_workbook=None)
+        self.assertEqual((row["selectedDailyAvgPrice"], row["difference"]), (-15, -15))
 
     def test_previous_day_a41_controls_report_day_price_delta(self):
         self.write("日前简析：全省日前出清均价436.05元/兆瓦时，环比降低5.45元/兆瓦时。")
@@ -144,7 +156,9 @@ class BriefPriceTests(unittest.TestCase):
         self.assertEqual((row["selectedDailyAvgPrice"], row["difference"], row["compareDailyAvgPrice"]),
                          (441.5, 25.64, 415.86))
         self.assertEqual(payload["priceBoard"], outer)
-        self.assertEqual(market["priceBoard"]["rows"][1], realtime)
+        rt = market["priceBoard"]["rows"][1]
+        self.assertEqual(rt["selectedDailyAvgPrice"], realtime["selectedDailyAvgPrice"])
+        self.assertEqual((rt["compareDailyAvgPrice"], rt["difference"]), (441.5, -89.3457))
         self.assertEqual((source["date"], source["cell"]), ("2026-11-10", "A41"))
         from generate_red_marked_report import build_day_ahead_market_text
         from docx import Document
@@ -204,13 +218,12 @@ class BriefPriceTests(unittest.TestCase):
         self.assertIsNone(source["startupDifference"])
         self.assertEqual(source["priceDifference"], 0)
 
-    def test_a41_rejects_wrong_date_and_missing_workbook(self):
+    def test_a41_ignores_a2_and_falls_back_to_website(self):
         self.write("市场开机台数451台，环比增加7台。")
-        with self.assertRaisesRegex(ValueError, "运行日"):
-            read_day_ahead_market_deltas(self.path, expected_date="2026-11-09")
+        self.assertEqual(read_day_ahead_market_deltas(self.path, expected_date="2026-11-09")["startupCount"], 451)
         for path in (None, self.path.with_name("missing.xlsx")):
             payload = self.payload()
             source = apply_day_ahead_market_deltas(payload, workbook=path, log=lambda _: None)
             self.assertIn("error", source)
-            self.assertIsNone(payload["marketAnalysisData"]["priceBoard"]["rows"][0]["selectedDailyAvgPrice"])
+            self.assertEqual(payload["marketAnalysisData"]["priceBoard"]["rows"][0]["selectedDailyAvgPrice"], 352.1543)
             self.assertIsNone(payload["marketAnalysisData"]["priceBoard"]["rows"][0]["difference"])

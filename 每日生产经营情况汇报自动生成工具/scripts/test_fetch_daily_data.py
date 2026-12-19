@@ -126,6 +126,10 @@ class PeriodSummaryTests(unittest.TestCase):
         self.assertEqual(MODULE.summarize_period(None),
                          {"max": None, "min": None, "avg": None, "sum": None})
 
+    def test_partial_curve_excludes_missing_points_and_keeps_zero(self):
+        summary = MODULE.summarize_period({"loadVal": [0, 10, None, 20, ""]})
+        self.assertEqual((summary["max"], summary["min"], summary["avg"]), (20, 0, 10))
+
     def test_values_and_extreme_dates_are_kept(self):
         summary = MODULE.summarize_period(
             {"max": "10", "min": 2, "avg": "3.5", "sum": "100", "maxDate": "2026-10-11 19:00"})

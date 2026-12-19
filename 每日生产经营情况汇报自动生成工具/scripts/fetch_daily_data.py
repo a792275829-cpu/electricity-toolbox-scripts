@@ -35,6 +35,8 @@ from fetch_load_compare import (
     build_summary,
 )
 from fetch_price_board import (
+    PRICE_DATA_TYPES,
+    build_price_summary,
     build_output_payload as build_price_output_payload,
     fetch_price_summaries,
 )
@@ -95,6 +97,7 @@ def run_load_compare_with_context(
     data_type: int,
     point: int,
     province_area_id: str,
+    partial=False,
 ) -> dict[str, Any]:
     selected_dataset = fetch_load_dataset(
         context,
@@ -116,11 +119,16 @@ def run_load_compare_with_context(
     subject_payloads = []
     for subject in subjects:
         subject_name, load_type = normalize_subject(subject)
-        selected_series = select_load_type(selected_dataset, load_type)
-        compare_series = select_load_type(compare_dataset, load_type)
-        selected_summary = build_summary(selected_series, selected_date, selected_date, point=point)
-        compare_summary = build_summary(compare_series, compare_date, compare_date, point=point)
-        subject_payloads.append(build_subject_payload(subject_name, load_type, selected_summary, compare_summary))
+        try:
+            selected_series = select_load_type(selected_dataset, load_type)
+            compare_series = select_load_type(compare_dataset, load_type)
+            selected_summary = build_summary(selected_series, selected_date, selected_date, point=point)
+            compare_summary = build_summary(compare_series, compare_date, compare_date, point=point)
+            subject_payloads.append(build_subject_payload(subject_name, load_type, selected_summary, compare_summary))
+        except RuntimeError as exc:
+            if not partial:
+                raise
+            log(f"{subject_name}缺少数据：{exc}")
 
     return build_load_output_payload(subject_payloads)
 
@@ -311,10 +319,15 @@ def build_operation_public_data(
 def summarize_period(period: dict[str, Any] | None) -> dict[str, Any]:
     if not period:
         return {"max": None, "min": None, "avg": None, "sum": None}
+    from toolbox_shared.morning_prices import valid_points
+    values = valid_points(period.get("loadVal"))
+    result = {key: number_or_none(period.get(key)) for key in ("max", "min", "avg")}
+    if values:
+        for key, value in (("max", max(values)), ("min", min(values)), ("avg", sum(values) / len(values))):
+            if result[key] is None:
+                result[key] = value
     return {
-        "max": number_or_none(period.get("max")),
-        "min": number_or_none(period.get("min")),
-        "avg": number_or_none(period.get("avg")),
+        **result,
         "sum": number_or_none(period.get("sum")),
         "maxDate": period.get("maxDate"),
         "minDate": period.get("minDate"),
@@ -341,12 +354,16 @@ def fetch_load_info_summary(context, *, date_text: str, province_area_id: str) -
         load_type = str(row.get("loadType") or "")
         if not load_type:
             continue
-        forecast_periods = row.get("forecastPeriodList") or []
-        actual_periods = row.get("actualPeriodList") or []
+        def matching_period(key):
+            candidates = [period for period in row.get(key) or []
+                          if not period.get("date") or date_only(period["date"]) == date_text]
+            return max(candidates, key=lambda period: (bool(period.get("date")), str(period.get("versionDate") or "")),
+                       default=None)
+
         by_type[load_type] = {
             "loadType": load_type,
-            "dayAhead": summarize_period(forecast_periods[0] if forecast_periods else None),
-            "actual": summarize_period(actual_periods[0] if actual_periods else None),
+            "dayAhead": summarize_period(matching_period("forecastPeriodList")),
+            "actual": summarize_period(matching_period("actualPeriodList")),
         }
     return {
         "date": date_text,
@@ -436,6 +453,7 @@ def run_daily_data(
     forecast_org_name: str = DEFAULT_FORECAST_ORG_NAME,
     forecast_unit_id: str = DEFAULT_FORECAST_UNIT_ID,
     forecast_unit_name: str = DEFAULT_FORECAST_UNIT_NAME,
+    partial: bool = False,
 ) -> dict[str, Any]:
     config = load_config()
     date_plan = build_report_date_plan(selected_date)
@@ -446,78 +464,60 @@ def run_daily_data(
     with sync_playwright() as playwright:
         context = launch_context(playwright, headless=config.headless)
         try:
-            ensure_login(context, config)
-            load_payload = run_load_compare_with_context(
-                context,
-                subjects=subjects,
-                selected_date=selected_date,
-                compare_date=compare_date,
-                data_type=data_type,
-                point=point,
-                province_area_id=province_area_id,
+            logged_in = True
+            try:
+                ensure_login(context, config)
+            except Exception as exc:
+                if not partial:
+                    raise
+                logged_in = False
+                log(f"清能登录失败，网站字段待补充：{exc}")
+
+            def collect(function, fallback, *args, **kwargs):
+                if logged_in:
+                    try:
+                        return function(context, *args, **kwargs)
+                    except Exception as exc:
+                        if not partial:
+                            raise
+                        log(f"{function.__name__} 读取失败：{exc}")
+                return fallback
+
+            def metrics(function, day):
+                return collect(function, {"date": day, "byType": {}},
+                               date_text=day, province_area_id=province_area_id)
+
+            def prices(day):
+                empty = [build_price_summary(day, name, kind, {}) for name, kind in PRICE_DATA_TYPES.items()]
+                return collect(fetch_price_summaries, empty, day, partial=partial)
+
+            load_payload = collect(
+                run_load_compare_with_context, {"subjects": []}, subjects=subjects,
+                selected_date=selected_date, compare_date=compare_date, data_type=data_type,
+                point=point, province_area_id=province_area_id, partial=partial,
             )
-            selected_prices = fetch_price_summaries(context, selected_date)
-            compare_prices = fetch_price_summaries(context, compare_date)
-            selected_capacity = fetch_capacity_summary(
-                context,
-                date_text=selected_date,
-                province_area_id=province_area_id,
+            selected_prices = prices(selected_date)
+            compare_prices = prices(compare_date)
+            selected_capacity = metrics(fetch_capacity_summary, selected_date)
+            compare_capacity = metrics(fetch_capacity_summary, compare_date)
+            selected_startup = metrics(fetch_startup_count_summary, selected_date)
+            compare_startup = metrics(fetch_startup_count_summary, compare_date)
+            rolling_forecast = collect(
+                fetch_rolling_forecast,
+                {"rows": [], "orgName": forecast_org_name, "unitName": forecast_unit_name,
+                 "selectedDate": selected_date, "forecastStartDate": date_plan["rollingForecastStartDate"],
+                 "forecastEndDate": date_plan["rollingForecastEndDate"]},
+                selected_date=selected_date, org_id=forecast_org_id, org_name=forecast_org_name,
+                unit_id=forecast_unit_id, unit_name=forecast_unit_name,
             )
-            compare_capacity = fetch_capacity_summary(
-                context,
-                date_text=compare_date,
-                province_area_id=province_area_id,
-            )
-            selected_startup = fetch_startup_count_summary(
-                context,
-                date_text=selected_date,
-                province_area_id=province_area_id,
-            )
-            compare_startup = fetch_startup_count_summary(
-                context,
-                date_text=compare_date,
-                province_area_id=province_area_id,
-            )
-            rolling_forecast = fetch_rolling_forecast(
-                context,
-                selected_date=selected_date,
-                org_id=forecast_org_id,
-                org_name=forecast_org_name,
-                unit_id=forecast_unit_id,
-                unit_name=forecast_unit_name,
-            )
-            market_load_info = fetch_load_info_summary(
-                context,
-                date_text=market_date,
-                province_area_id=province_area_id,
-            )
-            market_compare_load_info = fetch_load_info_summary(
-                context,
-                date_text=market_compare_date,
-                province_area_id=province_area_id,
-            )
-            market_prices = fetch_price_summaries(context, market_date)
-            market_compare_prices = fetch_price_summaries(context, market_compare_date)
-            market_capacity = fetch_capacity_summary(
-                context,
-                date_text=market_date,
-                province_area_id=province_area_id,
-            )
-            market_compare_capacity = fetch_capacity_summary(
-                context,
-                date_text=market_compare_date,
-                province_area_id=province_area_id,
-            )
-            market_startup = fetch_startup_count_summary(
-                context,
-                date_text=market_date,
-                province_area_id=province_area_id,
-            )
-            market_compare_startup = fetch_startup_count_summary(
-                context,
-                date_text=market_compare_date,
-                province_area_id=province_area_id,
-            )
+            market_load_info = metrics(fetch_load_info_summary, market_date)
+            market_compare_load_info = metrics(fetch_load_info_summary, market_compare_date)
+            market_prices = prices(market_date)
+            market_compare_prices = prices(market_compare_date)
+            market_capacity = metrics(fetch_capacity_summary, market_date)
+            market_compare_capacity = metrics(fetch_capacity_summary, market_compare_date)
+            market_startup = metrics(fetch_startup_count_summary, market_date)
+            market_compare_startup = metrics(fetch_startup_count_summary, market_compare_date)
         finally:
             context.close()
 
@@ -679,7 +679,9 @@ def write_summary_sheet(wb: openpyxl.Workbook, payload: dict[str, Any]) -> None:
     ws.cell(
         row,
         2,
-        f"{market_price_payload['selectedDate']} vs {market_price_payload['compareDate']}",
+        (f"{market_price_payload['selectedDate']} 日前环比、实时较同日日前"
+         if market_price_payload.get("sameDayRealtime") else
+         f"{market_price_payload['selectedDate']} vs {market_price_payload['compareDate']}"),
     )
     row += 1
     ws.cell(row, 1, "价格类型")

@@ -611,12 +611,13 @@ def collect_realtime_market_comparison(
     username: str | None = None,
     password: str | None = None,
     allow_partial_market: bool = False,
+    price_requests=(),
 ) -> dict[str, Any]:
     """Fetch one day's 96-point day-ahead and actual system-load summaries."""
     if allow_partial_market:
         return _collect_partial_market_comparison(
             config, target_date, progress, day_ahead_date=day_ahead_date,
-            username=username, password=password,
+            username=username, password=password, price_requests=price_requests,
         )
     legacy = load_toolbox_auth_module(config.workspace, config.state_dir)
     target = target_date.isoformat()
@@ -860,7 +861,7 @@ def _collect_partial_thermal_card(context, base_url, specs, label, sources, erro
 
 def _collect_partial_market_comparison(
     config, target_date, progress=lambda _message: None, *,
-    day_ahead_date=None, username=None, password=None,
+    day_ahead_date=None, username=None, password=None, price_requests=(),
 ):
     """Read endpoints independently while retaining this tool's login lock."""
     legacy = load_toolbox_auth_module(config.workspace, config.state_dir)
@@ -876,13 +877,13 @@ def _collect_partial_market_comparison(
         try:
             legacy.ensure_login(context, login)
 
-            def get_source(name, path, start, end):
+            def get_source(name, path, start, end, *, params=None):
                 response = None
                 try:
                     response = context.request.get(
                         legacy.BASE_URL + path,
-                        params={"provinceAreaId": "044", "timeSegment": 2,
-                                "startDate": start, "endDate": end},
+                        params=params or {"provinceAreaId": "044", "timeSegment": 2,
+                                          "startDate": start, "endDate": end},
                         timeout=60000,
                     )
                     payload = _json(response, name)
@@ -896,6 +897,15 @@ def _collect_partial_market_comparison(
                     if response is not None:
                         response.dispose()
 
+            from toolbox_shared.morning_prices import valid_points
+            prices = {}
+            for day, kind in price_requests:
+                key = f"{day}:{kind}"
+                payload = get_source(key, "/gdfire/api/cockpit/extremePrice", day, day,
+                                     params={"startDate": day, "endDate": day, "dataType": kind})
+                points = valid_points((payload.get("data") or {}).get("avgList"))
+                if points:
+                    prices[key] = sum(points) / len(points)
             progress(f"正在分别读取 {target} 实时负荷、市场看板及机组台数...")
             rt_load = get_source("realtime_load_comparison", "/gdfire/api/data/net/load", target, target)
             rt_board = get_source("market_board_status", "/gdfire/api/spot/market/info", target, target)
@@ -924,5 +934,5 @@ def _collect_partial_market_comparison(
             context.close()
     return {
         "analysis_date": target, "sources": sources, "errors": errors,
-        "market_day_ahead_cards": da_cards, "market_realtime_cards": rt_cards,
+        "prices": prices, "market_day_ahead_cards": da_cards, "market_realtime_cards": rt_cards,
     }

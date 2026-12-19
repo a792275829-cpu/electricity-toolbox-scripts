@@ -119,10 +119,10 @@ class MarketReportFormatTests(unittest.TestCase):
             current.close()
             previous.close()
 
-    def test_incomplete_thermal_comparison_stops_before_export(self):
+    def test_incomplete_thermal_comparison_reaches_export(self):
         report = {
             "report_date": "2026-10-07", "report_date_label": "10月7日",
-            "day_ahead": {"cards": []}, "operations": {"rows": []},
+            "day_ahead": {"cards": []}, "operations": {"rows": []}, "realtime": {}, "appendices": {},
             "market": {"day_ahead": [], "realtime": []},
         }
         previous = {
@@ -145,12 +145,14 @@ class MarketReportFormatTests(unittest.TestCase):
              mock.patch.object(pipeline, "collect_realtime_market_comparison", return_value=raw), \
              mock.patch.object(pipeline, "_render_concise_outputs") as export:
             config = AppConfig.from_workspace(directory)
-            with self.assertRaises(RuntimeError) as caught:
+            export.side_effect = RuntimeError("reached renderer")
+            with self.assertRaisesRegex(RuntimeError, "reached renderer"):
                 pipeline.run_pipeline(config, date(2026, 10, 7), "day.xlsx",
                                       comparison_clearing_xlsx_path="previous.xlsx", realtime_detail_xlsx_path="d2.xlsx")
-            self.assertIn("煤机、气机台数", str(caught.exception.__cause__))
-            export.assert_not_called()
-            self.assertFalse(config.outputs_dir.exists())
+            from gd_power_report.report import _prepare_market_cards
+            cards = _prepare_market_cards(export.call_args.args[1]["market"]["day_ahead"])
+            gas = next(c["thermal_breakdown_rows"][1] for c in cards if "thermal_breakdown_rows" in c)
+            self.assertEqual(gas["delta_text"], "待补充")
 
 
 if __name__ == "__main__":

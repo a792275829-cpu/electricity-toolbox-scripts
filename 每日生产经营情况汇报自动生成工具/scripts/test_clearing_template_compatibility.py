@@ -118,8 +118,9 @@ class ClearingTemplateCompatibilityTests(unittest.TestCase):
             book["基础信息"]["Z66"] = None
             book.save(path)
             book.close()
-            with self.assertRaisesRegex(KeyError, "计划发电量合计行"):
-                load_day_ahead_clearing_summary("2026-11-07", path)
+            result = load_day_ahead_clearing_summary("2026-11-07", path)
+            self.assertIsNone(result["companies"]["清远"]["energy"])
+            self.assertIsNone(result["totalEnergy"])
 
     def test_missing_plant_label_does_not_use_the_old_row_number(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -131,5 +132,6 @@ class ClearingTemplateCompatibilityTests(unittest.TestCase):
             book.save(path)
             book.close()
             for load in (load_day_ahead_clearing_summary, load_online_price_summary, load_online_energy_summary):
-                with self.subTest(load=load.__name__), self.assertRaisesRegex(KeyError, "东莞"):
-                    load("2026-11-07", path)
+                with self.subTest(load=load.__name__):
+                    item = load("2026-11-07", path)["companies"]["东莞"]
+                    self.assertIsNone(item["energy"] if isinstance(item, dict) else item)

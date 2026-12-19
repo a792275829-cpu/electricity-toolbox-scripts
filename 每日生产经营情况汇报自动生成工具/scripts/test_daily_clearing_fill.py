@@ -177,7 +177,7 @@ class DailyClearingFillTests(unittest.TestCase):
         for invalid in (None, "/", "#DIV/0!"):
             with self.subTest(invalid=invalid):
                 rows = self._changed_rows({"L25": invalid})
-                self.assertEqual(rows[("清远", None)][24], "/")
+                self.assertEqual(rows[("清远", None)][24], "待补充")
         rows = self._changed_rows({"L25": 0})
         self.assertEqual(rows[("清远", None)][24], "0")
 
@@ -189,9 +189,9 @@ class DailyClearingFillTests(unittest.TestCase):
                 with self.subTest(cell=cell, invalid=invalid):
                     _build_workbook(self.workbook_path)
                     rows = self._changed_rows({cell: invalid})
-                    self.assertEqual(rows[key][21], "/")
+                    self.assertEqual(rows[key][21], "待补充")
         rows = self._changed_rows({"O25": None})
-        self.assertEqual(rows[("清远", None)][21], "/")
+        self.assertEqual(rows[("清远", None)][21], "待补充")
 
     def test_weighted_prices_require_complete_finite_pairs(self):
         for pairs in ([(10, 400), (None, 500)], [(10, 400), (20, None)],
@@ -238,7 +238,7 @@ class DailyClearingFillTests(unittest.TestCase):
         for value in (float("nan"), float("inf"), -float("inf")):
             book.active["A1"] = value
             self.assertIsNone(_cell_number(book.active, 1, 1))
-            self.assertEqual(_clear_int(value), "/")
+            self.assertEqual(_clear_int(value), "待补充")
         book.close()
 
     def test_cancellation_prices_read_back_as_slash_in_word(self):

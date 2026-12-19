@@ -94,3 +94,5 @@ h3 { margin:11px 0 7px; color:var(--navy); font-size:18.5px; line-height:1.35; }
 .legacy-table-block.legacy-table-block--day-recap tbody tr.day-recap-group--dongguan td { background:#f3eefa !important; }
 .legacy-table-block.legacy-table-block--day-recap tbody tr td.day-recap-emphasis { background:#fce4d6 !important; font-weight:700; }
 .legacy-table-block.legacy-table-block--realtime-recap tbody tr td.realtime-recap-emphasis { background:#fce4d6 !important; }
+
+.metric-card .metric-delta--pending { color: #c51824 !important; }

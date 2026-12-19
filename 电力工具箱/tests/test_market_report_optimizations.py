@@ -194,22 +194,24 @@ class ReportInputAndErrorTests(unittest.TestCase):
 
             collect.side_effect = fetch
             messages = []
-            with self.assertRaises(RuntimeError) as caught:
+            render.side_effect = RuntimeError("reached renderer")
+            with self.assertRaisesRegex(RuntimeError, "reached renderer"):
                 self.run_report(directory, messages.append)
-            text = str(caught.exception)
             for phrase in ("日前 2026-10-07", "实时 2026-10-05", "实时负荷接口 HTTP 503"):
-                self.assertIn(phrase, text)
-            self.assertIs(caught.exception.__cause__, original)
-            self.assertEqual(messages[-1], text)
-            render.assert_not_called()
+                self.assertIn(phrase, " ".join(messages))
+            render.assert_called_once()
 
     def test_missing_market_payload_keeps_collector_diagnostic(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
             _, _, collect, render = self.inputs(stack)
             collect.return_value = {"errors": {"market_day_ahead": "2026-10-07 日前负荷接口 HTTP 502"}}
-            with self.assertRaisesRegex(RuntimeError, "日前负荷接口 HTTP 502"):
-                self.run_report(directory)
-            render.assert_not_called()
+            messages = []
+            render.side_effect = RuntimeError("reached renderer")
+            with self.assertRaisesRegex(RuntimeError, "reached renderer"):
+                self.run_report(directory, messages.append)
+            for phrase in ("日前负荷接口 HTTP 502",):
+                self.assertIn(phrase, " ".join(messages))
+            render.assert_called_once()
 
     def test_complete_pipeline_publishes_pair_and_keeps_d2_price_basis(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
@@ -247,11 +249,13 @@ class ReportInputAndErrorTests(unittest.TestCase):
                 "market_day_ahead_cards": [{"label": "市场开机", "thermal_breakdown": {"coal_delta": 1, "gas_delta": None}}],
                 "errors": {"thermal_unit_count": "2026-10-06 前一日日前机组台数：HTTP 503"},
             }
-            with self.assertRaises(RuntimeError) as caught:
-                self.run_report(directory)
-            for phrase in ("2026-10-07 日前", "缺少气机", "2026-10-06 前一日日前", "HTTP 503"):
-                self.assertIn(phrase, str(caught.exception))
-            render.assert_not_called()
+            messages = []
+            render.side_effect = RuntimeError("reached renderer")
+            with self.assertRaisesRegex(RuntimeError, "reached renderer"):
+                self.run_report(directory, messages.append)
+            for phrase in ("气机开机台数", "2026-10-06 前一日日前", "HTTP 503"):
+                self.assertIn(phrase, " ".join(messages))
+            render.assert_called_once()
 
     def test_thermal_retries_preserve_first_exception_and_dispose_responses(self):
         context = mock.Mock()

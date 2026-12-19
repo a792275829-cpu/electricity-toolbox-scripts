@@ -113,6 +113,12 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(summary["totalEnergy"], 35.0)
         self.assertEqual((summary["dayCount"], summary["pointCount"]), (1, 3))
 
+    def test_nulls_do_not_reduce_average_or_shift_peak_time(self):
+        series = {"forecastPeriodList": [period("2026-10-11 00:00:00", [0, None, 8, ""])]}
+        summary = MODULE.build_summary(series, "2026-10-11", "2026-10-11", point=96)
+        self.assertEqual((summary["pointCount"], summary["avgValue"], summary["maxTime"]),
+                         (2, 4, "2026/10/11 00:30"))
+
     def test_latest_version_date_wins(self):
         series = {"forecastPeriodList": [
             period("2026-10-11 00:00:00", [1], version="2026-10-11 08:00:00"),

@@ -88,22 +88,63 @@ class WorkbookDateTests(unittest.TestCase):
 
     def test_auto_selected_day_ahead_date_is_checked_before_fetch(self) -> None:
         source = _make_workbook(self.tmp / "2026.11.6出清情况.xlsx", datetime(2026, 11, 5))
+        previous = _make_workbook(self.tmp / "2026.11.5出清情况.xlsx", datetime(2026, 11, 5))
         daily_source = _make_workbook(self.tmp / "2026.11.4出清情况.xlsx", datetime(2026, 11, 4))
         class StopBeforeFetch(Exception):
             pass
 
         with (
-            patch.object(report, "find_clearing_workbook", side_effect=[source, daily_source]) as finder,
+            patch.object(report, "find_clearing_workbook", side_effect=[source, previous, daily_source]) as finder,
             patch.object(report, "check_workbook_dates", wraps=check_workbook_dates) as check,
             patch.object(report, "log") as logger,
             patch.object(report, "resolve_template_path", side_effect=StopBeforeFetch),
             self.assertRaises(StopBeforeFetch),
         ):
             report.generate("2026-11-06", self.tmp / "template.docx", self.tmp)
-        self.assertEqual(finder.call_args_list, [call("2026-11-06"), call("2026-11-04")])
+        self.assertEqual(finder.call_args_list, [call("2026-11-06"), call("2026-11-05"), call("2026-11-04")])
         self.assertEqual(check.call_args.kwargs["daily_clearing_workbook"], daily_source)
         self.assertEqual(check.call_args.kwargs["day_ahead_workbook"], source)
         self.assertTrue(any("实际运行日 2026-11-05" in call.args[0] for call in logger.call_args_list))
+
+    def test_offline_report_reorders_files_and_never_reuses_automatic_numbers(self):
+        from docx import Document
+        from openpyxl import load_workbook
+        import fetch_daily_data as fetch
+
+        paths = [_make_workbook(self.tmp / f"出清情况2026.11.{day}.xlsx", datetime(2026, 11, 1))
+                 for day in (4, 5, 6)]
+        for day, path in enumerate(paths, 4):
+            book = load_workbook(path)
+            book.create_sheet("快报（日前）")["A41"] = f"日前简析：全省日前均价{day}元/MWh。"
+            book.create_sheet("快报")["A42"] = "实时简析：全省实时均价-10元/MWh。"
+            book.save(path)
+        with (
+            patch.object(fetch, "load_config"), patch.object(fetch, "launch_context"),
+            patch.object(fetch, "sync_playwright"), patch.object(fetch, "ensure_login", side_effect=RuntimeError("offline")),
+            patch.object(report, "fetch_guangdong_weather", side_effect=RuntimeError("offline")),
+        ):
+            output, _ = report.generate("2026-11-06", report.LOCAL_TEMPLATE_PATH, self.tmp,
+                                        day_ahead_workbook=paths[0], online_workbook=paths[2],
+                                        daily_clearing_workbook=paths[1], save_data_summary=True)
+        doc = Document(output)
+        text = "".join(p.text for p in doc.paragraphs)
+        self.assertIn("全省日前出清均价6元/兆瓦时，环比上升1元/兆瓦时", text)
+        self.assertIn("全天实时均价-10元/兆瓦时，较日前下降14元/兆瓦时", text)
+        self.assertIn("海门厂：待补充", text)
+        self.assertEqual(doc.tables[0].cell(2, 2).text, "待补充")
+        self.assertEqual(doc.tables[0].cell(8, 8).text, "/")
+        self.assertTrue(all(str(r.font.color.rgb) == "FF0000" for p in doc.paragraphs
+                            for r in p.runs if r.text == "待补充"))
+        weather = next(p for p in doc.paragraphs if p.text.startswith("未来三天"))
+        original = weather.text
+        report._write_weather_prefix(weather, "未来三天天气及气温待补充；")
+        self.assertEqual(weather.text, original)
+        book = load_workbook(next(self.tmp.glob("每日数据汇总*.xlsx")), data_only=True)
+        try:
+            row = next(r for r in book["日清分市场价格"].values if r[0] == "实时")
+            self.assertEqual(row[1:8], ("2026-11-04", -10, None, "2026-11-04", 4, None, -14))
+        finally:
+            book.close()
 
     def test_text_date_and_missing_sheet(self) -> None:
         text_path = self.tmp / "text.xlsx"

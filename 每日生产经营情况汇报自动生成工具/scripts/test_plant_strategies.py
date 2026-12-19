@@ -148,7 +148,7 @@ class FillAndRemoveTests(unittest.TestCase):
         self.assertIn("汕头厂：新策略甲。", texts)
         self.assertIn("海门厂：新策略乙。", texts)
         # 东莞厂 A39 未提供，保留模板原文。
-        self.assertIn(f"东莞厂：{DONGGUAN}", texts)
+        self.assertIn("东莞厂：待补充", texts)
         # 机组启停段的同名开头不能被当成策略段替换。
         self.assertIn("汕头厂：#1、#2机组运行；#3机组备用。", texts)
 

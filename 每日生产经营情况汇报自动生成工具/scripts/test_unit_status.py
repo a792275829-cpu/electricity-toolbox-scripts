@@ -87,11 +87,11 @@ class UnitStatusTextTests(unittest.TestCase):
             "一套机组备用；二套机组运行。",
         )
 
-    def test_missing_status_is_skipped(self) -> None:
+    def test_missing_status_is_pending(self) -> None:
         self.assertIsNone(build_unit_status_text("汕头", []))
         self.assertEqual(
             build_unit_status_text("汕头", [("1", "运行"), ("2", "")]),
-            "#1机组运行。",
+            "#1机组运行；#2机组待补充。",
         )
 
 

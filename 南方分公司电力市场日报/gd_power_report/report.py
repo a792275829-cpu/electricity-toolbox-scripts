@@ -209,6 +209,12 @@ def _prepare_market_cards(
         }
     )
     for card in ordered:
+        for item in card.get("thermal_breakdown_rows") or [card]:
+            if item.get("value") is None or item.get("pending"):
+                item["value_text"] = "待补充"
+            if item.get("delta") is None:
+                item["delta_text"] = "待补充"
+                item["delta_class"] = "pending"
         card["label"] = display_labels.get(str(card.get("label") or ""), card.get("label"))
     return ordered
 

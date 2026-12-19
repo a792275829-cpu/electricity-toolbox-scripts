@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import date
+from math import isfinite
 from pathlib import Path
 from unicodedata import normalize
 
@@ -12,16 +13,22 @@ from openpyxl import load_workbook
 NUMBER = r"[-+]?\d+(?:\.\d+)?"
 UP = "上涨|上升|增加|增长|升高|上行"
 DOWN = "下降|下跌|减少|降低|下行|回落"
-PRE_PRICE = rf"全省日前(?:出清)?均价\s*(?:为|[:：])?\s*({NUMBER})\s*"
+PRE_PRICE = rf"全省日前(?:发电侧)?(?:出清)?均价\s*(?:为|[:：])?\s*({NUMBER})\s*"
 UNIT = r"(?:元\s*/\s*(?:兆瓦时|MWh)|厘\s*/\s*(?:千瓦时|kWh))"
 
 
+def workbook_filename_date(path: Path) -> str | None:
+    token = re.search(r"(?<!\d)(\d{4})\.(\d{1,2})\.(\d{1,2})(?!\d)", path.stem)
+    try:
+        return date(*map(int, token.groups())).isoformat() if token else None
+    except ValueError:
+        return None
+
+
 def _brief_sheet(book, path: Path, *, day_ahead: bool, expected_date: str | None):
-    if expected_date is not None:
-        value = book["基础信息"]["A2"].value if "基础信息" in book.sheetnames else None
-        actual = value.strftime("%Y-%m-%d") if isinstance(value, (date, datetime)) else str(value or "").strip()[:10].replace("/", "-")
-        if actual != expected_date:
-            raise ValueError(f"{path.name} 基础信息!A2 运行日为 {actual or '空'}，应为 {expected_date}")
+    actual = workbook_filename_date(path)
+    if expected_date is not None and actual is not None and actual != expected_date:
+        raise ValueError(f"{path.name} 文件名日期与 {expected_date} 不符")
     sheet = next((s for s in book if
                   re.sub(r"\s+", "", s.title).replace("（", "(").replace("）", ")")
                   == ("快报(日前)" if day_ahead else "快报")), None)
@@ -37,27 +44,16 @@ def read_brief_prices(path: Path, *, day_ahead: bool, expected_date: str | None 
     try:
         sheet = _brief_sheet(book, path, day_ahead=day_ahead, expected_date=expected_date)
         prices = {}
-        patterns = {
-            "PRE": PRE_PRICE + UNIT,
-            "RT": rf"(?:全省(?:全天)?|全天|(?<![\w]))实时(?:出清)?均价\s*(?:为|:)?\s*({NUMBER})\s*{UNIT}",
-        }
         for row in sheet.iter_rows(min_row=41 if a41_only else 1,
                                    max_row=41 if a41_only else 80, min_col=1, max_col=1):
             cell = row[0]
             if not isinstance(cell.value, str) or (not a41_only and "简析" not in cell.value):
                 continue
-            for kind, pattern in patterns.items():
-                if day_ahead and kind != "PRE":
-                    continue
-                text = _normalize_brief(cell.value)
-                match = re.search(pattern, text, re.I)
-                if not match:
-                    continue
-                difference = _narrative_difference(text[match.end():], UNIT)
-                prices[kind] = {
-                    "price": float(match[1]), "difference": difference,
-                    "workbook": str(path), "sheet": sheet.title, "cell": cell.coordinate,
-                }
+            kind = "PRE" if day_ahead else "RT"
+            text = _normalize_brief(cell.value)
+            parsed = parse_province_price(text, realtime=not day_ahead)
+            if parsed:
+                prices[kind] = dict(parsed, workbook=str(path), sheet=sheet.title, cell=cell.coordinate)
                 if day_ahead:
                     prices[kind].update(_startup_metrics(text))
         if not prices:
@@ -68,69 +64,93 @@ def read_brief_prices(path: Path, *, day_ahead: bool, expected_date: str | None 
         book.close()
 
 
+def valid_points(values):
+    result = []
+    for value in values or []:
+        if isinstance(value, bool):
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if isfinite(number):
+            result.append(number)
+    return result
+
+
+def parse_province_price(text, *, realtime):
+    pattern = (rf"(?:全省(?:全天)?|全天|(?<![\w]))实时(?:发电侧)?(?:出清)?均价\s*(?:为|:)?\s*({NUMBER})\s*"
+               if realtime else PRE_PRICE)
+    text = _normalize_brief(text)
+    match = re.search(pattern + UNIT, text, re.I)
+    if not match or not isfinite(float(match[1])):
+        return None
+    tail = text[match.end():]
+    prefix = "较日前" if realtime and re.match(r"[,：:\s(]*较日前", tail) else "环比"
+    difference = _narrative_difference(tail, UNIT, prefix)
+    return {"price": float(match[1]), "difference": difference, "differenceLabel": prefix}
+
+
 def apply_brief_prices(payload: dict, *, day_ahead_workbook: Path | None,
                        daily_clearing_workbook: Path | None,
                        previous_day_workbook: Path | None = None, log=print) -> list[dict]:
-    """Use workbook prices for D PRE and D-2 RT, and compare D PRE with D-1 A41."""
+    """Resolve each side independently, keeping the website row for audit."""
     sources = []
+
+    def read(path, ahead, day):
+        if not path:
+            return None
+        try:
+            return read_brief_prices(Path(path), day_ahead=ahead, expected_date=day)["PRE" if ahead else "RT"]
+        except (OSError, ValueError) as exc:
+            log(f"工作簿市场均价未取数，保留网站价格：{exc}")
+            return None
+
     for path, board, ahead in (
         (day_ahead_workbook, payload["priceBoard"], True),
         (daily_clearing_workbook, payload["marketAnalysisData"]["priceBoard"], False),
     ):
-        if path is None:
+        source = read(path, ahead, board["selectedDate"])
+        baseline = read(previous_day_workbook, True, board.get("compareDate")) if ahead else None
+        if not source and not baseline:
             continue
-        try:
-            prices = read_brief_prices(Path(path), day_ahead=ahead, expected_date=board["selectedDate"])
-        except (OSError, ValueError) as exc:
-            log(f"工作簿市场均价未取数，保留网站价格：{exc}")
-            continue
-        baseline = None
-        if ahead and previous_day_workbook is not None:
-            try:
-                baseline = read_brief_prices(
-                    previous_day_workbook, day_ahead=True, expected_date=board["compareDate"],
-                    a41_only=True,
-                )["PRE"]
-                baseline["date"] = board["compareDate"]
-            except (OSError, ValueError) as exc:
-                log(f"前一日工作簿日前均价未取数，使用当日简析环比：{exc}")
         for row in board["rows"]:
             if row["dataType"] != ("PRE" if ahead else "RT"):
                 continue
-            source = prices.get(row["dataType"])
-            if source is None:
-                continue
-            if baseline is not None:
-                source = dict(source, difference=round(source["price"] - baseline["price"], 4),
-                              compareSource=baseline)
-            if ahead and source["startupCount"] is not None and "operationPublicData" in payload:
-                _apply_startup_metrics(payload, dict(source, date=row["selectedDate"]))
             previous = dict(row)
-            row["selectedDailyAvgPrice"] = source["price"]
-            row["selectedPointCount"] = None  # Narrative is not a 96-point curve.
-            # Do not mix an Excel selected price with a website comparison price.
-            row["difference"] = source["difference"]
-            row["compareDailyAvgPrice"] = (
-                baseline["price"] if baseline is not None else
-                round(source["price"] - source["difference"], 4) if source["difference"] is not None else None
-            )
-            row["comparePointCount"] = None
-            row["priceSource"] = dict(source)
-            sources.append(dict(source, date=row["selectedDate"], dataType=row["dataType"], website=previous))
-            log(f"工作簿市场均价：{row['selectedDate']} {row['typeName']}={source['price']}，"
-                f"环比={source['difference']}，来源={Path(path).name} {source['sheet']}!{source['cell']}")
-        board["source"] = "工作簿简析（priceSource）及网站价格看板"
-        board["note"] = "priceSource.compareSource 标识前一日工作簿均价，其他工作簿环比取当日简析，缺项留空。"
+            if source:
+                row.update(selectedDailyAvgPrice=source["price"], selectedPointCount=None)
+                if ahead and source["startupCount"] is not None and "operationPublicData" in payload:
+                    _apply_startup_metrics(payload, dict(source, date=row["selectedDate"]))
+            if baseline:
+                row.update(compareDailyAvgPrice=baseline["price"], comparePointCount=None)
+            current = row.get("selectedDailyAvgPrice")
+            comparison = row.get("compareDailyAvgPrice") if ahead and board.get("compareDate") else None
+            if ahead and current is None:
+                row["difference"] = None
+            elif current is not None and comparison is not None:
+                row["difference"] = round(current - comparison, 4)
+            else:
+                delta = source.get("difference") if source else None
+                row.update(difference=delta, compareDailyAvgPrice=round(current - delta, 4)
+                           if delta is not None else None, comparePointCount=None)
+            detail = dict(source or {"price": current, "source": "website"}, difference=row["difference"])
+            if baseline:
+                detail["compareSource"] = dict(baseline, date=board.get("compareDate"))
+            row["priceSource"] = detail
+            sources.append(dict(detail, date=row["selectedDate"], dataType=row["dataType"], website=previous))
+        board["source"] = "工作簿简析优先，网站价格看板补缺"
     return sources
 
 
 def _normalize_brief(text: str) -> str:
-    return normalize("NFKC", text).replace("−", "-")
+    normalized = normalize("NFKC", text).replace("−", "-")
+    return re.sub(r"(?<=\d),(?=\d{3}(?:\D|$))", "", normalized)
 
 
-def _narrative_difference(text: str, unit: str) -> float | None:
+def _narrative_difference(text: str, unit: str, label="环比") -> float | None:
     # Only the immediately following clause belongs to the matched metric.
-    prefix = r"[,：:\s(]*环比\s*[:：]?\s*"
+    prefix = rf"[,：:\s(]*{label}\s*[:：]?\s*"
     change = re.match(rf"{prefix}(?:小幅|略有|略)?\s*({UP}|{DOWN})\s*({NUMBER})\s*{unit}", text, re.I)
     if change:
         return abs(float(change[2])) * (-1 if change[1] in DOWN.split("|") else 1)
@@ -192,9 +212,22 @@ def apply_day_ahead_market_deltas(payload: dict, *, workbook: Path | None, log=p
     except (OSError, ValueError) as exc:
         source["error"] = str(exc)
         log(f"日前市场 A41 未取数，标记待补充：{exc}")
+    if source["price"] is None and workbook:
+        try:
+            brief = read_brief_prices(Path(workbook), day_ahead=True, expected_date=board["selectedDate"])["PRE"]
+            source.update(price=brief["price"], priceDifference=brief["difference"], priceCell=brief["cell"])
+        except (OSError, ValueError):
+            pass
     _apply_startup_metrics(market, source)
     for row in board["rows"]:
         if row["dataType"] == "PRE":
+            if source["price"] is None:
+                source["priceSource"] = "website" if row.get("selectedDailyAvgPrice") is not None else "pending"
+                source["price"] = row.get("selectedDailyAvgPrice")
+                row["difference"] = None
+                row["compareDailyAvgPrice"] = None
+                row["comparePointCount"] = None
+                continue
             price = source["price"]
             difference = source["priceDifference"]
             row["selectedDailyAvgPrice"] = price
@@ -206,7 +239,19 @@ def apply_day_ahead_market_deltas(payload: dict, *, workbook: Path | None, log=p
                 round(price - difference, 4) if price is not None and difference is not None else None
             )
             row["comparePointCount"] = None
+    board["sameDayRealtime"] = True
+    pre = next((r for r in board["rows"] if r["dataType"] == "PRE"), {})
+    for row in board["rows"]:
+        if row["dataType"] == "RT":
+            actual, planned = row.get("selectedDailyAvgPrice"), pre.get("selectedDailyAvgPrice")
+            row["compareDate"] = board["selectedDate"]
+            row["compareDailyAvgPrice"] = planned
+            row["comparePointCount"] = pre.get("selectedPointCount")
+            row["difference"] = (round(actual - planned, 4) if actual is not None and planned is not None
+                                 else row.get("difference") if row.get("priceSource", {}).get("differenceLabel") == "较日前" else None)
+            if row.get("priceSource"):
+                row["priceSource"].update(difference=row["difference"], differenceLabel="较日前")
     if "note" in board:
-        board["note"] += " 日清分日前均价及环比取快报（日前）A41。"
+        board["note"] += " 日前环比取日前简析，实时均价与同日日前均价比较。"
     market["dayAheadDeltaSource"] = source
     return source

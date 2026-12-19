@@ -25,6 +25,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 APP_ROOT = SCRIPT_DIR.parent if SCRIPT_DIR.name in {"scripts", "\u811a\u672c"} else SCRIPT_DIR
 if str(APP_ROOT.parent) not in sys.path:
     sys.path.insert(0, str(APP_ROOT.parent))
+from toolbox_shared.morning_prices import workbook_filename_date
 from toolbox_shared.morning_weather import fetch_guangdong_weather, weather_code_label
 from toolbox_shared.dates import normalize_date_input
 from toolbox_shared.storage import data_path
@@ -273,7 +274,7 @@ def load_plant_strategies(workbook_path: Path | None, *,
             sheet_name = next((name for name in workbook.sheetnames
                                if "快报" in name and "日前" in name), None)
         if sheet_name is None:
-            log(f"三厂策略：{source.name} 中没有「快报（日前）」工作表，保留模板原文")
+            log(f"三厂策略：{source.name} 中没有「快报（日前）」工作表，标记待补充")
             return {}
         sheet = workbook[sheet_name]
         for row in sheet.iter_rows(min_row=39, max_row=39, min_col=1, max_col=1, values_only=True):
@@ -289,7 +290,7 @@ def load_plant_strategies(workbook_path: Path | None, *,
                     text = value
                     break
         if not text:
-            log(f"三厂策略：{source.name}「快报（日前）」中未找到日前简析（A39），保留模板原文")
+            log(f"三厂策略：{source.name}「快报（日前）」中未找到日前简析（A39），标记待补充")
     finally:
         workbook.close()
     return extract_plant_strategies(text)
@@ -297,21 +298,18 @@ def load_plant_strategies(workbook_path: Path | None, *,
 
 def fill_plant_strategies(document, strategies: dict[str, str]) -> list[str]:
     """用 A39 的三厂策略替换报告对应段落，返回实际替换的厂名。"""
-    if not strategies:
-        return []
     paragraphs = section_paragraphs(document, "三、现货交易策略")
     filled: list[str] = []
     for plant in PLANT_STRATEGY_LABELS:
         body = strategies.get(plant)
-        if not body:
-            continue
         target = next(
             (item for item in paragraphs if item.text.strip().startswith(f"{plant}：")), None
         )
         if target is None:
             continue
-        replace_paragraph(target, f"{plant}：{body}")
-        filled.append(plant)
+        replace_paragraph(target, f"{plant}：{body or '待补充'}")
+        if body:
+            filled.append(plant)
     return filled
 
 
@@ -498,16 +496,17 @@ def fetch_guangdong_weather_text(report_date: str) -> str:
 
 def replace_weather_prefix(paragraph, report_date: str) -> dict:
     weather = fetch_guangdong_weather(report_date, log=log)
-    prefix = weather["text"]
-    text = paragraph.text
-    updated = re.sub(r"^\u672a\u6765\u4e09\u5929.*?\uff0c\u6c14\u6e29\s*.*?\u2103\s*-\s*.*?\u2103\uff0c", prefix, text, count=1)
-    if updated == text:
-        # 新模板写作「…，气温于23-30℃之间波动；」，只有一处 ℃，按分句截断。
-        updated = re.sub(r"^\u672a\u6765\u4e09\u5929.*?\uff0c\u6c14\u6e29[^\uff1b;\u3002]*[\uff1b;\u3002]", prefix, text, count=1)
-    if updated == text:
-        updated = prefix + text
-    replace_paragraph(paragraph, updated)
+    _write_weather_prefix(paragraph, weather["text"])
     return weather
+
+
+def _write_weather_prefix(paragraph, prefix):
+    # A reused report may already contain a pending weather prefix.
+    pattern = r"^未来三天.*?气温(?:\s*[^；;。℃]*℃\s*-\s*[^；;。℃]*℃，|[^；;。]*[；;。])"
+    updated, count = re.subn(pattern, lambda _: prefix, paragraph.text, count=1)
+    if not count:
+        updated = prefix + paragraph.text
+    replace_paragraph(paragraph, updated)
 
 
 def parse_float(value: Any) -> float:
@@ -532,13 +531,11 @@ def find_first_column_row(sheet, labels: tuple[str, ...]) -> int:
 def find_clearing_workbook(date_text: str, workbook_dir: Path = CLEARING_WORKBOOK_DIR) -> Path:
     dt = datetime.strptime(date_text, "%Y-%m-%d")
     date_token = f"{dt.year}.{dt.month}.{dt.day}"
-    date_pattern = re.compile(r"(?<!\d)(\d{4})\.(\d{1,2})\.(\d{1,2})(?!\d)")
     candidates = [
         path
         for path in workbook_dir.glob("*.xlsx")
         if not path.name.startswith("~$")
-        and any(tuple(map(int, match.groups())) == (dt.year, dt.month, dt.day)
-                for match in date_pattern.finditer(path.stem))
+        and workbook_filename_date(path) == date_text
         and "\u51fa\u6e05\u60c5\u51b5" in path.name
     ]
     if not candidates:
@@ -573,9 +570,10 @@ def _read_clearing_values(path):
     try:
         sheet_name = next((name for name in workbook.sheetnames if "快报" in name and "日前" in name), None)
         if sheet_name is None:
-            raise KeyError(f"{path} 中未找到快报（日前）工作表")
+            log(f"{source.name} 缺少快报（日前），该表量价待补充")
         values, label_cells = {}, []
-        for row_number, row in enumerate(workbook[sheet_name].iter_rows(min_col=1, max_col=8, values_only=True), 1):
+        rows = workbook[sheet_name].iter_rows(min_col=1, max_col=8, values_only=True) if sheet_name else ()
+        for row_number, row in enumerate(rows, 1):
             label_cells.append(row[:2])
             for column in (6, 7, 8):
                 if row[column - 1] is not None:
@@ -601,8 +599,15 @@ def _read_clearing_values(path):
 def _clearing_label_row(labels, wanted, sheet_name):
     matches = [labels[label.strip()] for label in wanted if label.strip() in labels]
     if not matches:
-        raise KeyError(f"{sheet_name} 中未找到行：{'/'.join(wanted)}")
+        return None
     return min(matches)
+
+
+def optional_number(value):
+    try:
+        return parse_float(value)
+    except (ValueError, TypeError):
+        return None
 
 
 def load_day_ahead_clearing_summary(date_text: str, workbook_path: Path | None = None) -> dict[str, Any]:
@@ -610,19 +615,14 @@ def load_day_ahead_clearing_summary(date_text: str, workbook_path: Path | None =
         workbook_path = find_clearing_workbook(date_text)
     sheet_name, values, label_rows, basic, _unit_rows, _transitions = _read_clearing_values(workbook_path)
     value = lambda row, column: values.get((row, column))
-    qingyuan_raw_values = qingyuan_plan_values(basic) if basic is not None else {}
-    if basic is not None:
-        missing_qingyuan_cells = [cell for cell, number in qingyuan_raw_values.items() if number is None]
-        if missing_qingyuan_cells:
-            raise ValueError(
-                f"{workbook_path} 的基础信息!{'/'.join(missing_qingyuan_cells)}没有可用计算结果，"
-                "请先在 Excel 中重新计算并保存"
-            )
-    qingyuan_components = {
-        cell: parse_float(value)
-        for cell, value in qingyuan_raw_values.items()
-    }
-    qingyuan_energy = sum(qingyuan_components.values()) / 10
+    try:
+        qingyuan_raw_values = qingyuan_plan_values(basic or [])
+    except KeyError as exc:
+        log(str(exc))
+        qingyuan_raw_values = {}
+    qingyuan_components = {cell: optional_number(number) for cell, number in qingyuan_raw_values.items()}
+    plan = _add(*qingyuan_components.values()) if qingyuan_components else None
+    qingyuan_energy = plan / 10 if plan is not None else None
 
     rows = {
         "company": _clearing_label_row(label_rows, ("分公司火电",), sheet_name),
@@ -633,13 +633,13 @@ def load_day_ahead_clearing_summary(date_text: str, workbook_path: Path | None =
         "\u9b80\u83b2": _clearing_label_row(label_rows, ("\u9b80\u83b2\u5149\u4f0f", "\u9b80\u83b2"), sheet_name),
         "\u5f52\u6e56": _clearing_label_row(label_rows, ("\u5f52\u6e56\u5149\u4f0f", "\u5f52\u6e56"), sheet_name),
     }
-    base_total_energy = parse_float(value(rows["company"], 6))
+    base_total_energy = optional_number(value(rows["company"], 6))
     # 分公司火电合计的 F 列只含火电三厂，新能源独立区块的 G 列为电量，
     # 报告要求「所有单元相加」，因此总数＝火电 + 新能源 + 清远计划。
-    renewable_energy = sum(
-        parse_float(value(rows[label], 7))
+    renewable_energy = _add(*(
+        optional_number(value(rows[label], 7))
         for label in ("\u6d77\u4e0a\u98ce\u7535", "\u9b80\u83b2", "\u5f52\u6e56")
-    )
+    ))
     return {
         "workbook": str(workbook_path),
         "sheet": sheet_name,
@@ -649,32 +649,32 @@ def load_day_ahead_clearing_summary(date_text: str, workbook_path: Path | None =
         },
         "baseTotalEnergy": base_total_energy,
         "renewableEnergy": renewable_energy,
-        "totalEnergy": base_total_energy + renewable_energy + qingyuan_energy,
-        "averagePrice": parse_float(value(rows["company"], 7)),
+        "totalEnergy": _add(base_total_energy, renewable_energy, qingyuan_energy),
+        "averagePrice": optional_number(value(rows["company"], 7)),
         "companies": {
             "\u6c55\u5934": {
-                "energy": parse_float(value(rows["\u6c55\u5934"], 6)),
-                "price": parse_float(value(rows["\u6c55\u5934"], 7)),
+                "energy": optional_number(value(rows["\u6c55\u5934"], 6)),
+                "price": optional_number(value(rows["\u6c55\u5934"], 7)),
             },
             "\u6d77\u95e8": {
-                "energy": parse_float(value(rows["\u6d77\u95e8"], 6)),
-                "price": parse_float(value(rows["\u6d77\u95e8"], 7)),
+                "energy": optional_number(value(rows["\u6d77\u95e8"], 6)),
+                "price": optional_number(value(rows["\u6d77\u95e8"], 7)),
             },
             "\u4e1c\u839e": {
-                "energy": parse_float(value(rows["\u4e1c\u839e"], 6)),
-                "price": parse_float(value(rows["\u4e1c\u839e"], 7)),
+                "energy": optional_number(value(rows["\u4e1c\u839e"], 6)),
+                "price": optional_number(value(rows["\u4e1c\u839e"], 7)),
             },
             "\u6d77\u4e0a\u98ce\u7535": {
-                "energy": parse_float(value(rows["\u6d77\u4e0a\u98ce\u7535"], 7)),
-                "price": parse_float(value(rows["\u6d77\u4e0a\u98ce\u7535"], 8)),
+                "energy": optional_number(value(rows["\u6d77\u4e0a\u98ce\u7535"], 7)),
+                "price": optional_number(value(rows["\u6d77\u4e0a\u98ce\u7535"], 8)),
             },
             "\u9b80\u83b2": {
-                "energy": parse_float(value(rows["\u9b80\u83b2"], 7)),
-                "price": parse_float(value(rows["\u9b80\u83b2"], 8)),
+                "energy": optional_number(value(rows["\u9b80\u83b2"], 7)),
+                "price": optional_number(value(rows["\u9b80\u83b2"], 8)),
             },
             "\u5f52\u6e56": {
-                "energy": parse_float(value(rows["\u5f52\u6e56"], 7)),
-                "price": parse_float(value(rows["\u5f52\u6e56"], 8)),
+                "energy": optional_number(value(rows["\u5f52\u6e56"], 7)),
+                "price": optional_number(value(rows["\u5f52\u6e56"], 8)),
             },
             "\u6e05\u8fdc": {
                 "energy": qingyuan_energy,
@@ -696,14 +696,14 @@ def load_online_price_summary(date_text: str, workbook_path: Path | None = None)
     return {
         "workbook": str(workbook_path),
         "sheet": sheet_name,
-        "averagePrice": parse_float(value(_clearing_label_row(label_rows, ("分公司火电",), sheet_name), 7)),
+        "averagePrice": optional_number(value(_clearing_label_row(label_rows, ("分公司火电",), sheet_name), 7)),
         "companies": {
-            "\u6c55\u5934": parse_float(value(_clearing_label_row(label_rows, ("汕头",), sheet_name), 7)),
-            "\u6d77\u95e8": parse_float(value(_clearing_label_row(label_rows, ("海门",), sheet_name), 7)),
-            "\u4e1c\u839e": parse_float(value(_clearing_label_row(label_rows, ("东莞",), sheet_name), 7)),
-            "\u6d77\u4e0a\u98ce\u7535": parse_float(value(renewable_rows["\u6d77\u4e0a\u98ce\u7535"], 8)),
-            "\u9b80\u83b2": parse_float(value(renewable_rows["\u9b80\u83b2"], 8)),
-            "\u5f52\u6e56": parse_float(value(renewable_rows["\u5f52\u6e56"], 8)),
+            "\u6c55\u5934": optional_number(value(_clearing_label_row(label_rows, ("汕头",), sheet_name), 7)),
+            "\u6d77\u95e8": optional_number(value(_clearing_label_row(label_rows, ("海门",), sheet_name), 7)),
+            "\u4e1c\u839e": optional_number(value(_clearing_label_row(label_rows, ("东莞",), sheet_name), 7)),
+            "\u6d77\u4e0a\u98ce\u7535": optional_number(value(renewable_rows["\u6d77\u4e0a\u98ce\u7535"], 8)),
+            "\u9b80\u83b2": optional_number(value(renewable_rows["\u9b80\u83b2"], 8)),
+            "\u5f52\u6e56": optional_number(value(renewable_rows["\u5f52\u6e56"], 8)),
         },
     }
 
@@ -732,14 +732,14 @@ def load_online_energy_summary(date_text: str, workbook_path: Path | None = None
         workbook.close()
 
     labels = brief_row_index(label_cells)
-    def value(row: int, column: int) -> float:
-        return numbers.get((row, column), 0.0)
+    def value(row, column):
+        return numbers.get((row, column))
 
-    def label_row(wanted: tuple[str, ...]) -> int:
+    def label_row(wanted: tuple[str, ...]) -> int | None:
         for name in wanted:
             if name in labels:
                 return labels[name]
-        raise KeyError(f"{sheet_name} 中未找到行：{'/'.join(wanted)}")
+        return None
 
     shantou = value(label_row(("汕头",)), 10)
     haimen = value(label_row(("海门",)), 10)
@@ -748,8 +748,9 @@ def load_online_energy_summary(date_text: str, workbook_path: Path | None = None
     offshore = value(label_row(("\u6c55\u5934\u6d77\u98ce", "\u6d77\u4e0a\u98ce\u7535")), 11)
     tuolian = value(label_row(("\u9b80\u83b2\u5149\u4f0f", "\u9b80\u83b2")), 11)
     guihu = value(label_row(("\u5f52\u6e56\u5149\u4f0f", "\u5f52\u6e56")), 11)
-    qingyuan = total_fire - (shantou + haimen + dongguan)
-    renewable = offshore + tuolian + guihu
+    thermal = _add(shantou, haimen, dongguan)
+    qingyuan = total_fire - thermal if total_fire is not None and thermal is not None else None
+    renewable = _add(offshore, tuolian, guihu)
     return {
         "workbook": str(workbook_path),
         "sheet": sheet_name,
@@ -758,11 +759,11 @@ def load_online_energy_summary(date_text: str, workbook_path: Path | None = None
             "\u6d77\u95e8": haimen,
             "\u4e1c\u839e": dongguan,
             "\u6d77\u4e0a\u98ce\u7535": offshore,
-            "\u5149\u4f0f": tuolian + guihu,
+            "\u5149\u4f0f": _add(tuolian, guihu),
             "\u6e05\u8fdc": qingyuan,
         },
         "renewableEnergy": renewable,
-        "total": total_fire + renewable,
+        "total": _add(total_fire, renewable),
     }
 
 
@@ -799,25 +800,9 @@ def build_online_price_text(price_summary: dict[str, Any]) -> str:
 
 def fill_online_completion(paragraph, date_text: str, energy: dict[str, Any] | None,
                            price_summary: dict[str, Any]) -> None:
-    """Mark retained energy explicitly while updating the target date and prices."""
-    if energy and energy["total"] > 0:
-        replace_paragraph(paragraph, build_online_energy_text(date_text, energy, price_summary))
-        return
-    boundary = paragraph.text.find("分公司日前均价")
-    if boundary < 0:
-        raise ValueError("近两日完成情况段落缺少「分公司日前均价」，无法保留模板电量并单独更新均价")
-    marker = "【上网电量未更新，旧数字需人工核对】"
-    energy_text = paragraph.text[:boundary].replace(marker, "")
-    energy_text = replace_leading_month_day(energy_text, date_label(date_text))
-    template_run = paragraph.runs[0] if paragraph.runs else None
-    for run in list(paragraph.runs):
-        paragraph._element.remove(run._element)
-    for text, color in ((marker + energy_text, "FF0000"),
-                        (build_online_price_text(price_summary), "000000")):
-        run = paragraph.add_run(text)
-        if template_run is not None:
-            copy_run_format(template_run, run)
-        run.font.color.rgb = RGBColor.from_string(color)
+    if energy is None or "companies" not in energy:
+        energy = {"total": None, "companies": dict.fromkeys(("汕头", "海门", "东莞", "海上风电", "光伏", "清远"))}
+    replace_paragraph(paragraph, build_online_energy_text(date_text, energy, price_summary))
 
 
 def _cell_number(sheet, row: int, column: int) -> float | None:
@@ -858,7 +843,7 @@ def _locate_row(sheet, *, label: str | None = None, sublabel: str | None = None,
 def _clear_int(value: float | None) -> str:
     """按 0 位小数格式化；负值四舍五入到 0 时保留 -0，与 Excel 显示一致。"""
     if value is None or not math.isfinite(value):
-        return "/"
+        return "待补充"
     negative = value < 0
     rounded = int(abs(value) + 0.5)
     if rounded == 0:
@@ -905,12 +890,20 @@ def _energy_price(total_fee: float | None, capacity_fee: float | None,
     return (total_fee - capacity_fee) / denominator * 1000
 
 
-def _fire_row(sheet, row: int) -> dict[str, float | None]:
+def _fire_row(sheet, row: int | None) -> dict[str, float | None]:
+    if row is None:
+        return {}
     return {name: _cell_number(sheet, row, column) for name, column in FIRE_COLUMNS.items()}
 
 
 def _renewable_row(sheet, row: int) -> dict[str, float | None]:
     return {name: _cell_number(sheet, row, column) for name, column in RENEWABLE_COLUMNS.items()}
+
+
+def _energy_price_text(price, volume):
+    if volume is not None and _energy_denominator([volume]) is None:
+        return "/"
+    return _clear_int(price)
 
 
 def _fire_table_values(source: dict[str, float | None], *, spot_income: float | None,
@@ -937,10 +930,10 @@ def _fire_table_values(source: dict[str, float | None], *, spot_income: float | 
         17: _clear_int(source.get("实际电价")),
         18: _clear_int(source.get("实际收益")),
         19: _clear_int(long_term_income),
-        20: "/" if (spot_blank or spot_income is None) else _clear_int(spot_income),
+        20: "/" if spot_blank else _clear_int(spot_income),
         21: _clear_int(returns if not spot_blank else long_term_income),
         22: _clear_int(total_fee),
-        23: _clear_int(energy_price),
+        23: "/" if blank_online and energy_price is None else _energy_price_text(energy_price, source.get("上网电量")),
         24: _clear_int(composite_price),
     }
 
@@ -968,10 +961,10 @@ def _renewable_table_values(source: dict[str, float | None]) -> dict[int, str]:
         18: _clear_int(source.get("实际收益")),
         19: _clear_int(long_term_income),
         20: _clear_int(spot_income),
-        21: "/" if returns is None else _clear_int(returns),
+        21: _clear_int(returns),
         22: _clear_int(source.get("总电费")),
-        23: _clear_int(_energy_price(source.get("总电费"), source.get("机制收益"),
-                                    source.get("上网电量"))),
+        23: _energy_price_text(_energy_price(source.get("总电费"), source.get("机制收益"),
+                                            source.get("上网电量")), source.get("上网电量")),
         24: _clear_int(source.get("综合电价")),
     }
 
@@ -984,18 +977,26 @@ def load_daily_clearing_inputs(date_text: str,
     workbook = load_workbook(workbook_path, data_only=True)
     try:
         brief = _pick_sheet(workbook, "快报", exclude=("日前",))
-        qingyuan_row = _locate_row(brief, label="清远", sublabel="合计")
-        haimen_row = _locate_row(brief, label="海门", sublabel="合计")
-        shantou_row = _locate_row(brief, label="汕头", sublabel="合计")
-        company_row = _locate_row(brief, label="分公司")
-        dongguan_row = _locate_row(brief, label="东莞", sublabel="合计")
+        def locate(**kwargs):
+            try:
+                return _locate_row(brief, **kwargs)
+            except KeyError as exc:
+                log(f"日清分缺行：{exc}")
+                return None
 
-        shantou_1 = _fire_row(brief, _locate_row(brief, sublabel="#1机组", start=shantou_row,
-                                                 end=haimen_row))
-        shantou_2 = _fire_row(brief, _locate_row(brief, sublabel="#2机组", start=shantou_row,
-                                                 end=haimen_row))
-        shantou_3 = _fire_row(brief, _locate_row(brief, sublabel="#3机组", start=shantou_row,
-                                                 end=haimen_row))
+        qingyuan_row = locate(label="清远", sublabel="合计")
+        haimen_row = locate(label="海门", sublabel="合计")
+        shantou_row = locate(label="汕头", sublabel="合计")
+        heading = locate(label="新能源")
+        company_row = locate(label="分公司", end=heading)
+        dongguan_row = locate(label="东莞", sublabel="合计")
+
+        def shantou_unit(number):
+            if not shantou_row or not haimen_row:
+                return {}
+            return _fire_row(brief, locate(sublabel=f"#{number}机组", start=shantou_row, end=haimen_row))
+
+        shantou_1, shantou_2, shantou_3 = (shantou_unit(n) for n in (1, 2, 3))
         combined = {
             name: _add(shantou_2.get(name), shantou_3.get(name))
             for name in ("中长期电量", "日前电量", "实时电量", "上网电量", "中长期收益",
@@ -1009,10 +1010,11 @@ def load_daily_clearing_inputs(date_text: str,
                 (shantou_2.get(weight_name), shantou_2.get(name)),
                 (shantou_3.get(weight_name), shantou_3.get(name)),
             ])
-        denominator = _energy_denominator([
+        composite_weights = [
             shantou_3.get("中长期电量"), shantou_3.get("现货电量"),
             shantou_2.get("中长期电量"), shantou_2.get("现货电量"),
-        ])
+        ]
+        denominator = _energy_denominator(composite_weights)
         if denominator and shantou_2.get("总电费") is not None and shantou_3.get("总电费") is not None:
             combined["综合电价"] = (shantou_2["总电费"] + shantou_3["总电费"]) / denominator * 1000
         else:
@@ -1075,28 +1077,39 @@ def load_daily_clearing_inputs(date_text: str,
                 blank_online=True, spot_blank=True)),
         ]
 
-        heading = next((row for row in range(company_row, brief.max_row + 1)
-                        if isinstance(brief.cell(row, 1).value, str)
-                        and brief.cell(row, 1).value.strip() == "新能源"), None)
         if heading is not None:
             renewable_rows = {
-                "分公司新能源": _locate_row(brief, label="分公司", start=heading),
-                "海风": _locate_row(brief, label="汕头海风", start=heading),
-                "鮀莲": _locate_row(brief, label="鮀莲光伏", start=heading),
-                "归湖": _locate_row(brief, label="归湖光伏", start=heading),
+                "分公司新能源": locate(label="分公司", start=heading),
+                "海风": locate(label="汕头海风", start=heading),
+                "鮀莲": locate(label="鮀莲光伏", start=heading),
+                "归湖": locate(label="归湖光伏", start=heading),
             }
             for label, row in renewable_rows.items():
-                rows.append((label, None, _renewable_table_values(_renewable_row(brief, row))))
+                if row is not None:
+                    rows.append((label, None, _renewable_table_values(_renewable_row(brief, row))))
         else:
-            log("快报中未找到新能源区，新能源各行保留模板原值")
+            log("快报中未找到新能源区，新能源各行标记待补充")
+
+        # A price with zero net volume is undefined, distinct from a missing input.
+        for label, sublabel, fields in rows:
+            if label == "清远":
+                for column in range(5, 19):
+                    fields[column] = "/"
+            if sublabel == "#2#3":
+                for column, key in ((4, "中长期电量"), (6, "日前电量"), (8, "实时电量"),
+                                    (11, "日前偏差电量"), (14, "实时偏差电量"),
+                                    (17, "实际电量"), (23, "上网电量"), (24, None)):
+                    weights = composite_weights if key is None else [shantou_2.get(key), shantou_3.get(key)]
+                    if None not in weights and _energy_denominator(weights) is None:
+                        fields[column] = "/"
 
         spot_skip_reason = None
         try:
             spot = _load_spot_deviation(workbook)
-        except SpotDataNotReady as exc:
+        except (SpotDataNotReady, KeyError) as exc:
             spot = None
             spot_skip_reason = str(exc)
-            log(f"现货偏差分析未取数，保留模板原文：{spot_skip_reason}")
+            log(f"现货偏差分析未取数，标记待补充：{spot_skip_reason}")
     finally:
         workbook.close()
     return {
@@ -1177,7 +1190,7 @@ def _suite_order(key: str) -> int:
 
 def build_unit_status_text(plant: str, units: list[tuple[str, str]]) -> str | None:
     """按厂内既有写法拼机组启停句子，返回不带「某某厂：」前缀的正文。"""
-    units = [(key, status) for key, status in units if status]
+    units = [(key, status or "待补充") for key, status in units]
     if not units:
         return None
 
@@ -1255,8 +1268,6 @@ def fill_startup_status(document, current: dict[str, str],
     for index, texts in ((0, previous), (1, current)):
         for plant in UNIT_STATUS_PLANTS:
             body = texts.get(plant)
-            if not body:
-                continue
             target = next(
                 (paragraph for paragraph in blocks[index]
                  if paragraph.text.strip().startswith(f"{plant}厂：")),
@@ -1264,7 +1275,10 @@ def fill_startup_status(document, current: dict[str, str],
             )
             if target is None:
                 continue
-            if (index == 1 and previous.get(plant) == body
+            if not body:
+                replace_paragraph(target, f"{plant}厂：待补充")
+                continue
+            if (index == 1 and "待补充" not in body and previous.get(plant) == body
                     and not any(transition in body for transition in ("运行转备用", "备用转运行"))):
                 body = "与前一日运行方式一致。"
             replace_paragraph(target, f"{plant}厂：{body}")
@@ -1314,7 +1328,7 @@ def _load_spot_deviation(workbook) -> dict[str, Any] | None:
     actual_deviation = _cell_number(sheet, row, 13)
     income = _cell_number(sheet, row, 14)
     # 实时尚未出清时 G/K/M/N 全为 0，照抄会输出「实时出清 0、偏差 0、增收 0」，
-    # 判定为数据未出，交给上层保留模板原文并提示人工补数。
+    # 判定为数据未出，交给上层标记待补充并提示人工补数。
     if not any((realtime_energy, deviation, actual_deviation, income)):
         raise SpotDataNotReady(
             "\u300c\u5206\u516c\u53f8\u300d\u8868\u300c\u5206\u516c\u53f8\u706b\u7535\u300d\u884c\u7684\u5b9e\u65f6\u51fa\u6e05\u6570\u636e\u4e3a 0"
@@ -1345,20 +1359,20 @@ def _round_half_up(value: float, digits: int = 0) -> float:
 
 def _fmt_price(value: float | None) -> str:
     if value is None:
-        return "—"
+        return "待补充"
     text = f"{_round_half_up(value, 2):.2f}".rstrip("0").rstrip(".")
     return text if text not in ("", "-0") else "0"
 
 
 def _fmt_amount(value: float | None) -> str:
     if value is None:
-        return "—"
+        return "待补充"
     return str(int(_round_half_up(value, 0)))
 
 
 def build_spot_deviation_texts(spot: dict[str, Any]) -> tuple[str, str]:
     rate = spot.get("loadRate")
-    rate_text = "—" if rate is None else f"{rate:.1f}"
+    rate_text = "待补充" if rate is None else f"{rate:.1f}"
     realtime = (
         f"南方分公司实时出清电量{_fmt_amount(spot.get('realtimeEnergy'))}万千瓦时，"
         f"偏差电量（较日前）{_fmt_price(spot.get('deviation'))}万千瓦时，"
@@ -1390,6 +1404,18 @@ def _document_row_index(table, label: str, sublabel: str | None = None) -> int |
         elif second == sublabel and (first in ("", label)):
             return index
     return None
+
+
+def reset_clearing_table(table):
+    """Clear automatic data rows, keeping headings and non-applicable cells."""
+    for row in table.rows:
+        cells = row.cells
+        label = _label_key(cells[0])
+        if label not in {"分公司火电", "汕头", "海门", "东莞", "清远", "分公司新能源", "海风", "鮀莲", "归湖"}:
+            continue
+        for column, cell in enumerate(cells[2:], 3):
+            excluded = label == "清远" and (5 <= column <= 18 or column == 20)
+            replace_cell_text(cell, "/" if excluded else "待补充")
 
 
 def fill_daily_clearing_table(table, rows: list[tuple[str, str | None, dict[int, str]]]) -> int:
@@ -1450,11 +1476,15 @@ def replace_paragraph(paragraph, text: str, *, keep_red: bool = False) -> None:
     template_run = paragraph.runs[0] if paragraph.runs else None
     for run_idx in range(len(paragraph.runs) - 1, -1, -1):
         paragraph._element.remove(paragraph.runs[run_idx]._element)
-    run = paragraph.add_run(text)
-    if template_run is not None:
-        copy_run_format(template_run, run)
-    if not keep_red:
-        run.font.color.rgb = RGBColor(0, 0, 0)
+    for part in re.split("(待补充)", text):
+        if part:
+            run = paragraph.add_run(part)
+            if template_run is not None:
+                copy_run_format(template_run, run)
+            if part == "待补充":
+                run.font.color.rgb = RGBColor(255, 0, 0)
+            elif not keep_red:
+                run.font.color.rgb = RGBColor(0, 0, 0)
 
 
 def replace_cell_text(cell, text: str, *, highlight_negative: bool = False) -> None:
@@ -1479,7 +1509,7 @@ def highlight_negative_numbers(paragraph) -> int:
     只认“非数字、非字母后面紧跟负号”的写法，因此「0-1点」这类区间与日期不会被误标。
     """
     text = paragraph.text
-    matches = list(NEGATIVE_IN_TEXT_PATTERN.finditer(text))
+    matches = list(re.finditer(f"(?:{NEGATIVE_IN_TEXT_PATTERN.pattern})|待补充", text))
     if not matches:
         return 0
     template_run = paragraph.runs[0] if paragraph.runs else None
@@ -1692,14 +1722,14 @@ def get_company_energy(run_date: str) -> dict[str, Any]:
 
 
 def metric(subject: dict[str, Any], name: str) -> dict[str, Any]:
-    return subject["comparison"][name]
+    return subject.get("comparison", {}).get(name, {"selected": None, "difference": None})
 
 
 def subject_by_code(payload: dict[str, Any], code: str) -> dict[str, Any]:
     for subject in payload["loadCompare"]["subjects"]:
         if str(subject.get("loadType")) == code:
             return subject
-    raise KeyError(code)
+    return {}
 
 
 def build_strategy_text(payload: dict[str, Any]) -> str:
@@ -1719,9 +1749,9 @@ def build_strategy_text(payload: dict[str, Any]) -> str:
                    if price.get("difference") is not None else "待补充")
     return (
         f"\u8fd0\u884c\u65e5\u7edf\u8c03\u8d1f\u8377\u9700\u6c42{load_trend_word(load_max['difference'])}\uff0c"
-        f"\u5168\u5929\u6700\u5927{mw_to_10k_kw(load_max['selected'])}\u4e07\u5343\u74e6\uff0c"
+        f"\u5168\u5929\u6700\u5927{fmt_mw_as_10k_kw(load_max['selected'])}\u4e07\u5343\u74e6\uff0c"
         f"\u73af\u6bd4{load_change_text(load_max['difference'])}\uff0c"
-        f"\u6700\u5c0f\u503c{mw_to_10k_kw(load_min['selected'])}\u4e07\u5343\u74e6\uff0c"
+        f"\u6700\u5c0f\u503c{fmt_mw_as_10k_kw(load_min['selected'])}\u4e07\u5343\u74e6\uff0c"
         f"\u73af\u6bd4{load_change_text(load_min['difference'])}\uff1b"
         f"A\u7c7b\u7535\u6e90\u51fa\u529b{change_word(a_avg['difference'])}\u3001"
         f"\u5730\u65b9\u7535\u6e90\u51fa\u529b{change_word(local_avg['difference'])}\u3002"
@@ -1747,18 +1777,18 @@ def build_realtime_text(payload: dict[str, Any]) -> str:
     local_avg = metric(local, "\u5e73\u5747\u503c(MW)")
     return (
         f"\u5b9e\u65f6\u7edf\u8c03\u8d1f\u8377\u9700\u6c42{load_trend_word(load_max['difference'])}\uff0c"
-        f"\u5168\u5929\u6700\u5927\u503c{mw_to_10k_kw(load_max['selected'])}\u4e07\u5343\u74e6\uff0c"
-        f"\u6700\u5c0f\u503c{mw_to_10k_kw(load_min['selected'])}\u4e07\u5343\u74e6\uff0c"
+        f"\u5168\u5929\u6700\u5927\u503c{fmt_mw_as_10k_kw(load_max['selected'])}\u4e07\u5343\u74e6\uff0c"
+        f"\u6700\u5c0f\u503c{fmt_mw_as_10k_kw(load_min['selected'])}\u4e07\u5343\u74e6\uff0c"
         f"A\u7c7b\u7535\u51fa\u529b{change_word(a_avg['difference'])}\u3001"
         f"\u5730\u65b9\u7535\u51fa\u529b{change_word(local_avg['difference'])}\uff0c"
         f"B\u7c7b\u7ade\u4ef7\u7a7a\u95f4\u5168\u5929\u6700\u5927\u503c{mw_to_10k_kw(b_max['selected'])}\u4e07\u5343\u74e6\uff0c"
         f"\u6700\u5c0f\u503c{mw_to_10k_kw(b_min['selected'])}\u4e07\u5343\u74e6\uff0c"
-        f"\u5168\u5929\u5b9e\u65f6\u5747\u4ef7{fmt_number(price['selectedDailyAvgPrice'], 2)}\u5143/\u5146\u74e6\u65f6\u3002"
+        f"全天实时均价{fmt_number(price['selectedDailyAvgPrice'], 2)}元/兆瓦时。"
     )
 
 
 def load_info_item(market_data: dict[str, Any], load_type: str, kind: str) -> dict[str, Any]:
-    return market_data["loadInfo"]["byType"][load_type][kind]
+    return market_data["loadInfo"]["byType"].get(load_type, {}).get(kind, {})
 
 
 def market_price_item(market_data: dict[str, Any], data_type: str) -> dict[str, Any]:
@@ -1778,7 +1808,7 @@ def build_day_ahead_market_text(payload: dict[str, Any]) -> str:
     startup_delta = startup_change_text(startup_diff) if startup_diff is not None else "待补充"
     price_delta = (delta_phrase(price["difference"], unit=UNIT_YUAN_PER_MWH, digits=2)
                    if price.get("difference") is not None else "待补充")
-    selected = load["selected"]
+    selected = load.get("selected", {})
     return (
         f"\u8fd0\u884c\u65e5\u7edf\u8c03\u8d1f\u8377\u9700\u6c42{load_trend_word(load.get('maxDiff'))}\uff0c"
         f"\u5168\u5929\u6700\u5927\u503c{fmt_mw_as_10k_kw(selected.get('max'))}\u4e07\u5343\u74e6\uff0c"
@@ -1798,14 +1828,15 @@ def build_day_ahead_market_text(payload: dict[str, Any]) -> str:
 def build_actual_market_text(payload: dict[str, Any]) -> str:
     market_data = payload["marketAnalysisData"]
     load = load_info_item(market_data, "1", "actual")
-    a_power = market_data["loadInfo"]["byType"]["2"].get("actualVsDayAhead", {})
-    local = market_data["loadInfo"]["byType"]["3"].get("actualVsDayAhead", {})
+    a_power = market_data["loadInfo"]["byType"].get("2", {}).get("actualVsDayAhead", {})
+    local = market_data["loadInfo"]["byType"].get("3", {}).get("actualVsDayAhead", {})
     b_space = load_info_item(market_data, "6", "actual")
     price = market_price_item(market_data, "RT")
     a_change = change_word(a_power.get("avgDiff"))
     local_change = change_word(local.get("avgDiff"))
-    selected = load["selected"]
-    b_selected = b_space["selected"]
+    selected = load.get("selected", {})
+    b_selected = b_space.get("selected", {})
+    price_change = delta_phrase(price.get("difference"), unit=UNIT_YUAN_PER_MWH, digits=2)
     return (
         f"\u5b9e\u65f6\u7edf\u8c03\u8d1f\u8377\u9700\u6c42{load_trend_word(load.get('maxDiff'))}\uff0c"
         f"\u5168\u5929\u6700\u5927\u503c{fmt_mw_as_10k_kw(selected.get('max'))}\u4e07\u5343\u74e6\uff0c"
@@ -1814,7 +1845,7 @@ def build_actual_market_text(payload: dict[str, Any]) -> str:
         f"\u5730\u65b9\u7535\u51fa\u529b{local_change}\uff0c"
         f"B\u7c7b\u7ade\u4ef7\u7a7a\u95f4\u5168\u5929\u6700\u5927\u503c{fmt_mw_as_10k_kw(b_selected.get('max'))}\u4e07\u5343\u74e6\uff0c"
         f"\u6700\u5c0f\u503c{fmt_mw_as_10k_kw(b_selected.get('min'))}\u4e07\u5343\u74e6\uff0c"
-        f"\u5168\u5929\u5b9e\u65f6\u5747\u4ef7{fmt_number(price['selectedDailyAvgPrice'], 2)}\u5143/\u5146\u74e6\u65f6\u3002"
+        f"全天实时均价{fmt_number(price['selectedDailyAvgPrice'], 2)}元/兆瓦时，较日前{price_change}。"
     )
 
 
@@ -1860,7 +1891,7 @@ def build_day_ahead_clearing_text(date_text: str, summary: dict[str, Any]) -> st
         f"\u6d77\u95e8{fmt_number(haimen['energy'])}\u4e07\u3001"
         f"\u4e1c\u839e{fmt_number(dongguan['energy'])}\u4e07\u3001"
         f"\u6d77\u4e0a\u98ce\u7535{fmt_number(offshore['energy'])}\u4e07\u3001"
-        f"\u5149\u4f0f{fmt_number(tuolian['energy'] + guihu['energy'])}\u4e07\u5343\u74e6\u65f6\u3001"
+        f"\u5149\u4f0f{fmt_number(_add(tuolian['energy'], guihu['energy']))}\u4e07\u5343\u74e6\u65f6\u3001"
         f"\u6e05\u8fdc\uff08\u8ba1\u5212\uff09{fmt_number(qingyuan['energy'])}\u4e07\u5343\u74e6\u65f6\uff1b"
         f"\u5206\u516c\u53f8\u65e5\u524d\u5747\u4ef7{fmt_number(summary['averagePrice'])}\u5398/\u5343\u74e6\u65f6\uff0c"
         f"\u5176\u4e2d\u6c55\u5934{fmt_number(shantou['price'])}\u5398\u3001"
@@ -1873,14 +1904,21 @@ def build_day_ahead_clearing_text(date_text: str, summary: dict[str, Any]) -> st
 
 
 def fill_forecast_table(table, forecast: dict[str, Any]) -> None:
-    rows = forecast["rows"]
-    for idx, item in enumerate(rows, start=1):
-        replace_cell_text(table.cell(0, idx), date_label(item["forecastDate"]))
-        replace_cell_text(table.cell(1, idx), str(int(round((item["dailyTotal"] or 0) / 10))))
-    for hour in range(24):
-        for col_idx, item in enumerate(rows, start=1):
-            value = item["hours"][hour]
-            replace_cell_text(table.cell(hour + 2, col_idx), "" if value is None else str(int(round(value / 10))))
+    rows = forecast.get("rows") or []
+    start = forecast.get("forecastStartDate")
+    by_date = {item["forecastDate"]: item for item in rows}
+    for idx in range(1, len(table.columns)):
+        if start:
+            day = (datetime.fromisoformat(start) + timedelta(days=idx - 1)).date().isoformat()
+            item = by_date.get(day, {})
+        else:
+            item = rows[idx - 1] if idx <= len(rows) else {}
+            day = item.get("forecastDate")
+        replace_cell_text(table.cell(0, idx), date_label(day) if day else "待补充")
+        hours = item.get("hours") or []
+        for index in range(25):
+            value = item.get("dailyTotal") if not index else hours[index - 1] if index <= len(hours) else None
+            replace_cell_text(table.cell(index + 1, idx), fmt_number(None if value is None else value / 10))
 
 
 FORECAST_TABLE_FONT_SIZE = 10  # pt
@@ -1982,12 +2020,19 @@ def generate(
     from toolbox_shared.morning_prices import apply_brief_prices, apply_day_ahead_market_deltas
 
     plan = build_report_date_plan(report_date)
-    day_ahead_workbook = resolve_day_ahead_workbook(day_ahead_workbook, plan["dayAheadDate"])
-    if daily_clearing_workbook is None:
-        try:
-            daily_clearing_workbook = find_clearing_workbook(plan["dailyClearingDate"])
-        except FileNotFoundError:
-            pass
+    day_ahead_workbook = day_ahead_workbook or find_clearing_workbook(plan["dayAheadDate"])
+    online_workbook = online_workbook or find_clearing_workbook(plan["actualOnlineEnergyDate"])
+    daily_clearing_workbook = daily_clearing_workbook or find_clearing_workbook(plan["dailyClearingDate"])
+    for path in (day_ahead_workbook, online_workbook, daily_clearing_workbook):
+        if not Path(path).is_file():
+            raise FileNotFoundError(f"缺少必要工作簿：{path}")
+    # Reorder explicitly selected, dated files before any field is read.
+    selected = (day_ahead_workbook, online_workbook, daily_clearing_workbook)
+    dates = (plan["dayAheadDate"], plan["actualOnlineEnergyDate"], plan["dailyClearingDate"])
+    by_date = {workbook_filename_date(Path(path)) or expected: path for path, expected in zip(selected, dates)}
+    if set(by_date) != set(dates):
+        raise FileNotFoundError("缺少对应日期的必要工作簿：" + "、".join(day for day in dates if day not in by_date))
+    day_ahead_workbook, online_workbook, daily_clearing_workbook = (by_date[day] for day in dates)
     workbook_date_warnings = check_workbook_dates(
         plan,
         online_workbook=online_workbook,
@@ -2008,19 +2053,14 @@ def generate(
         prefer_previous_report=prefer_previous_template,
     )
     payload = run_daily_data(
+        partial=True,
         selected_date=plan["loadAndPriceSelectedDate"],
         compare_date=plan["loadAndPriceCompareDate"],
         subjects=parse_subjects("all") if save_data_summary else LOAD_SUBJECT_CODES,
     )
-    previous_day_workbook = online_workbook
-    if previous_day_workbook is None:
-        try:
-            previous_day_workbook = find_clearing_workbook(plan["loadAndPriceCompareDate"])
-        except FileNotFoundError:
-            pass
     market_price_sources = apply_brief_prices(
         payload, day_ahead_workbook=day_ahead_workbook,
-        daily_clearing_workbook=daily_clearing_workbook, previous_day_workbook=previous_day_workbook, log=log,
+        daily_clearing_workbook=daily_clearing_workbook, previous_day_workbook=online_workbook, log=log,
     )
     market_delta_source = apply_day_ahead_market_deltas(payload, workbook=daily_clearing_workbook, log=log)
     if save_data_summary:
@@ -2029,16 +2069,19 @@ def generate(
     with clearing_input_cache():
         day_ahead_clearing = load_day_ahead_clearing_summary(plan["dayAheadDate"], day_ahead_workbook)
         online_prices = load_online_price_summary(plan["actualOnlineEnergyDate"], online_workbook)
-        unit_status_error = None
-        try:
-            previous_unit_status = load_unit_status_texts(
-                plan["actualOnlineEnergyDate"], online_workbook
-            )
-            current_unit_status = load_unit_status_texts(plan["dayAheadDate"], day_ahead_workbook)
-        except Exception as exc:
-            previous_unit_status, current_unit_status = {}, {}
-            unit_status_error = str(exc)
-            log(f"机组启停自动取数失败，已保留模板原文：{unit_status_error}")
+        status_errors = []
+
+        def status(day, path):
+            try:
+                return load_unit_status_texts(day, path)
+            except Exception as exc:
+                status_errors.append(f"{day}：{exc}")
+                log(f"机组启停自动取数失败：{status_errors[-1]}")
+                return {}
+
+        previous_unit_status = status(plan["actualOnlineEnergyDate"], online_workbook)
+        current_unit_status = status(plan["dayAheadDate"], day_ahead_workbook)
+        unit_status_error = "；".join(status_errors) or None
     daily_clearing_error = None
     daily_filled_rows = 0
     spot_filled = False
@@ -2047,15 +2090,13 @@ def generate(
     except Exception as exc:
         daily_clearing = None
         daily_clearing_error = str(exc)
-        log(f"日清分表自动取数失败，已保留模板原值：{daily_clearing_error}")
+        log(f"日清分表自动取数失败，已标记待补充：{daily_clearing_error}")
     doc = Document(actual_template_path)
     ensure_qingyuan_template_content(doc)
     startup_dates = startup_date_paragraphs(doc)
     replace_paragraph(startup_dates[0], f"{date_label(plan['actualOnlineEnergyDate'])}：")
     replace_paragraph(startup_dates[1], f"{date_label(report_date)}：")
-    startup_filled = 0
-    if previous_unit_status or current_unit_status:
-        startup_filled = fill_startup_status(doc, current_unit_status, previous_unit_status)
+    startup_filled = fill_startup_status(doc, current_unit_status, previous_unit_status)
 
     recent_heading = find_exact_paragraph(doc, "1.近两日完成情况")
     online_paragraph = next_nonempty_paragraph(doc, recent_heading)
@@ -2066,13 +2107,10 @@ def generate(
     except Exception as exc:
         online_energy = None
         online_energy_error = str(exc)
-    if not online_energy or online_energy["total"] <= 0:
-        if online_energy_error is None:
-            online_energy_error = (
-                f"{date_label(plan['actualOnlineEnergyDate'])} 的上网电量为 0（尚未出数），"
-                "上网电量保留模板供人工填写，日前均价独立更新"
-            )
-        log(f"上网电量未取数，保留模板电量并独立更新日前均价：{online_energy_error}")
+    if online_energy and (online_energy["total"] is None or None in online_energy["companies"].values()):
+        online_energy_error = "上网电量部分缺失，相关字段待补充"
+    if online_energy_error:
+        log(online_energy_error)
     fill_online_completion(online_paragraph, plan["actualOnlineEnergyDate"], online_energy, online_prices)
     replace_paragraph(day_ahead_paragraph, build_day_ahead_clearing_text(plan["dayAheadDate"], day_ahead_clearing))
 
@@ -2085,21 +2123,24 @@ def generate(
         plant_strategies = load_plant_strategies(plant_strategy_source)
     except Exception as exc:
         plant_strategies = {}
-        log(f"三厂策略取数失败，已保留模板原文：{exc}")
+        log(f"三厂策略取数失败，已标记待补充：{exc}")
     filled_plants = fill_plant_strategies(doc, plant_strategies)
     missing_plants = [p for p in PLANT_STRATEGY_LABELS if p not in filled_plants]
     if missing_plants:
-        log("以下厂策略未从 D 日「快报（日前）」A39 解析出，保留模板原文：" + "、".join(missing_plants))
+        log("以下厂策略未从 D 日「快报（日前）」A39 解析出，标记待补充：" + "、".join(missing_plants))
     table_title = find_paragraph(doc, lambda text: text.startswith("表1"))
     replace_paragraph(table_title, f"表1  {date_label(plan['dailyClearingDate'])}分公司日清分情况")
     # 两个表格各自从新页开始，避免标题与表格被分页切断。
     paginated = apply_table_page_breaks(doc)
+    reset_clearing_table(doc.tables[0])
     if daily_clearing is not None:
         daily_filled_rows = fill_daily_clearing_table(doc.tables[0], daily_clearing["rows"])
         if daily_clearing.get("spot"):
             spot_filled = fill_spot_deviation_analysis(
                 doc, build_spot_deviation_texts(daily_clearing["spot"])
             )
+    if not spot_filled:
+        fill_spot_deviation_analysis(doc, ("待补充", "待补充"))
     clear_auto_section_red(doc, spot_filled=spot_filled)
     day_ahead_heading = find_exact_paragraph(doc, "1.日前市场")
     day_ahead_paragraph = next_nonempty_paragraph(doc, day_ahead_heading)
@@ -2119,8 +2160,8 @@ def generate(
         weather_source = replace_weather_prefix(weather_paragraph, report_date)
     except Exception as exc:
         weather_error = str(exc)
-        clear_paragraph_red(weather_paragraph)
-        log(f"天气自动更新失败，已保留模板原文：{weather_error}")
+        _write_weather_prefix(weather_paragraph, "未来三天天气及气温待补充；")
+        log(f"天气自动更新失败，待补充：{weather_error}")
 
     if len(doc.tables) >= 2:
         fill_forecast_table(doc.tables[1], payload["rollingForecast"])
@@ -2145,7 +2186,7 @@ def generate(
         doc.save(out_path)
 
     audit_path = output_dir / f"red_report_audit_{report_date}.json"
-    manual_sections = collect_manual_sections(doc, filled_plants=set(filled_plants))
+    manual_sections = collect_manual_sections(doc, filled_plants=set(PLANT_STRATEGY_LABELS))
     if manual_sections:
         names = sorted({item["section"] for item in manual_sections})
         log(f"以下小节共 {len(manual_sections)} 段沿用上一份报告，需人工核对：{'、'.join(names)}")
@@ -2187,7 +2228,7 @@ def generate(
         "weatherError": weather_error,
         "weatherSource": weather_source,
         "knownGaps": [
-            "上网电量取 D-1 出清情况工作簿「快报」表：火电三厂与清远取 J 列，新能源取 K 列，总数为 J7＋新能源合计；尚未出数或读取失败时保留模板电量数字，将日期更新为D-1并标红、明确提示旧数字需人工核对；后半句日前均价独立更新为黑字。",
+            "上网电量取 D-1 出清情况工作簿「快报」表：火电三厂与清远取 J 列，新能源取 K 列，总数为 J7＋新能源合计；缺失及受影响的电量标红待补充，日前均价独立更新。",
             "P14 日前出清电量和日前价格来自报告日出清情况 Excel；火电按厂名定位取快报（日前）F/G，新能源取 G/H，清远计划电量按基础信息清远上网电量区的合计行取 AA+AC 后除以10，并计入分公司总电量。",
             "P29 未来三天最高负荷来源尚未确认，暂不替换。",
             "日清分表取 D-2 日出清情况工作簿「快报」表；分公司现货偏差收益按各厂合计（汕头/东莞取现货偏差合计边际贡献，海门取三项偏差边际贡献之和）。",
@@ -2196,7 +2237,7 @@ def generate(
     }
     audit_path.write_text(json.dumps(audit, ensure_ascii=False, indent=2), encoding="utf-8")
     if online_energy_error:
-        log(f"⚠ 生成完成，但 {plan['actualOnlineEnergyDate']} 上网电量未更新：正文红字数字沿用模板，必须人工核对后使用。")
+        log(f"⚠ 生成完成，但 {plan['actualOnlineEnergyDate']} 上网电量未更新：请核对正文标红的待补充字段。")
     return out_path, audit_path
 
 

@@ -68,7 +68,6 @@ def template(six):
 
 class TemplateCompatibilityTests(unittest.TestCase):
     def test_province_price_comparison_survives_wording_merge_and_render(self):
-        from gd_power_report.pipeline import _merge_market_text_cards
         from gd_power_report.report import _prepare_market_cards
 
         for wording, expected in (("降低", -5.45), ("下降", -5.45),
@@ -83,13 +82,18 @@ class TemplateCompatibilityTests(unittest.TestCase):
                         realtime=realtime,
                     )
                     self.assertEqual((card["value"], card["delta"]), (436.05, expected))
-                    merged = _merge_market_text_cards([], [card], {card["label"]})
+                    merged = [card]
                     visible = _prepare_market_cards(merged, realtime=realtime)[0]
                     self.assertEqual(visible["delta_text"], f"{'▼' if expected < 0 else '▲'} 5.45")
                     self.assertEqual(visible["delta_prefix"], prefix)
 
         card = reader._market_average_price_card("全省日前出清均价436.05元/兆瓦时。")
         self.assertIsNone(card["delta"])
+
+    def test_realtime_price_ignores_pre_and_unrelated_delta(self):
+        card = reader._market_average_price_card(
+            "全省日前发电侧出清均价320元/MWh，全省实时均价-15元/MWh，其他电价环比下降8元/MWh", realtime=True)
+        self.assertEqual((card["value"], card["delta"]), (-15, None))
 
     def test_six_unit_strategy_profits_and_placeholders(self):
         for count in (4, 6):
