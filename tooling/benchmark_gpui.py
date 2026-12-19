@@ -303,7 +303,7 @@ def compare_visuals(folder):
         dock = next((y for y in range(height - 60, height - 45) if pixels[sample_x, y] != body), None)
         report_top = next((y for y in range(405, 458)
                            if report.getpixel((170, y)) != pixels[170, y]), None)
-        field_x = 260 if width <= 960 else 390
+        field_x = 278 if width <= 960 else 390
         date_top = next((y for y in range(90, 147) if pixels[field_x, y] != body), None)
         left = next((x for x in range(10, width // 2)
                      if manual.getpixel((x, height // 2)) == body), None)
@@ -318,7 +318,7 @@ def compare_visuals(folder):
         for width, height in ((1440, 820), (900, 600), (960, 820), (961, 820)):
             size = f"{width}x{height}"
             target = folder / "diff" / theme / size
-            target.mkdir(parents=True)
+            target.mkdir(parents=True, exist_ok=True)
             frames = {host: {scene: image(folder / theme / host / size / f"{scene}.png", width, height)
                              for scene in ("online", "report", "manual")}
                       for host in ("tauri", "gpui")}
