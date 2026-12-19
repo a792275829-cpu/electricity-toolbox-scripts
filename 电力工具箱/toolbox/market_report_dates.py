@@ -9,12 +9,20 @@ from datetime import date
 from pathlib import Path
 
 
+_REPORT_MODULES = (Path(__file__).resolve().parents[2]
+                   / "南方分公司电力市场日报/gd_power_report")
+
+
+def manual_market_module():
+    from .runtime import load_module
+    return load_module("toolbox_manual_market", _REPORT_MODULES / "manual_market.py")
+
+
 def report_dates_module():
     from .runtime import load_module
     return load_module(
         "toolbox_market_report_dates",
-        Path(__file__).resolve().parents[2]
-        / "南方分公司电力市场日报/gd_power_report/report_dates.py",
+        _REPORT_MODULES / "report_dates.py",
     )
 
 

@@ -47,12 +47,14 @@ function parseManualMarket(value: unknown): Values {
 
 export function ToolboxApp({
   sample = false,
+  comparison = false,
   dev = false,
   backendDisconnected = false,
   hostError = "",
   dismissHostError,
 }: {
   sample?: boolean;
+  comparison?: boolean;
   dev?: boolean;
   backendDisconnected?: boolean;
   hostError?: string;
@@ -214,6 +216,18 @@ export function ToolboxApp({
       })
       .catch((error) => setBootError(String(error)));
   }, [bootAttempt]);
+
+  useEffect(() => {
+    if (!comparison || !boot || current !== "online-energy") return;
+    let paint = 0;
+    const frame = requestAnimationFrame(() => {
+      paint = requestAnimationFrame(() => void invoke("comparison_ready"));
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(paint);
+    };
+  }, [boot, comparison, current]);
 
   const refresh = useCallback(async () => {
     if (refreshFlight.current) return refreshFlight.current;

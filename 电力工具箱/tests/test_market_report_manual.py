@@ -85,6 +85,17 @@ class ManualKernelTests(unittest.TestCase):
                 self.assertEqual(result["cards"][0]["delta"], 20)
                 self.assertEqual(result["cards"][0]["comparison_value"], 80)
 
+    def test_desktop_plan_keeps_validated_manual_values(self):
+        with tempfile.TemporaryDirectory() as folder:
+            paths = {key: str(write_report_workbook(Path(folder) / f"{key}.xlsx", "新快报", "A6", DAY))
+                     for key in ("day_report", "previous_report", "d2_report")}
+            paths["manual_market"] = json.dumps({"day_ahead": {"coal": {"value": 123, "comparison": 100}}})
+            (command, _), = workflows.plan(ToolPaths(ROOT), "market-report", "run", paths)
+            self.assertEqual(command[2], DAY.isoformat())
+            data = json.loads(command[command.index("--manual-market") + 1])
+            self.assertEqual(data["report_date"], DAY.isoformat())
+            self.assertEqual(data["day_ahead"]["coal"], {"value": 123, "comparison": 100})
+
     def test_short_titles_and_notes_remain_in_source_order(self):
         for title in ("粤东区域", "粤东策略", "粤东策略研究", "粤东区域运行策略", "粤东区域运行策略研究"):
             for prefix in ("", "2."):

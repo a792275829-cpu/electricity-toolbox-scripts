@@ -22,7 +22,7 @@ Python 业务服务（desktop/python/service_bridge.py、电力工具箱/toolbox
 
 ```bash
 ./00_启动/源码调试版.command                       # 真实业务模式（默认 WPS 写入）
-./00_启动/源码调试版.command --webview-ui-sample    # 离线验收模式（最多 3 天上网电量样例，不联网/不上传）
+./00_启动/源码调试版.command --webview-ui-sample    # 上网电量和日报离线样例
 ./00_启动/Tauri开发版.command --webview-pilot       # 单页导出试点模式（仅 debug 构建）
 ```
 
@@ -39,6 +39,12 @@ Python 业务服务（desktop/python/service_bridge.py、电力工具箱/toolbox
   npm --prefix desktop test && npm --prefix desktop run web:build
   TOOLBOX_SMOKE=1 ./00_启动/电力工具箱.command
   ```
+
+## GPUI 本机离线原型
+
+Apple 芯片 macOS 14 或以上可运行 `./00_启动/GPUI离线原型.command`。原型使用根目录的 `.venv`、GPUI Kit 和独立的 Python JSON-lines 进程。入口准备 D、D-1、D-2 日合成工作簿并在首次运行时填入日报的文件槽。生成文件位于 `logs/gpui-comparison/gpui-data/`。市场取数和上网电量使用离线样例，Excel 与 PDF 由现有业务代码生成。
+
+`.venv/bin/python tooling/benchmark_gpui.py --repeats 7` 构建两版 Release 并交替运行。需要允许控制端使用 macOS 辅助功能和屏幕录制。测试期间操作样例窗口，输出到 `logs/gpui-comparison/`。已有对应 Release 可加 `--skip-build`。使用 `--startup-only` 只复测启动和空闲 RSS，或用 `--visuals` 截取四个尺寸的浅色、深色对照图。正式启动入口与安装更新由 Tauri 管理。
 
 ## 用户运行目录 v2
 

@@ -4,6 +4,9 @@ version = "0.1.40"
 edition = "2021"
 rust-version = "1.85"
 
+[features]
+gpui-comparison = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -13,6 +16,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 serde_json = "1"
+toolbox-desktop-rpc = { path = "../../toolbox_shared/desktop-rpc" }
 tauri-plugin-notification = "2"
 
 [profile.release]

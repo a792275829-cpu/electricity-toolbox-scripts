@@ -1,4 +1,5 @@
 use super::*;
+use std::io::Write;
 
 #[test]
 fn real_python_protocol_starts_without_a_gui_and_shuts_down_cleanly() {
@@ -27,14 +28,11 @@ fn real_python_protocol_starts_without_a_gui_and_shuts_down_cleanly() {
 
 #[test]
 fn backend_reports_a_dead_worker_without_writing_to_its_pipe() {
-    let mut child = Command::new("/bin/sh").args(["-c", "exit 7"])
-        .stdin(Stdio::piped()).spawn().unwrap();
-    let input = child.stdin.take().unwrap();
-    child.wait().unwrap();
-    let backend = Backend { input: Arc::new(Mutex::new(input)), child: Mutex::new(child),
-        pending: Arc::new(Mutex::new(HashMap::new())), next_id: AtomicU64::new(1), disconnected: Arc::new(AtomicBool::new(false)) };
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", "exit 7"]);
+    let backend = Backend::spawn(command, |_| {}).unwrap();
+    backend.wait().unwrap();
     assert_eq!(backend.request("start", json!({})).unwrap_err(), "Python 任务服务已退出");
-    assert!(backend.pending.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -63,34 +61,17 @@ fn run_delta_update_rpc(production: bool) {
         "desktop/tests/python/update_rpc_e2e_entry.py"
     });
     let python = root.join(".venv/bin/python");
-    let log = std::fs::File::create(folder.join("service.log")).unwrap();
-    let mut child = Command::new(&python).arg("-u").arg(&entry).arg(&folder)
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::from(log))
-        .spawn().unwrap();
-    let input = child.stdin.take().unwrap();
-    let output = child.stdout.take().unwrap();
-    let pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>> = Arc::new(Mutex::new(HashMap::new()));
-    let responses = pending.clone();
-    let invalid = Arc::new(Mutex::new(Vec::<String>::new()));
-    let invalid_rows = invalid.clone();
-    // Use the production JSON line parsing and response routing behavior.
-    let reader = std::thread::spawn(move || {
-        for line in BufReader::new(output).lines().map_while(Result::ok) {
-            match serde_json::from_str::<Value>(&line) {
-                Ok(value) => {
-                    if let Some(id) = value.get("id").and_then(Value::as_u64) {
-                        if let Some(sender) = responses.lock().unwrap().remove(&id) {
-                            let _ = sender.send(value);
-                        }
-                    }
-                }
-                Err(_) => invalid_rows.lock().unwrap().push(line),
-            }
+    let mut command = Command::new(&python);
+    command.arg("-u").arg(&entry).arg(&folder);
+    let (send, receive) = std::sync::mpsc::channel();
+    let mut invalid_line = false;
+    let backend = Backend::spawn(command, move |notice| {
+        match notice {
+            Notice::InvalidLine => invalid_line = true,
+            Notice::Disconnected => { let _ = send.send(invalid_line); }
+            Notice::Event(_) => {}
         }
-        responses.lock().unwrap().clear();
-    });
-    let backend = Backend { input: Arc::new(Mutex::new(input)), child: Mutex::new(child),
-        pending, next_id: AtomicU64::new(1), disconnected: Arc::new(AtomicBool::new(false)) };
+    }).unwrap();
     let started = std::time::Instant::now();
     let mut polls = 0;
     let mut progress = Vec::new();
@@ -143,12 +124,12 @@ fn run_delta_update_rpc(production: bool) {
             backend.request("updates.abort", json!({}))?;
             backend.request("e2e.verify_cleanup", json!({}))?;
             backend.request("shutdown", json!({}))?;
-            backend.child.lock().unwrap().wait().map_err(|error| error.to_string())?;
+            backend.wait().map_err(|error| error.to_string())?;
             return Ok(());
         }
         backend.request("updates.commit_install", json!({}))?;
         backend.request("shutdown", json!({}))?;
-        backend.child.lock().unwrap().wait().map_err(|error| error.to_string())?;
+        backend.wait().map_err(|error| error.to_string())?;
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         while !folder.join("release/0.1.14.launched").exists() {
             if std::time::Instant::now() > deadline { return Err("updated app did not relaunch".into()); }
@@ -160,18 +141,15 @@ fn run_delta_update_rpc(production: bool) {
         Ok(())
     })();
     // Always reap this isolated service, including the historical failure run.
-    let mut child = backend.child.lock().unwrap();
-    if child.try_wait().unwrap().is_none() { let _ = child.kill(); }
-    let _ = child.wait();
-    drop(child);
-    reader.join().unwrap();
-    let rows = invalid.lock().unwrap();
+    if backend.try_wait().unwrap().is_none() { let _ = backend.kill(); }
+    let _ = backend.wait();
+    let invalid_line = receive.recv_timeout(Duration::from_secs(5)).unwrap();
     let evidence = json!({"success":outcome.is_ok(), "error":outcome.as_ref().err(),
-        "polls":polls, "progress":progress, "invalid_protocol_lines":*rows,
+        "polls":polls, "progress":progress, "invalid_protocol_line":invalid_line,
         "elapsed_seconds":started.elapsed().as_secs_f64()});
     std::fs::write(folder.join("transport.json"), serde_json::to_vec_pretty(&evidence).unwrap()).unwrap();
     assert!(outcome.is_ok(), "{evidence}");
-    assert!(rows.is_empty(), "non-JSON output in service transport: {rows:?}");
+    assert!(!invalid_line, "non-JSON output in service transport");
     assert!(progress.iter().any(|value| value.as_f64() == Some(0.9)), "local DMG build was not reached");
     assert!(progress.iter().any(|value| value.as_f64() == Some(1.0)), "download task did not finish");
 }

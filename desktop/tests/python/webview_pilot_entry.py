@@ -1,7 +1,7 @@
 """Offline pilot: real JSON transport, task engine, subprocess and XLSX writer.
 
 Only website calls are replaced with sample responses.
-This file is selected exclusively by the debug-only WebView pilot host.
+The desktop prototypes select this entry with an isolated data directory.
 """
 from __future__ import annotations
 
@@ -41,10 +41,14 @@ class FixtureRunner(ProcessRunner):
 
 class FixtureService(DesktopService):
     def call(self, method, params):
+        if method in {"ui.section.editor", "ui.updates.page"}:
+            raise ValueError("样例模式不支持此操作。")
         if method == "auto_match":
             return {"files": []}
         if method == "ui.credentials.verify":
             return dict(text="样例模式不联网验证",kind="neutral",running=False,retry=False)
+        if method == "ui.requires_credentials":
+            return False
         if method.startswith("ui.") or method in {"wps.get","wps.save","wps.import","wps.export","wps.recovery","wps.review"}:
             return super().call(method, params)
         if method == "online_energy.settings":
@@ -52,8 +56,8 @@ class FixtureService(DesktopService):
             output.mkdir(parents=True, exist_ok=True)
             return dict(output_dir=str(output), output_exists=True)
         if method in {"start", "prepare_task"}:
-            if params.get("tool_id") != "online-energy" or params.get("action", "run") != "run":
-                raise ValueError("样例模式仅支持导出上网电量，不连接网站。")
+            if params.get("tool_id") not in {"online-energy", "market-report"} or params.get("action", "run") != "run":
+                raise ValueError("样例模式仅支持导出上网电量和生成日报，不连接网站。")
         elif method not in {"ping", "catalog", "tasks", "events", "task.retry", "cancel", "shutdown", "request_close"}:
             raise ValueError("样例模式不支持此操作。")
         return super().call(method, params)
@@ -81,7 +85,12 @@ def sample_rows(module, day, value):
 
 def worker(request_path):
     request = json.loads(request_path.read_text())
-    if request["tool_id"] != "online-energy" or request["action"] != "run":
+    if request["action"] != "run":
+        raise ValueError("样例任务类型错误。")
+    if request["tool_id"] == "market-report":
+        from market_report_pilot import run_worker
+        return run_worker()
+    if request["tool_id"] != "online-energy":
         raise ValueError("样例任务类型错误。")
     module = load_module("webview_pilot_online_energy", ROOT / "上网电量抓取/export_online_energy.py")
     days = module.range_dates(request["values"]["start_date"], request["values"]["end_date"])
@@ -92,6 +101,9 @@ def worker(request_path):
         print(f"样例数据准备 {step + 1}/12", flush=True)
         print(f"{PROGRESS_PREFIX}{(step + 1) / 13}", flush=True)
         time.sleep(0.2)
+    if os.environ.get("TOOLBOX_COMPARISON_INTERACTIONS"):
+        for index in range(120):
+            print(f"离线日志滚动样例 {index + 1:03d}/120", flush=True)
     import openpyxl
     outputs = []
     for index, day in enumerate(days):

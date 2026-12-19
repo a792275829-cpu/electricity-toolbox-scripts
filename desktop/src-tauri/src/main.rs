@@ -1,12 +1,10 @@
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
-    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{Command, Stdio},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc, Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        Arc,
     },
     time::Duration,
 };
@@ -17,262 +15,169 @@ use tauri::{
 };
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
+use toolbox_desktop_rpc::{python_command, Backend, Notice, DISCONNECTED_MESSAGE};
 
 fn webview_pilot() -> bool {
     cfg!(debug_assertions) && std::env::var("TOOLBOX_WEBVIEW_PILOT").as_deref() == Ok("1")
 }
 
+fn comparison_mode() -> bool {
+    cfg!(feature = "gpui-comparison")
+        && std::env::var("TOOLBOX_DESKTOP_COMPARISON").as_deref() == Ok("1")
+}
+
 fn webview_sample() -> bool {
-    cfg!(debug_assertions) && std::env::var("TOOLBOX_WEBVIEW_UI_SAMPLE").as_deref() == Ok("1")
+    comparison_mode()
+        || cfg!(debug_assertions)
+            && std::env::var("TOOLBOX_WEBVIEW_UI_SAMPLE").as_deref() == Ok("1")
 }
 
 fn webview_fixture() -> bool {
     webview_pilot() || webview_sample()
 }
 
-struct Backend {
-    input: Arc<Mutex<ChildStdin>>,
-    child: Mutex<Child>,
-    pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>>,
-    next_id: AtomicU64,
-    disconnected: Arc<AtomicBool>,
-}
-
-impl Backend {
-    fn launch(app: &tauri::AppHandle) -> Result<Arc<Self>, String> {
-        let resources = app
-            .path()
-            .resource_dir()
-            .map_err(|e| e.to_string())?
-            .join("payload");
-        let override_root = std::env::var_os("TOOLBOX_WORKSPACE").map(PathBuf::from);
-        let use_data_home = override_root.is_none();
-        let managed = !cfg!(debug_assertions) && use_data_home;
-        let default_home = app.path().app_data_dir().map_err(|e| e.to_string())?;
-        let app_home = std::env::var_os("TOOLBOX_APP_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                if cfg!(debug_assertions) {
-                    default_home.join("development")
-                } else {
-                    default_home
-                }
-            });
-        let root = if let Some(path) = override_root {
-            path
-        } else if cfg!(debug_assertions) {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .to_path_buf()
-        } else {
-            app_home.join("app")
-        };
-        let runtime = resources.join("runtime");
-        let bundled = runtime.join("python/bin/python3");
-        let python = if cfg!(debug_assertions) {
-            let venv = root.join(".venv/bin/python");
-            if venv.is_file() {
-                venv
-            } else if bundled.is_file() {
-                bundled
+fn launch_backend(app: &tauri::AppHandle) -> Result<Arc<Backend>, String> {
+    if comparison_mode() {
+        let root = std::env::var_os("TOOLBOX_WORKSPACE").ok_or("缺少样例源码目录")?;
+        let data = std::env::var_os("TOOLBOX_DATA_ROOT").ok_or("缺少隔离样例数据目录")?;
+        let command = toolbox_desktop_rpc::offline_command(Path::new(&root), Path::new(&data))?;
+        return spawn_backend(app, command);
+    }
+    let resources = app
+        .path()
+        .resource_dir()
+        .map_err(|e| e.to_string())?
+        .join("payload");
+    let override_root = std::env::var_os("TOOLBOX_WORKSPACE").map(PathBuf::from);
+    let use_data_home = override_root.is_none();
+    let managed = !cfg!(debug_assertions) && use_data_home;
+    let default_home = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let app_home = std::env::var_os("TOOLBOX_APP_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            if cfg!(debug_assertions) {
+                default_home.join("development")
             } else {
-                venv
+                default_home
             }
+        });
+    let root = if let Some(path) = override_root {
+        path
+    } else if cfg!(debug_assertions) {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf()
+    } else {
+        app_home.join("app")
+    };
+    let runtime = resources.join("runtime");
+    let bundled = runtime.join("python/bin/python3");
+    let python = if cfg!(debug_assertions) {
+        let venv = root.join(".venv/bin/python");
+        if venv.is_file() {
+            venv
         } else if bundled.is_file() {
             bundled
         } else {
-            return Err("内置 Python 不完整，请重新安装完整发行版。".into());
-        };
-        if !python.is_file() {
-            return Err("Python 环境未初始化，请先运行 setup_macos.command。".into());
+            venv
         }
-        if managed {
-            let mut setup = Command::new(&python);
-            setup
-                .args(["-I", "-B"])
-                .arg(resources.join("bootstrap/prepare_workspace.py"))
-                .arg(&resources)
-                .arg(&app_home)
-                .arg("--managed");
-            let output = setup.output().map_err(|e| e.to_string())?;
-            if !output.status.success() {
-                return Err(String::from_utf8_lossy(&output.stderr).to_string());
-            }
-        } else if use_data_home {
-            let mut setup = Command::new(&python);
-            setup
-                .args(["-B"])
-                .arg(root.join("packaging/tauri/workspace_layout.py"))
-                .arg(&app_home);
-            let output = setup.output().map_err(|e| e.to_string())?;
-            if !output.status.success() {
-                return Err(String::from_utf8_lossy(&output.stderr).to_string());
-            }
+    } else if bundled.is_file() {
+        bundled
+    } else {
+        return Err("内置 Python 不完整，请重新安装完整发行版。".into());
+    };
+    if !python.is_file() {
+        return Err("Python 环境未初始化，请先运行 setup_macos.command。".into());
+    }
+    if managed {
+        let mut setup = Command::new(&python);
+        setup
+            .args(["-I", "-B"])
+            .arg(resources.join("bootstrap/prepare_workspace.py"))
+            .arg(&resources)
+            .arg(&app_home)
+            .arg("--managed");
+        let output = setup.output().map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).to_string());
         }
-        let mut command = Command::new(&python);
-        let entry = if webview_fixture() {
-            root.join("desktop/tests/python/webview_pilot_entry.py")
-        } else {
-            root.join("desktop/python/service_bridge.py")
-        };
+    } else if use_data_home {
+        let mut setup = Command::new(&python);
+        setup
+            .args(["-B"])
+            .arg(root.join("packaging/tauri/workspace_layout.py"))
+            .arg(&app_home);
+        let output = setup.output().map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).to_string());
+        }
+    }
+    let entry = if webview_fixture() {
+        root.join("desktop/tests/python/webview_pilot_entry.py")
+    } else {
+        root.join("desktop/python/service_bridge.py")
+    };
+    let mut command = python_command(
+        &python,
+        &root,
+        &entry,
+        &app.package_info().version.to_string(),
+    );
+    if webview_fixture() {
+        // Offline sample / pilot never touches live sites.
+        command.env("TOOLBOX_WEBVIEW_PILOT_FIXTURE", "1");
+    }
+    if let Ok(executable) = std::env::current_exe() {
+        if let Some(bundle) = executable
+            .ancestors()
+            .find(|p| p.extension().is_some_and(|x| x == "app"))
+        {
+            command.env("TOOLBOX_APP_BUNDLE", bundle);
+        }
+    }
+    if use_data_home {
+        command.env("TOOLBOX_DATA_ROOT", app_home.join("data"));
+    }
+    if runtime.is_dir() {
         command
-            .args(["-u", "-B"])
-            .arg(entry)
-            .arg("--workspace")
-            .arg(&root)
-            .current_dir(&root)
-            .env("PYTHONUTF8", "1")
-            .env("PYTHONIOENCODING", "utf-8")
-            .env("PYTHONNOUSERSITE", "1")
-            .env("TOOLBOX_PYTHON", &python)
-            .env("PYTHONDONTWRITEBYTECODE", "1")
-            .env("TOOLBOX_CODE_ROOT", &root)
-            .env(
-                "TOOLBOX_APP_VERSION",
-                app.package_info().version.to_string(),
-            );
-        if webview_fixture() {
-            // Offline sample / pilot never touches live sites.
-            command.env("TOOLBOX_WEBVIEW_PILOT_FIXTURE", "1");
+            .env("TOOLBOX_PORTABLE", "1")
+            .env("PLAYWRIGHT_BROWSERS_PATH", runtime.join("ms-playwright"));
+        let node = runtime.join("node/bin/node");
+        if node.is_file() {
+            command.env("TOOLBOX_NODE", node);
         }
-        if let Ok(executable) = std::env::current_exe() {
-            if let Some(bundle) = executable
-                .ancestors()
-                .find(|p| p.extension().is_some_and(|x| x == "app"))
-            {
-                command.env("TOOLBOX_APP_BUNDLE", bundle);
+    }
+    spawn_backend(app, command)
+}
+
+fn spawn_backend(app: &tauri::AppHandle, command: Command) -> Result<Arc<Backend>, String> {
+    let handle = app.clone();
+    Backend::spawn(command, move |notice| match notice {
+        Notice::Event(event) if event["kind"] == "task-finished" => {
+            if let (Some(name), Some(state)) = (event["name"].as_str(), event["state"].as_str()) {
+                let name = name.to_owned();
+                let state = state.to_owned();
+                let app = handle.clone();
+                let _ = handle.run_on_main_thread(move || notify_task(&app, &name, &state));
             }
         }
-        command
-            .env_remove("PYTHONHOME")
-            .env_remove("PYTHONPATH")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if use_data_home {
-            command.env("TOOLBOX_DATA_ROOT", app_home.join("data"));
+        Notice::Event(event) => {
+            let _ = handle.emit("backend-event", event);
         }
-        if runtime.is_dir() {
-            command
-                .env("TOOLBOX_PORTABLE", "1")
-                .env("PLAYWRIGHT_BROWSERS_PATH", runtime.join("ms-playwright"));
-            let node = runtime.join("node/bin/node");
-            if node.is_file() {
-                command.env("TOOLBOX_NODE", node);
-            }
-        }
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("无法启动 Python：{e}"))?;
-        let input = Arc::new(Mutex::new(
-            child.stdin.take().ok_or("Python stdin unavailable")?,
-        ));
-        let output = child.stdout.take().ok_or("Python stdout unavailable")?;
-        let errors = child.stderr.take().ok_or("Python stderr unavailable")?;
-        let pending: Arc<Mutex<HashMap<u64, mpsc::Sender<Value>>>> =
-            Arc::new(Mutex::new(HashMap::new()));
-        let responses = Arc::clone(&pending);
-        let disconnected = Arc::new(AtomicBool::new(false));
-        let stream_closed = Arc::clone(&disconnected);
-        let handle = app.clone();
-        std::thread::spawn(move || {
-            for line in BufReader::new(output).lines().map_while(Result::ok) {
-                if let Ok(value) = serde_json::from_str::<Value>(&line) {
-                    if let Some(id) = value.get("id").and_then(Value::as_u64) {
-                        if let Some(sender) = responses.lock().unwrap().remove(&id) {
-                            let _ = sender.send(value);
-                        }
-                    } else if let Some(event) = value.get("event") {
-                        if event.get("kind").and_then(Value::as_str) == Some("task-finished") {
-                            if let (Some(name), Some(state)) =
-                                (event["name"].as_str(), event["state"].as_str())
-                            {
-                                let name = name.to_owned();
-                                let state = state.to_owned();
-                                let app = handle.clone();
-                                let _ = handle
-                                    .run_on_main_thread(move || notify_task(&app, &name, &state));
-                            }
-                        } else {
-                            let _ = handle.emit("backend-event", event);
-                        }
-                    }
-                }
-            }
-            {
-                let mut responses = responses.lock().unwrap();
-                stream_closed.store(true, Ordering::Release);
-                responses.clear();
-            }
+        Notice::InvalidLine => {}
+        Notice::Disconnected => {
             if !handle
                 .try_state::<State>()
-                .map(|s| s.closed.load(Ordering::Acquire))
-                .unwrap_or(false)
+                .is_some_and(|s| s.closed.load(Ordering::Acquire))
             {
-                let _ = handle.emit(
-                    "backend-error",
-                    "业务后台已退出。请核对输出后重新启动；写入和上传不会自动重试。",
-                );
+                let _ = handle.emit("backend-error", DISCONNECTED_MESSAGE);
                 show_main_window(&handle);
             }
-        });
-        std::thread::spawn(move || {
-            // stderr also carries library warnings and business diagnostics.
-            let _ = std::io::copy(&mut BufReader::new(errors), &mut std::io::sink());
-        });
-        Ok(Arc::new(Self {
-            input,
-            child: Mutex::new(child),
-            pending,
-            next_id: AtomicU64::new(1),
-            disconnected,
-        }))
-    }
-
-    fn is_disconnected(&self) -> bool {
-        self.disconnected.load(Ordering::Acquire)
-            || self
-                .child
-                .lock()
-                .unwrap()
-                .try_wait()
-                .ok()
-                .flatten()
-                .is_some()
-    }
-
-    fn request(&self, method: &str, params: Value) -> Result<Value, String> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = mpsc::channel();
-        {
-            let mut pending = self.pending.lock().unwrap();
-            if self.is_disconnected() {
-                return Err("Python 任务服务已退出".into());
-            }
-            pending.insert(id, tx);
         }
-        let payload = json!({"id":id,"method":method,"params":params}).to_string() + "\n";
-        if let Err(error) = self.input.lock().unwrap().write_all(payload.as_bytes()) {
-            self.pending.lock().unwrap().remove(&id);
-            if error.kind() == std::io::ErrorKind::BrokenPipe {
-                self.disconnected.store(true, Ordering::Release);
-            }
-            return Err(error.to_string());
-        }
-        let timeout = Duration::from_secs(30);
-        let response = rx.recv_timeout(timeout).map_err(|e| {
-            self.pending.lock().unwrap().remove(&id);
-            e.to_string()
-        })?;
-        if let Some(error) = response.get("error") {
-            Err(error.as_str().unwrap_or("Python 操作失败").into())
-        } else {
-            Ok(response["result"].clone())
-        }
-    }
+    })
 }
 
 struct State {
@@ -389,9 +294,26 @@ fn notify_task(app: &tauri::AppHandle, name: &str, state: &str) {
 fn webview_pilot_config() -> Value {
     json!({
         "fixture": webview_fixture(),
+        "comparison": comparison_mode(),
         "replica": !webview_pilot(),
         "dev": cfg!(debug_assertions),
     })
+}
+
+#[tauri::command]
+fn comparison_ready() -> Result<(), String> {
+    if comparison_mode() {
+        toolbox_desktop_rpc::write_ready_receipt()?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn comparison_interaction(action: String, milliseconds: f64) -> Result<(), String> {
+    if comparison_mode() {
+        toolbox_desktop_rpc::record_interaction(&action, milliseconds)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -512,7 +434,7 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
-            let backend = Backend::launch(app.handle());
+            let backend = launch_backend(app.handle());
             app.manage(State {
                 backend,
                 closed: AtomicBool::new(false),
@@ -526,6 +448,14 @@ fn main() {
                     "电力工具箱"
                 };
                 let _ = window.set_title(title);
+                if comparison_mode() {
+                    let theme = match std::env::var("TOOLBOX_COMPARISON_THEME").as_deref() {
+                        Ok("dark") => Some(tauri::Theme::Dark),
+                        Ok("light") => Some(tauri::Theme::Light),
+                        _ => None,
+                    };
+                    let _ = window.set_theme(theme);
+                }
             }
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Regular);
@@ -561,6 +491,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             backend_call,
+            comparison_ready,
+            comparison_interaction,
             backend_connected,
             open_path,
             webview_pilot_config,
@@ -592,7 +524,7 @@ fn main() {
                     }
                     tauri::RunEvent::Exit => {
                         if let Ok(backend) = &state.backend {
-                            let _ = backend.child.lock().unwrap().try_wait();
+                            let _ = backend.try_wait();
                         }
                     }
                     _ => {}
