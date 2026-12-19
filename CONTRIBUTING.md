@@ -1,6 +1,6 @@
 # 贡献指南
 
-欢迎参与 **电力工作工具箱** 的维护与改进。本项目仅面向 **macOS 14+（Apple 芯片）** 桌面环境，采用 **Tauri + React 桌面壳** 与 **独立 Python / Node / Rust 业务模块** 的分层架构。
+欢迎参与 **电力工作工具箱** 的维护与改进。本项目仅面向 **macOS 14+（Apple 芯片）** 桌面环境，采用 **GPUI 桌面壳** 与 **独立 Python / Node / Rust 业务模块** 的分层架构。
 
 ## 开发环境准备
 
@@ -13,8 +13,8 @@
 常用启动与调试入口：
 
 - 正常启动源码版：`./00_启动/电力工具箱.command`
-- 前端热更新调试：`./00_启动/源码调试版.command`
-- Tauri 生命周期调试：`./00_启动/Tauri开发版.command`
+- GPUI 源码调试：`./00_启动/源码调试版.command`
+- Tauri 对照调试：`./00_启动/Tauri开发版.command`
 
 开发期数据通过 `TOOLBOX_DATA_ROOT` 自动隔离在 `~/Library/Application Support/com.electricity.toolbox/development/data`，与正式安装版互不干扰。切勿将调试代码复制到已安装的 `~/Applications/电力工具箱.app`。
 

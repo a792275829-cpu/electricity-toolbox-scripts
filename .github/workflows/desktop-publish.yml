@@ -89,7 +89,7 @@ jobs:
           targets: ${{ env.TARGET }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: desktop/src-tauri -> target
+          workspaces: desktop/gpui-pilot -> ../../logs/gpui-comparison/gpui-target
       - run: >-
           uv pip install --python python --require-hashes --no-deps --only-binary :all: -r packaging/tauri/requirements-macos.lock -r packaging/tauri/requirements-build-macos.lock
       - run: python -m playwright install chromium
@@ -111,15 +111,18 @@ jobs:
         env:
           FORECAST_MASTER_URL: ${{ secrets.FORECAST_MASTER_URL }}
           FORECAST_MASTER_SHA256: ${{ vars.FORECAST_MASTER_SHA256 }}
-      - run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --locked
+      - name: Test GPUI desktop
+        run: |
+          export RUSTC_WRAPPER="$PWD/desktop/gpui-pilot/rustc-gpui.sh"
+          export MACOSX_DEPLOYMENT_TARGET=14.0
+          cargo test --release --locked --manifest-path desktop/gpui-pilot/Cargo.toml --target-dir logs/gpui-comparison/gpui-target
       - name: Build application for DMG
-        working-directory: desktop
-        run: npm run build -- --target ${{ env.TARGET }} --bundles app
+        run: python packaging/tauri/build_gpui_app.py
       - name: Build Apple Silicon installer and verify restored patches
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          app="desktop/src-tauri/target/${{ env.TARGET }}/release/bundle/macos/电力工具箱.app"
+          app="desktop/src-tauri/target/release/bundle/macos/电力工具箱.app"
           python packaging/tauri/build_dmg.py "$app" --output dist
           update_args=()
           if [[ "$RELEASE_MODE" == "full" ]]; then update_args+=(--full-only); fi

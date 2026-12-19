@@ -1,5 +1,6 @@
-"""React adapters use the original service and persistence without a Tk interpreter."""
+"""Desktop adapters use the shared service and persistence."""
 from __future__ import annotations
+import json
 import os
 from pathlib import Path
 import sys
@@ -203,6 +204,16 @@ class WebUITests(unittest.TestCase):
         output=self.data/'导出目录'
         write_private_json(self.data/'上网电量抓取/config.json',{'outputDir':str(output)})
         self.assertEqual(self.service.call('ui.output.directory',{'tool_id':'online-energy'}),str(output))
+    def test_wps_login_preflight_reuses_shared_status(self):
+        from toolbox_shared import wps_service
+        config = json.dumps({"browser_mode": "managed_cdp", "cdp_url": "http://127.0.0.1:9222"})
+        with patch.object(wps_service, "check_wps_login_status",
+                          return_value=wps_service.WpsLoginStatus("logged_out", "请先登录 WPS")) as status:
+            self.assertEqual(self.service.call("ui.wps.login_status", {"config": config}),
+                             {"state": "logged_out", "message": "请先登录 WPS"})
+        mode, endpoint, _ = status.call_args.args
+        self.assertEqual((mode, endpoint), ("managed_cdp", "http://127.0.0.1:9222"))
+
     def test_editor_apply_queue_and_shutdown_are_forwarded(self):
         with patch('webbrowser.open_new_tab',return_value=True):
             self.service.call('ui.section.editor',{})

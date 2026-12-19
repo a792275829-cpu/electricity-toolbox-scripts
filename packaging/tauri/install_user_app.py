@@ -36,7 +36,7 @@ def ensure_stopped():
 
 def launch_and_confirm(target, work, state, version):
     marker = work / "startup.json"
-    # Tauri resolves bundled resources from a canonical executable path on macOS.
+    # Launch the canonical executable to validate the exact installed bundle.
     executable = target.resolve() / "Contents/MacOS/electricity-toolbox"
     env = dict(os.environ, TOOLBOX_UPDATE_HEALTH_FILE=str(marker))
     with tempfile.NamedTemporaryFile(prefix="startup-", suffix=".log", dir=state, delete=False) as log:

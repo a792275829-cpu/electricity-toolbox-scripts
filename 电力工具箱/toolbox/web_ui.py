@@ -1,4 +1,4 @@
-"""Headless adapters for the React UI; business execution stays in ToolboxService."""
+"""Headless adapters for desktop hosts; business execution stays in ToolboxService."""
 from __future__ import annotations
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
@@ -78,6 +78,9 @@ class WebUI:
         if method == "ui.credentials.status": return self.verifier.status()
         if method == "ui.credentials.cancel": return self.verifier.cancel()
         if method == "ui.date.normalize": return normalize_date_input(str(params["value"]))
+        if method == "ui.wps.login_status":
+            from .workflows import execute_wps
+            return execute_wps(self.paths, "status", {"config": params["config"]}, lambda _: None)
         if method == "ui.wps.region.validate":
             from openpyxl.utils.exceptions import CellCoordinatesException
             from toolbox_shared.wps_values import parse_start_cell, range_from_cells

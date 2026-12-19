@@ -12,7 +12,7 @@ pub struct Palette {
     pub border: u32,
     pub muted: u32,
     pub text: u32,
-    secondary: u32,
+    pub secondary: u32,
     pub accent: u32,
     pub selection: u32,
     on_accent: u32,
@@ -78,6 +78,7 @@ pub fn button(
     primary: bool,
     disabled: bool,
 ) -> Stateful<Div> {
+    let label = label.into();
     let primary = primary && !disabled;
     let color = if primary {
         p.on_accent
@@ -103,7 +104,8 @@ pub fn button(
         .border_color(rgb(if primary { p.accent } else { p.border }))
         .text_color(rgb(color))
         .text_size(px(12.5))
-        .child(label.into())
+        .aria_label(label.clone())
+        .child(label)
         .when(!disabled, |button| {
             button
                 .cursor_pointer()
@@ -203,6 +205,7 @@ impl Pilot {
             navigation = navigation.child(
                 line()
                     .id(SharedString::from(id.clone()))
+                    .aria_label(text(&tool["name"]).to_owned())
                     .h(px(28.))
                     .flex_shrink_0()
                     .my(px(0.5))
@@ -227,18 +230,18 @@ impl Pilot {
                             )
                     })
                     .child(div().truncate().child(text(&tool["name"]).to_owned()))
-                    .when(supported(&id), |item| {
+                    .when(self.available(&id), |item| {
                         item.cursor_pointer()
                             .role(Role::Button)
                             .focusable()
                             .tab_stop(true)
                             .hover(|item| item.bg(rgb(p.selection)))
                             .on_click(cx.listener(move |view, _, window, cx| {
-                                if view.current == id {
+                                if view.current == id && !view.commands {
                                     return;
                                 }
                                 let start = Instant::now();
-                                view.navigate(&id, cx);
+                                view.navigate(&id, window, cx);
                                 interaction_receipt(window, "switch", start);
                             }))
                     }),
@@ -279,16 +282,24 @@ impl Pilot {
                     .gap_2()
                     .cursor_pointer()
                     .child(div().size(px(7.)).rounded_full().bg(rgb(0x22c55e)))
-                    .child("离线样例")
+                    .child(if self.offline {
+                        "离线样例"
+                    } else {
+                        "清能账号 · 运行状态"
+                    })
                     .child(div().flex_1())
                     .child(
                         div()
                             .text_color(rgb(p.muted))
                             .child(format!("v{}", text(&self.boot["version"]))),
                     )
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.status = !view.status;
-                        cx.notify();
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        if view.status {
+                            view.status = false;
+                            cx.notify();
+                        } else {
+                            view.open_system(window, cx);
+                        }
                     })),
             )
     }
@@ -413,6 +424,12 @@ impl Pilot {
                         .text_color(rgb(p.muted))
                         .child("点击日期框弹出双月日历，或直接输入 YYYY-MM-DD。"),
                 );
+        }
+        if self.current == "wps-writer" {
+            return form.child(self.render_wps(p, cx));
+        }
+        if self.current != REPORT {
+            return form.child(self.tool_form(p, cx));
         }
         let mut form = form
             .child(
@@ -557,6 +574,8 @@ impl Pilot {
             if self.logs_open {
                 let query = self.log_search.read(cx).value().to_lowercase();
                 let all_log = output.map(|lines| lines.join("\n")).unwrap_or_default();
+                let copy_log = all_log.clone();
+                let problem = text(&task["error"]).to_owned();
                 dock = dock.child(
                     column()
                         .px(padding)
@@ -592,9 +611,36 @@ impl Pilot {
                                         .bg(rgb(p.subtle))
                                         .on_click(move |_, _, cx| {
                                             cx.write_to_clipboard(ClipboardItem::new_string(
-                                                all_log.clone(),
+                                                copy_log.clone(),
                                             ))
                                         }),
+                                )
+                                .when(!problem.is_empty(), |row| {
+                                    row.child(
+                                        button("copy-error", "复制错误", p, false, false)
+                                            .h(px(24.))
+                                            .on_click(move |_, _, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    problem.clone(),
+                                                ))
+                                            }),
+                                    )
+                                })
+                                .child(
+                                    button("save-log", "导出日志", p, false, false)
+                                        .h(px(24.))
+                                        .on_click(cx.listener(move |view, _, window, cx| {
+                                            view.call(
+                                                "ui.logs.save",
+                                                json!({"tool_id": view.current, "text": all_log}),
+                                                window,
+                                                cx,
+                                                |view, result, _, _| match result {
+                                                    Ok(path) => view.open_path(text(&path)),
+                                                    Err(error) => view.error = error,
+                                                },
+                                            );
+                                        })),
                                 )
                                 .child(
                                     button("close-log", "×", p, false, false)
@@ -643,6 +689,18 @@ impl Pilot {
             } else {
                 tail
             };
+            if active(task)
+                && let Some(progress) = task["progress"].as_f64()
+            {
+                dock = dock.child(
+                    div().h(px(3.)).bg(rgb(p.subtle)).child(
+                        div()
+                            .h_full()
+                            .w(relative(progress.clamp(0., 1.) as f32))
+                            .bg(rgb(p.accent)),
+                    ),
+                );
+            }
             let mut strip = line()
                 .px(padding)
                 .gap_2()
@@ -731,7 +789,20 @@ impl Pilot {
                             cx.notify();
                         })),
                     )
-                    .when(active(task), |bar| {
+                    .when(
+                        failed && !(self.current == "wps-writer" && task["action"] == "run"),
+                        |bar| {
+                            let id = text(&task["id"]).to_owned();
+                            bar.child(button("retry-task", "重试", p, false, disabled).on_click(
+                                cx.listener(move |view, _, window, cx| {
+                                    if !disabled {
+                                        view.retry_task(id.clone(), window, cx);
+                                    }
+                                }),
+                            ))
+                        },
+                    )
+                    .when(active(task) && task["cancellable"] == true, |bar| {
                         bar.child(
                             button("cancel-task", "取消", p, false, false)
                                 .h(px(26.))
@@ -752,52 +823,76 @@ impl Pilot {
                     }),
             );
         }
-        dock.child(
-            line()
-                .h(px(52.))
-                .px(padding)
-                .gap_2()
-                .when(self.current == REPORT, |bar| {
-                    bar.child(
-                        button(
-                            "edit-market",
-                            if self.manual.is_null() {
-                                "手动填写数据"
-                            } else {
-                                "查看已补录数据"
-                            },
-                            p,
-                            false,
-                            disabled,
-                        )
-                        .on_click(cx.listener(
-                            move |view, _, window, cx| {
-                                if !disabled {
-                                    view.open_editor(window, cx);
-                                }
-                            },
-                        )),
-                    )
-                })
-                .child(
-                    button("open-output", "↗  打开输出目录", p, false, false)
-                        .on_click(cx.listener(|view, _, window, cx| view.output_dir(window, cx))),
+        let mut actions = line().min_h(px(52.)).flex_wrap().px(padding).gap_2();
+        if self.current == REPORT {
+            actions = actions.child(
+                button(
+                    "edit-market",
+                    if self.manual.is_null() {
+                        "手动填写数据"
+                    } else {
+                        "查看已补录数据"
+                    },
+                    p,
+                    false,
+                    disabled,
                 )
-                .child(
-                    button(
-                        "start-task",
-                        if self.current == ONLINE {
-                            "▷  开始导出  ⌘↩"
-                        } else {
-                            "▷  生成日报  ⌘↩"
-                        },
-                        p,
-                        true,
-                        disabled,
-                    )
-                    .on_click(cx.listener(|view, _, window, cx| view.submit(window, cx))),
-                ),
-        )
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if !disabled {
+                        view.open_editor(window, cx);
+                    }
+                })),
+            );
+        }
+        if !matches!(
+            self.current.as_str(),
+            "wps-writer" | "group-upload" | "private-batch-upload"
+        ) {
+            actions = actions.child(
+                button("open-output", "↗  打开输出目录", p, false, false)
+                    .on_click(cx.listener(|view, _, window, cx| view.output_dir(window, cx))),
+            );
+        }
+        let primary = self.main_action();
+        for action in rows(&self.tool()["actions"])
+            .iter()
+            .filter(|action| action["id"] != primary)
+        {
+            let id = text(&action["id"]).to_owned();
+            if (self.offline && id == "login") || id == "inspect" {
+                continue;
+            }
+            actions = actions.child(
+                button(
+                    SharedString::from(id.clone()),
+                    text(&action["label"]).to_owned(),
+                    p,
+                    false,
+                    disabled,
+                )
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    if !disabled {
+                        view.start_action(&id, window, cx);
+                    }
+                })),
+            );
+        }
+        if let Some(action) = rows(&self.tool()["actions"])
+            .iter()
+            .find(|action| action["id"] == primary)
+        {
+            actions = actions.child(
+                button(
+                    "start-task",
+                    format!("▷  {}  ⌘↩", text(&action["label"])),
+                    p,
+                    true,
+                    disabled,
+                )
+                .on_click(cx.listener(|view, _, window, cx| view.submit(window, cx))),
+            );
+        }
+        dock.child(actions)
     }
 
     fn dialog(&self, p: Palette, cx: &Context<Self>) -> impl IntoElement {
@@ -849,31 +944,44 @@ impl Pilot {
                 )
                 .when(!message.is_empty(), |panel| panel.child(message))
                 .when(self.commands, |panel| {
-                    panel.child(Input::new(&self.search)).children(
-                        rows(&self.boot["catalog"])
-                            .iter()
-                            .filter(|tool| {
-                                supported(text(&tool["id"]))
-                                    && text(&tool["name"]).contains(query.as_ref())
-                            })
-                            .map(|tool| {
-                                let id = text(&tool["id"]).to_owned();
-                                button(
-                                    SharedString::from(id.clone()),
-                                    text(&tool["name"]).to_owned(),
-                                    p,
-                                    false,
-                                    false,
-                                )
-                                .on_click(cx.listener(move |view, _, _, cx| view.navigate(&id, cx)))
-                            }),
-                    )
+                    panel
+                        .child(Input::new(&self.search).aria_label("查找工具或操作"))
+                        .child(
+                            column()
+                                .id("quick-tools")
+                                .max_h(px(420.))
+                                .overflow_y_scroll()
+                                .gap_1()
+                                .children(
+                                    rows(&self.boot["catalog"])
+                                        .iter()
+                                        .filter(|tool| {
+                                            self.available(text(&tool["id"]))
+                                                && text(&tool["name"]).contains(query.as_ref())
+                                        })
+                                        .map(|tool| {
+                                            let id = text(&tool["id"]).to_owned();
+                                            button(
+                                                SharedString::from(id.clone()),
+                                                text(&tool["name"]).to_owned(),
+                                                p,
+                                                false,
+                                                false,
+                                            )
+                                            .on_click(
+                                                cx.listener(move |view, _, window, cx| {
+                                                    view.navigate(&id, window, cx)
+                                                }),
+                                            )
+                                        }),
+                                ),
+                        )
                 }),
         )
     }
 }
 
-fn task_label(state: &str) -> &'static str {
+pub(crate) fn task_label(state: &str) -> &'static str {
     match state {
         "queued" => "等待中",
         "running" => "运行中",
@@ -931,32 +1039,37 @@ impl Render for Pilot {
                     )
                     .when(self.ready, |page| page.child(self.dock(padding, p, cx))),
             )
-            .when(self.commands || self.notes || self.status, |root| {
+            .when(self.commands || self.notes, |root| {
                 root.child(self.dialog(p, cx))
             })
+            .when(self.status, |root| root.child(self.system_panel(p, cx)))
             .when(self.editor.is_some(), |root| {
                 root.child(self.render_editor(p, window, cx))
             })
-            .when(self.calendar_date.is_some(), |root| {
-                root.child(
-                    overlay(p).child(
-                        column()
-                            .p_4()
-                            .gap_2()
-                            .rounded(px(11.))
-                            .shadow_lg()
-                            .bg(rgb(p.surface))
-                            .child(line().justify_between().child("选择日期").child(
-                                button("close-calendar", "关闭", p, false, false).on_click(
-                                    cx.listener(|view, _, _, cx| {
-                                        view.calendar_date = None;
-                                        cx.notify();
-                                    }),
-                                ),
-                            ))
-                            .child(Calendar::new(&self.calendar).number_of_months(2)),
-                    ),
-                )
-            })
+            .when(
+                self.calendar_date.is_some() || self.other_calendar.is_some(),
+                |root| {
+                    root.child(
+                        overlay(p).child(
+                            column()
+                                .p_4()
+                                .gap_2()
+                                .rounded(px(11.))
+                                .shadow_lg()
+                                .bg(rgb(p.surface))
+                                .child(line().justify_between().child("选择日期").child(
+                                    button("close-calendar", "关闭", p, false, false).on_click(
+                                        cx.listener(|view, _, _, cx| {
+                                            view.calendar_date = None;
+                                            view.other_calendar = None;
+                                            cx.notify();
+                                        }),
+                                    ),
+                                ))
+                                .child(Calendar::new(&self.calendar).number_of_months(2)),
+                        ),
+                    )
+                },
+            )
     }
 }

@@ -31,10 +31,10 @@ class WebViewLaunchModeTests(unittest.TestCase):
 
     def test_live_mode_clears_all_inherited_fixture_flags(self):
         values=self.smoke()
-        self.assertEqual(values['WEBVIEW_UI_MODE'],'live')
-        self.assertEqual(values['WEBVIEW_UI_SAMPLE'],'0')
-        self.assertEqual(values['WEBVIEW_PILOT_FIXTURE'],'0')
-        self.assert_data_root(values, 'webview-ui')
+        self.assertNotIn('WEBVIEW_UI_MODE', values)
+        self.assertEqual(Path(values['GPUI_WORKSPACE']).resolve(), ROOT)
+        self.assertEqual(Path(values['GPUI_DATA_ROOT']),
+                         Path.home() / 'Library/Application Support/com.electricity.toolbox/development/data/webview-ui/data')
 
     def test_standalone_live_launcher_is_removed(self):
         self.assertFalse((ROOT / '00_启动/真实业务测试版.command').exists())
@@ -46,10 +46,11 @@ class WebViewLaunchModeTests(unittest.TestCase):
         self.assertEqual(values['WEBVIEW_PILOT_FIXTURE'],'0')
         self.assert_data_root(values, 'webview-ui-sample')
 
-    def test_main_launcher_uses_webview_ui(self):
+    def test_main_launcher_uses_gpui(self):
         values = self.smoke(entry='电力工具箱.command')
-        self.assertEqual(values['WEBVIEW_UI_MODE'], 'live')
-        self.assertEqual(values['WEBVIEW_UI_SAMPLE'], '0')
+        self.assertEqual(Path(values['GPUI_PROJECT']), ROOT / 'desktop/gpui-pilot/Cargo.toml')
+        self.assertEqual(Path(values['PYTHON_SERVICE']), ROOT / 'desktop/python/service_bridge.py')
+        self.assertNotIn('WEBVIEW_UI_MODE', values)
 
     def test_pilot_does_not_inherit_full_ui(self):
         values=self.smoke('--webview-pilot', entry='Tauri开发版.command')

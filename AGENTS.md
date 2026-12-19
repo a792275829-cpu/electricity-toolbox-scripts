@@ -10,7 +10,7 @@
 
 ## 仓库与改动边界
 
-- 架构为 Tauri WebView/React 桌面端 + 独立 Python/Node 业务工具。公共逻辑只放 `toolbox_shared/`（`from toolbox_shared.<模块> import ...`，工作区根用 `toolbox_shared.storage.WORKSPACE_ROOT`），根目录不放实现模块；模块索引与工程边界见 `docs/engineering.md`。
+- 架构为 GPUI 桌面端 + 独立 Python/Node 业务工具。公共逻辑只放 `toolbox_shared/`（`from toolbox_shared.<模块> import ...`，工作区根用 `toolbox_shared.storage.WORKSPACE_ROOT`），根目录不放实现模块；模块索引与工程边界见 `docs/engineering.md`。
 - 修改前先跑 `git status --short`，保留用户已有改动；只改当前任务所需文件，不顺带格式化无关代码。
 - 生成物、登录态、浏览器 profile、真实配置和缓存不得入 Git。
 - 存在 `.codegraph/` 时，定位代码先用 `codegraph explore "<问题或符号>"`，更新索引用 `codegraph sync .`。
@@ -21,7 +21,7 @@
 ## 启动与依赖
 
 - Python 环境以根目录 `.venv` 为准，代码中不写个人绝对解释器路径。
-- 初始化：`./setup_macos.command`；启动：`./00_启动/电力工具箱.command`；源码界面调试：`00_启动/源码调试版.command`；Tauri 生命周期调试：`00_启动/Tauri开发版.command`。保持跨 Mac 可移植，路径用 `pathlib.Path` 相对定位，Node 仅作用于需要的子工具。
+- 初始化：`./setup_macos.command`；启动：`./00_启动/电力工具箱.command`；源码界面调试：`00_启动/源码调试版.command`；Tauri 对照调试：`00_启动/Tauri开发版.command`。保持跨 Mac 可移植，路径用 `pathlib.Path` 相对定位，Node 仅作用于需要的子工具。
 - 仅修改仓库源码，禁止向正式版用户目录 `app/` 或已安装 `.app` 复制调试代码；开发数据由 `TOOLBOX_DATA_ROOT` 隔离在 `~/Library/Application Support/com.electricity.toolbox/development/data`。
 - 正式版源码冲突无法启动时，按 `docs/desktop.md` 启动源码冲突恢复流程备份、校验、恢复并重启验证；不得伪造安装清单、关闭冲突保护或清空用户数据。
 

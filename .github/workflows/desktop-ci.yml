@@ -41,7 +41,9 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: desktop/src-tauri -> target
+          workspaces: |
+            desktop/src-tauri -> target
+            desktop/gpui-pilot -> ../../logs/gpui-comparison/gpui-target
       - run: >-
           uv pip install --python python --require-hashes --no-deps --only-binary :all: -r ${{ matrix.requirements }} -r packaging/tauri/requirements-build-macos.lock
       - run: python -m playwright install chromium
@@ -79,3 +81,10 @@ jobs:
       - run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --locked
       - run: npm run tauri build -- --no-bundle --target ${{ matrix.target }}
         working-directory: desktop
+      - name: Test and bundle GPUI desktop
+        run: |
+          export RUSTC_WRAPPER="$PWD/desktop/gpui-pilot/rustc-gpui.sh"
+          export MACOSX_DEPLOYMENT_TARGET=14.0
+          cargo test --release --locked --manifest-path desktop/gpui-pilot/Cargo.toml --target-dir logs/gpui-comparison/gpui-target
+          python packaging/tauri/build_gpui_app.py
+      - run: TOOLBOX_SMOKE=1 ./00_启动/电力工具箱.command

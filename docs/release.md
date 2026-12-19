@@ -8,7 +8,7 @@ Apple 芯片原生构建机（需 `uv`、Node/npm、Rust 与根 `.venv`）执行
 
 ```sh
 .venv/bin/python packaging/tauri/prepare_payload.py --target aarch64-apple-darwin
-cd desktop && npm ci && npm run build -- --bundles app && cd ..
+.venv/bin/python packaging/tauri/build_gpui_app.py
 .venv/bin/python packaging/tauri/build_dmg.py desktop/src-tauri/target/release/bundle/macos/电力工具箱.app --output dist
 ```
 
@@ -43,6 +43,7 @@ cd desktop && npm ci && npm run build -- --bundles app && cd ..
 | `prepare_workspace.py` / `workspace_layout.py` | 托管 `app/` 安装升级与本地修改冲突保护；旧混合目录迁移至 v2（见 [desktop.md](desktop.md#用户运行目录-v2)） |
 | `migrate_forecast_data.py` / `migrate_samples.py` | 迁入预测数据总表或独立测试样例（校验哈希、保留已有改动，不入源码发行包） |
 | `version.py` | 统一版本与 `CHANGELOG.md`；`check --release-notes` 仅导要点并拼接 `packaging/tauri/release_notes.md` |
+| `build_gpui_app.py` | 使用锁定的 Rust 依赖构建原生界面，装配并验签 macOS 应用包 |
 | `build_dmg.py` / `install_user_app.py` | 生成用户安装 DMG，验签并等待桌面和 Python 服务就绪，失败回滚，成功保留上一版 |
 | `build_updates.py` / `desktop/python/delta_update.py` | 为最近三版生成增量补丁，并继承仍可用的公开历史附件；客户端选总下载量最小路径，失败回退完整 DMG；跨主/次版本或 `--full-only` 重设基线 |
 | `validate_installer.py` / `transfer_asset.py` | 发布前核对 DMG/补丁/索引与 GitHub SHA-256；大包直传中断时用 `transfer_asset.py` 分片补传至 `logs/release-<tag>/transfer/` |

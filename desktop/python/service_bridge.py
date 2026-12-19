@@ -19,6 +19,7 @@ from github_update import GitHubUpdater
 
 READ_ONLY_IO = frozenset({
     "ui.local.sheets", "ui.diagnostics", "ui.group.inspect", "ui.daily.date", "ui.daily.context",
+    "ui.wps.login_status",
 })
 
 

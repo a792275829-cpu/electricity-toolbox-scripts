@@ -6,7 +6,7 @@
     <a href="https://github.com/a792275829-cpu/electricity-toolbox-scripts/releases/latest"><img src="https://img.shields.io/github/v/release/a792275829-cpu/electricity-toolbox-scripts?style=flat-square&amp;label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&amp;color=2563eb" alt="最新版本"></a>
     <a href="https://github.com/a792275829-cpu/electricity-toolbox-scripts/actions/workflows/desktop-ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/a792275829-cpu/electricity-toolbox-scripts/desktop-ci.yml?branch=main&amp;style=flat-square&amp;label=Desktop%20CI" alt="Desktop CI"></a>
     <img src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-111827?style=flat-square&amp;logo=apple&amp;logoColor=white" alt="macOS 14+ Apple Silicon">
-    <img src="https://img.shields.io/badge/Stack-Tauri%20%C2%B7%20React%20%C2%B7%20Python%20%C2%B7%20Rust-0f766e?style=flat-square" alt="技术栈">
+    <img src="https://img.shields.io/badge/Stack-GPUI%20%C2%B7%20Python%20%C2%B7%20Rust-0f766e?style=flat-square" alt="技术栈">
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748b?style=flat-square" alt="MIT License"></a>
   </p>
   <p><strong><a href="https://github.com/a792275829-cpu/electricity-toolbox-scripts/releases/latest">下载 Mac 正式版（Apple Silicon DMG）</a></strong></p>
@@ -46,7 +46,7 @@
 
 ### 开发者模式
 
-运行源码桌面界面需要 Apple 芯片 Mac、macOS 14+、Python 3.11、Node.js/npm 和 Rust/Cargo。单独运行 Python 模块时，只有使用 Node 的子工具需要 Node。开发界面的数据保存在独立的 development 目录。
+运行源码桌面界面需要 Apple 芯片 Mac、macOS 14+、Python 3.11、Rust/Cargo 和 Xcode Command Line Tools。使用 Node 的子工具和发行运行时构建需要 Node.js/npm。开发界面的数据保存在独立的 development 目录。
 
 ```bash
 git clone https://github.com/a792275829-cpu/electricity-toolbox-scripts.git
@@ -101,7 +101,7 @@ chmod +x setup_macos.command "00_启动/电力工具箱.command"
 
 ## 账号与数据
 
-首次使用需在右侧“清能网站账号”填写账号密码，完整输入会自动保存。各工具共享账号密码，分别维护登录态、锁和浏览器目录，可并行运行；部分功能需要对应业务系统的访问权限。账号状态、人工验证与停止验证见[业务服务层与统一账号](docs/engineering.md#python-业务服务层与统一账号电力工具箱)。
+首次使用需在左下角“清能账号”填写账号密码，点击“保存并验证”。各工具共享账号密码，分别维护登录态、锁和浏览器目录，可并行运行；部分功能需要对应业务系统的访问权限。账号状态、人工验证与停止验证见[业务服务层与统一账号](docs/engineering.md#python-业务服务层与统一账号电力工具箱)。
 
 - **桌面版数据**：保存在 `~/Library/Application Support/com.electricity.toolbox/`；配置、登录态和业务数据位于 `data/`，详见[用户运行目录 v2](docs/desktop.md#用户运行目录-v2)。
 - **源码版数据**：统一账号在 `.toolbox/qingneng/config.json`，业务配置与输出位置见各工具文档。
@@ -134,7 +134,7 @@ export HTTP_PROXY=http://127.0.0.1:7897
 
 ```mermaid
 flowchart LR
-    UI["Tauri + React 桌面端 (desktop/)"] -->|本地 RPC| SVC["Python 业务服务层与统一账号 (电力工具箱/ · toolbox_shared/)"]
+    UI["GPUI 桌面端 (desktop/gpui-pilot/)"] -->|本地 RPC| SVC["Python 业务服务层与统一账号 (电力工具箱/ · toolbox_shared/)"]
     SVC --> TOOLS["16 个独立业务工具 (独占登录态 · 锁 · Profile)"]
     TOOLS --> EXCEL["Rust 原生加速 (native/price-xlsx/)"]
     TOOLS --> WEB["Playwright Chromium · Node (在线取数 · 上传 · WPS)"]
