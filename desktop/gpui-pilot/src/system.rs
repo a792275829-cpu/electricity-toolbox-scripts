@@ -177,8 +177,12 @@ impl Pilot {
         self.system.account_timer = Some(cx.spawn_in(window, async move |view, cx| {
             cx.background_executor().timer(delay).await;
             let _ = view.update_in(cx, |view, window, cx| {
-                let focused = view.account_focused(window, cx);
-                view.save_account(leaving && !focused, window, cx);
+                if view.system.account_dirty
+                    || view.system.credentials["text"] == "账号已保存，待验证"
+                {
+                    let focused = view.account_focused(window, cx);
+                    view.save_account(leaving && !focused, window, cx);
+                }
             });
         }));
     }
@@ -273,7 +277,16 @@ impl Pilot {
         );
     }
 
-    fn check_account(&self, method: &'static str, window: &Window, cx: &Context<Self>) {
+    fn check_account(&mut self, method: &'static str, window: &Window, cx: &mut Context<Self>) {
+        if method == "ui.credentials.verify" {
+            if self.system.credentials["running"] == true {
+                return;
+            }
+            self.system.credentials = json!({
+                "text":"正在验证账号…","kind":"pending","running":true
+            });
+            cx.notify();
+        }
         let revision = self.system.account_revision;
         self.call(
             method,
