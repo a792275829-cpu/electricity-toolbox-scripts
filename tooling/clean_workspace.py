@@ -18,6 +18,11 @@ reports and older ``release-v*`` copies are moved into
 ``logs/release-archive/`` (never deleted), keeping the archive itself, the test
 reports and the newest ``--keep-release`` release directories in place.
 
+``--prune-logs`` reclaims stale or oversized entries under ``logs/`` (including
+children of ``logs/release-archive/``) by age (``--log-days``, default 14) or
+size (``--log-max-mb``, default 100), while preserving ``tests.json``,
+``ci-tests.json`` and the newest ``--keep-release`` release directories.
+
 Default cleanup includes Markdown reviews older than seven days in logs/.
 Use --prune-reviews to select only those reports.
 Dry run by default; pass ``--apply`` to delete (or, with ``--archive-logs``,
@@ -195,6 +200,8 @@ def kept_release_dirs(names, keep):
 
 
 REVIEW_TTL = 7 * 24 * 60 * 60
+DEFAULT_LOG_MAX_DAYS = 14
+DEFAULT_LOG_MAX_MB = 100
 REVIEW_NAME = re.compile(
     r"(?:^|[-_. ])(?:reviews?|audit|validation|evaluation|comparison|test-results?)(?:$|[-_. ])"
     r"|审查|审计|评审|检查|验证|测试结果|测试报告|功能测试|评估报告|对比报告|性能测试",
@@ -233,6 +240,62 @@ def expired_reviews(*, logs=LOGS, now=None):
             if not path.is_symlink() and path.is_file() and path.stat().st_mtime <= cutoff:
                 expired.append(path)
     return sorted(expired)
+
+
+def latest_mtime(path):
+    """Newest mtime of ``path`` and its non-symlink descendants."""
+
+    try:
+        newest = path.lstat().st_mtime
+    except OSError:
+        return 0.0
+    if path.is_symlink() or not path.is_dir():
+        return newest
+    for folder, dirs, files in os.walk(path, followlinks=False):
+        folder_path = Path(folder)
+        for name in dirs + files:
+            try:
+                stamp = (folder_path / name).lstat().st_mtime
+            except OSError:
+                continue
+            if stamp > newest:
+                newest = stamp
+    return newest
+
+
+def prune_logs(*, logs=LOGS, max_days=DEFAULT_LOG_MAX_DAYS,
+               max_mb=DEFAULT_LOG_MAX_MB, keep_release=2, now=None):
+    """Select stale or oversized ``logs/`` entries (including archived children)."""
+
+    if max_days is not None and max_days < 0:
+        raise ValueError("--log-days 不能为负数")
+    if max_mb is not None and max_mb < 0:
+        raise ValueError("--log-max-mb 不能为负数")
+    if logs.is_symlink() or not logs.is_dir():
+        return []
+    keep = kept_release_dirs([path.name for path in logs.iterdir() if path.is_dir()], keep_release)
+    now_ts = time.time() if now is None else now
+    cutoff = now_ts - max_days * 24 * 60 * 60 if (max_days is not None and max_days > 0) else None
+    size_limit = max_mb * 1024 * 1024 if (max_mb is not None and max_mb > 0) else None
+
+    candidates = []
+    for entry in sorted(logs.iterdir()):
+        if entry.name in LOG_KEEP_NAMES or entry.name in keep:
+            continue
+        candidates.append(entry)
+    archive_dir = logs / LOG_ARCHIVE
+    if archive_dir.is_dir() and not archive_dir.is_symlink():
+        candidates.extend(sorted(archive_dir.iterdir()))
+
+    selected = []
+    for entry in candidates:
+        if entry.is_symlink():
+            continue
+        too_old = cutoff is not None and latest_mtime(entry) <= cutoff
+        too_large = size_limit is not None and path_size(entry) >= size_limit
+        if too_old or too_large:
+            selected.append(entry)
+    return sorted(selected)
 
 
 def plan_logs(*, logs=LOGS, keep_release=2):
@@ -281,12 +344,35 @@ def main(argv=None):
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--prune-reviews", action="store_true",
                        help="只清理 logs/ 下最后修改已满 7 天的 Markdown 审查与验证报告")
+    modes.add_argument("--prune-logs", action="store_true",
+                       help="只清理 logs/（含 release-archive）中超龄或超大的临时产物")
     modes.add_argument("--archive-logs", action="store_true",
                         help="只把 logs/ 顶层的一次性报告与旧版释放目录移入 logs/release-archive/")
     parser.add_argument("--keep-release", type=int, default=2,
-                        help="logs/ 顶层保留最新几个 release-v* 目录（配合 --archive-logs）")
+                        help="logs/ 顶层保留最新几个 release-v* 目录（配合 --archive-logs / --prune-logs）")
+    parser.add_argument("--log-days", type=int, default=DEFAULT_LOG_MAX_DAYS,
+                        help="logs/ 条目保留天数，0 表示不按天数清理（配合 --prune-logs，默认 14）")
+    parser.add_argument("--log-max-mb", type=int, default=DEFAULT_LOG_MAX_MB,
+                        help="logs/ 单项体积上限 MiB，0 表示不按体积清理（配合 --prune-logs，默认 100）")
     parser.add_argument("--apply", action="store_true", help="真正执行；默认只列出")
     args = parser.parse_args(argv)
+
+    if args.prune_logs:
+        items = prune_logs(
+            max_days=args.log_days,
+            max_mb=args.log_max_mb,
+            keep_release=args.keep_release,
+        )
+        total = sum(path_size(item) for item in items)
+        for item in items:
+            print(f"{human(path_size(item)):>7}  {item.relative_to(ROOT)}")
+        print(f"{len(items)} 项，合计 {human(total)}")
+        if not args.apply:
+            print("干跑：确认后加 --apply 执行删除")
+            return 0
+        removed = apply(items)
+        print(f"已清理 logs/ 产物 {human(removed)}")
+        return 0
 
     if args.archive_logs:
         items = plan_logs(keep_release=args.keep_release)

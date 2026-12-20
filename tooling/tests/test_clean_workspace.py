@@ -277,5 +277,91 @@ class PayloadTests(unittest.TestCase):
             self.assertTrue((payload / "runtime" / "target.txt").is_file())
 
 
+class LogPruneTests(unittest.TestCase):
+    def test_prunes_stale_and_oversized_entries_while_keeping_protected(self):
+        with tempfile.TemporaryDirectory() as folder:
+            logs = Path(folder) / "logs"
+            (logs / "release-archive").mkdir(parents=True)
+            now = 2_000_000_000
+            old_ts = now - 20 * 24 * 60 * 60
+            recent_ts = now - 2 * 24 * 60 * 60
+
+            # Protected entries even when old.
+            for name in ("tests.json", "ci-tests.json"):
+                p = logs / name
+                p.write_text("{}", encoding="utf-8")
+                os.utime(p, (old_ts, old_ts))
+            newest_rel = logs / "release-v0.2.0"
+            newest_rel.mkdir()
+            (newest_rel / "notes.md").write_text("ok", encoding="utf-8")
+            os.utime(newest_rel / "notes.md", (old_ts, old_ts))
+            os.utime(newest_rel, (old_ts, old_ts))
+
+            # Old non-protected directory -> pruned by age.
+            old_dir = logs / "old-experiment"
+            old_dir.mkdir()
+            (old_dir / "a.log").write_text("x", encoding="utf-8")
+            os.utime(old_dir / "a.log", (old_ts, old_ts))
+            os.utime(old_dir, (old_ts, old_ts))
+
+            # Recent but oversized directory -> pruned by size (>= 1 MiB).
+            big_dir = logs / "gpui-target"
+            big_dir.mkdir()
+            (big_dir / "blob.bin").write_bytes(b"0" * (1024 * 1024 + 16))
+            os.utime(big_dir / "blob.bin", (recent_ts, recent_ts))
+            os.utime(big_dir, (recent_ts, recent_ts))
+
+            # Recent small file -> kept.
+            recent_log = logs / "recent.log"
+            recent_log.write_text("hi", encoding="utf-8")
+            os.utime(recent_log, (recent_ts, recent_ts))
+
+            # Archived old entry -> pruned, while release-archive dir survives.
+            archived_old = logs / "release-archive" / "old-app"
+            archived_old.mkdir()
+            (archived_old / "bin").write_text("x", encoding="utf-8")
+            os.utime(archived_old / "bin", (old_ts, old_ts))
+            os.utime(archived_old, (old_ts, old_ts))
+
+            # Symlink -> never pruned.
+            (logs / "link.log").symlink_to(recent_log)
+
+            selected = clean_workspace.prune_logs(
+                logs=logs, max_days=14, max_mb=1, keep_release=1, now=now,
+            )
+            self.assertEqual(
+                selected,
+                sorted([old_dir, big_dir, archived_old]),
+            )
+            clean_workspace.apply(selected)
+            self.assertTrue((logs / "tests.json").exists())
+            self.assertTrue((logs / "release-v0.2.0").exists())
+            self.assertTrue((logs / "release-archive").is_dir())
+            self.assertTrue(recent_log.exists())
+            self.assertFalse(old_dir.exists())
+            self.assertFalse(big_dir.exists())
+            self.assertFalse(archived_old.exists())
+
+    def test_zero_thresholds_disable_corresponding_rule(self):
+        with tempfile.TemporaryDirectory() as folder:
+            logs = Path(folder) / "logs"
+            logs.mkdir()
+            now = 2_000_000_000
+            old_ts = now - 30 * 24 * 60 * 60
+            p = logs / "old.log"
+            p.write_text("x", encoding="utf-8")
+            os.utime(p, (old_ts, old_ts))
+            self.assertEqual(
+                clean_workspace.prune_logs(logs=logs, max_days=0, max_mb=1, now=now),
+                [],
+            )
+
+    def test_negative_thresholds_rejected(self):
+        with self.assertRaisesRegex(ValueError, "不能为负数"):
+            clean_workspace.prune_logs(max_days=-1)
+        with self.assertRaisesRegex(ValueError, "不能为负数"):
+            clean_workspace.prune_logs(max_mb=-1)
+
+
 if __name__ == "__main__":
     unittest.main()
