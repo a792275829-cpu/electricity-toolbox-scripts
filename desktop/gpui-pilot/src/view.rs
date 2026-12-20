@@ -1,5 +1,4 @@
 use super::*;
-use gpui_kit::component::calendar::Calendar;
 use gpui_kit::component::input::Input;
 use jiff::{Span, civil::Date};
 use std::time::Instant;
@@ -10,14 +9,19 @@ pub struct Palette {
     pub sidebar: u32,
     pub subtle: u32,
     pub border: u32,
+    pub strong: u32,
+    pub border_subtle: u32,
+    pub hover: u32,
     pub muted: u32,
     pub text: u32,
     pub secondary: u32,
     pub accent: u32,
+    pub accent_hover: u32,
     pub selection: u32,
     on_accent: u32,
     pub danger: u32,
     pub success: u32,
+    pub warning: u32,
     shade: u32,
 }
 
@@ -34,14 +38,19 @@ impl Palette {
                 sidebar: 0x171d24,
                 subtle: 0x202832,
                 border: 0x2a3644,
+                strong: 0x46586b,
+                border_subtle: 0x222c37,
+                hover: 0x283340,
                 muted: 0x8498aa,
                 text: 0xe6eef5,
                 secondary: 0xb8c9d8,
                 accent: 0x68b0e8,
+                accent_hover: 0x8bc4f0,
                 selection: 0x1f3547,
                 on_accent: 0x0d2233,
                 danger: 0xfda29b,
                 success: 0x86efac,
+                warning: 0xfcd34d,
                 shade: 0x00000085,
             }
         } else {
@@ -50,14 +59,19 @@ impl Palette {
                 sidebar: 0xf1f4f8,
                 subtle: 0xf3f6f9,
                 border: 0xe1e7ee,
+                strong: 0xc4cfdb,
+                border_subtle: 0xedf1f6,
+                hover: 0xeaedf2,
                 muted: 0x6c7c8c,
                 text: 0x16202a,
                 secondary: 0x485868,
                 accent: 0x1d567e,
+                accent_hover: 0x164465,
                 selection: 0xe4eff8,
                 on_accent: 0xffffff,
                 danger: 0xb42318,
                 success: 0x166534,
+                warning: 0x92400e,
                 shade: 0x0f172a33,
             }
         }
@@ -79,6 +93,16 @@ pub fn button(
     disabled: bool,
 ) -> Stateful<Div> {
     let label = label.into();
+    control(id, label.clone(), p, primary, disabled).child(label)
+}
+
+fn control(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    p: Palette,
+    primary: bool,
+    disabled: bool,
+) -> Stateful<Div> {
     let primary = primary && !disabled;
     let color = if primary {
         p.on_accent
@@ -90,7 +114,7 @@ pub fn button(
     line()
         .id(id)
         .h(px(32.))
-        .px(px(12.))
+        .px(px(11.))
         .justify_center()
         .rounded(px(8.))
         .border_1()
@@ -103,9 +127,10 @@ pub fn button(
         }))
         .border_color(rgb(if primary { p.accent } else { p.border }))
         .text_color(rgb(color))
-        .text_size(px(12.5))
-        .aria_label(label.clone())
-        .child(label)
+        .font_weight(FontWeight::MEDIUM)
+        .line_height(px(16.))
+        .text_size(px(13.))
+        .aria_label(label)
         .when(!disabled, |button| {
             button
                 .cursor_pointer()
@@ -113,8 +138,44 @@ pub fn button(
                 .tab_stop(true)
                 .role(Role::Button)
                 .focus_visible(|style| style.border_color(rgb(p.accent)))
-                .hover(|style| style.bg(rgb(if primary { p.accent } else { p.selection })))
+                .hover(|style| style.bg(rgb(if primary { p.accent_hover } else { p.hover })))
         })
+}
+
+pub fn quiet(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    p: Palette,
+    disabled: bool,
+) -> Stateful<Div> {
+    button(id, label, p, false, disabled)
+        .border_color(rgba(0x00000000))
+        .bg(rgba(0x00000000))
+        .text_color(rgb(if disabled { p.muted } else { p.secondary }))
+        .when(!disabled, |control| {
+            control.hover(|style| style.bg(rgb(p.hover)))
+        })
+}
+
+pub(crate) fn icon(path: &str, color: u32) -> impl IntoElement {
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="black" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="{path}"/></svg>"#
+    );
+    gpui_kit::component::Icon::default()
+        .data(svg.as_bytes())
+        .size(px(14.))
+        .text_color(rgb(color))
+}
+
+fn shortcut(label: &'static str, color: u32, background: u32) -> Div {
+    div()
+        .px_1()
+        .rounded(px(4.))
+        .text_size(px(10.5))
+        .line_height(px(15.))
+        .bg(rgba(background))
+        .text_color(rgb(color))
+        .child(label)
 }
 
 pub fn overlay(p: Palette) -> Stateful<Div> {
@@ -167,6 +228,9 @@ pub fn interaction_receipt(window: &Window, action: &'static str, start: Instant
 
 impl Pilot {
     pub fn open_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.notes = false;
+        self.status = false;
+        self.date_picker = None;
         self.commands = true;
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -229,13 +293,30 @@ impl Pilot {
                                     .bg(rgb(p.accent)),
                             )
                     })
-                    .child(div().truncate().child(text(&tool["name"]).to_owned()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .child(text(&tool["name"]).to_owned()),
+                    )
+                    .when_some(self.task_for(&id), |item, task| {
+                        item.child(div().size(px(6.5)).rounded_full().bg(rgb(
+                            match text(&task["state"]) {
+                                "failed" => p.danger,
+                                "succeeded" => 0x22c55e,
+                                _ if active(task) => p.accent,
+                                _ => p.muted,
+                            },
+                        )))
+                    })
                     .when(self.available(&id), |item| {
                         item.cursor_pointer()
                             .role(Role::Button)
                             .focusable()
                             .tab_stop(true)
-                            .hover(|item| item.bg(rgb(p.selection)))
+                            .hover(|item| {
+                                item.bg(rgb(if selected { p.selection } else { p.hover }))
+                            })
                             .on_click(cx.listener(move |view, _, window, cx| {
                                 if view.current == id && !view.commands {
                                     return;
@@ -261,7 +342,12 @@ impl Pilot {
                     .justify_end()
                     .pr(px(10.))
                     .child(
-                        button("commands", "⌕  搜索  ⌘K", p, false, !self.ready)
+                        control("commands", "搜索".into(), p, false, !self.ready)
+                            .gap(px(5.))
+                            .text_color(rgb(p.muted))
+                            .child(icon("M11 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Zm-1 3 4 4", p.muted))
+                            .child("搜索")
+                            .child(shortcut("⌘K", p.muted, 0x00000000))
                             .h(px(24.))
                             .px_2()
                             .text_size(px(11.5))
@@ -273,48 +359,20 @@ impl Pilot {
                     ),
             )
             .child(navigation)
-            .child(
-                line()
-                    .id("sample-status")
-                    .h(px(48.))
-                    .px(px(18.))
-                    .text_size(px(11.5))
-                    .gap_2()
-                    .cursor_pointer()
-                    .child(div().size(px(7.)).rounded_full().bg(rgb(0x22c55e)))
-                    .child(if self.offline {
-                        "离线样例"
-                    } else {
-                        "清能账号 · 运行状态"
-                    })
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .text_color(rgb(p.muted))
-                            .child(format!("v{}", text(&self.boot["version"]))),
-                    )
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        if view.status {
-                            view.status = false;
-                            cx.notify();
-                        } else {
-                            view.open_system(window, cx);
-                        }
-                    })),
-            )
+            .child(self.status_trigger(p, cx))
     }
 
     fn header(&self, padding: Pixels, p: Palette, cx: &Context<Self>) -> impl IntoElement {
         let tool = rows(&self.boot["catalog"])
             .iter()
             .find(|tool| tool["id"] == self.current);
-        column()
+        let title = column()
+            .min_w_0()
+            .flex_1()
             .px(padding)
             .pt(px(16.))
             .pb(px(13.))
             .gap(px(2.))
-            .border_b_1()
-            .border_color(rgb(p.subtle))
             .child(
                 line()
                     .gap_2()
@@ -322,13 +380,20 @@ impl Pilot {
                     .text_size(px(18.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(
-                        tool.map(|tool| text(&tool["name"]))
-                            .unwrap_or("正在启动电力工具箱…")
-                            .to_owned(),
+                        tool.map(|tool| {
+                            if self.current == "wps-writer" {
+                                "WPS 写入工具"
+                            } else {
+                                text(&tool["name"])
+                            }
+                        })
+                        .unwrap_or("正在启动电力工具箱…")
+                        .to_owned(),
                     )
                     .when(tool.is_some(), |header| {
                         header.child(
                             button("help", "?", p, false, false)
+                                .aria_label("查看口径说明")
                                 .size(px(18.))
                                 .px_0()
                                 .rounded_full()
@@ -341,27 +406,56 @@ impl Pilot {
                         )
                     }),
             )
-            .when_some(tool, |header, tool| {
-                header.child(
-                    div()
-                        .line_height(px(19.5))
-                        .text_color(rgb(p.muted))
-                        .child(text(&tool["description"]).to_owned()),
-                )
+            .when_some(
+                tool.filter(|_| self.current != "wps-writer"),
+                |header, tool| {
+                    header.child(
+                        div()
+                            .line_height(px(19.))
+                            .truncate()
+                            .text_color(rgb(p.muted))
+                            .child(text(&tool["description"]).to_owned()),
+                    )
+                },
+            );
+        line()
+            .border_b_1()
+            .border_color(rgb(p.border_subtle))
+            .child(title)
+            .when(self.current == "wps-writer", |header| {
+                header.child(div().pr(padding).child(self.wps_connection(p, cx)))
+            })
+            .when(self.current == "guangdong-price", |header| {
+                header.child(div().pr(padding).child(self.forecast_switch(p, cx)))
             })
     }
 
-    fn label_row(label: &'static str, narrow: bool, p: Palette, body: impl IntoElement) -> Div {
+    pub(crate) fn label_row(label: &str, narrow: bool, p: Palette, body: impl IntoElement) -> Div {
+        Self::label_row_width(label, narrow, p, 84., body)
+    }
+
+    pub(crate) fn label_row_width(
+        label: &str,
+        narrow: bool,
+        p: Palette,
+        width: f32,
+        body: impl IntoElement,
+    ) -> Div {
         let label = div()
-            .w(px(84.))
+            .w(px(width))
             .flex_shrink_0()
             .text_size(px(12.5))
             .text_color(rgb(p.secondary))
-            .child(label);
+            .child(label.to_owned());
         if narrow {
             column().gap(px(10.)).child(label).child(body)
         } else {
-            line().min_h(px(36.)).gap(px(10.)).child(label).child(body)
+            line()
+                .w_full()
+                .min_h(px(36.))
+                .gap(px(10.))
+                .child(label)
+                .child(div().flex_1().min_w_0().child(body))
         }
     }
 
@@ -369,54 +463,13 @@ impl Pilot {
         let disabled = self.busy() || self.backend.is_disconnected();
         let form = column().max_w(px(720.)).gap(px(10.));
         if self.current == ONLINE {
-            let mut controls = line().gap_2();
-            for (index, label) in ["开始日期", "结束日期"].iter().enumerate() {
-                if index > 0 {
-                    controls = controls.child("至");
-                }
-                controls = controls.child(
-                    line()
-                        .w(px(126.))
-                        .h(px(32.))
-                        .bg(rgb(p.subtle))
-                        .border_1()
-                        .border_color(rgb(p.border))
-                        .rounded(px(8.))
-                        .child(
-                            div().flex_1().min_w_0().child(
-                                Input::new(&self.dates[index])
-                                    .appearance(false)
-                                    .aria_label(*label)
-                                    .disabled(disabled),
-                            ),
-                        )
-                        .child(
-                            button(("calendar", index), "▦", p, false, disabled)
-                                .size(px(22.))
-                                .px_0()
-                                .border_0()
-                                .bg(rgb(p.subtle))
-                                .text_color(rgb(p.muted))
-                                .aria_label("打开双月日历")
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    if disabled {
-                                        return;
-                                    }
-                                    let date: Result<Date, _> =
-                                        view.dates[index].read(cx).value().parse();
-                                    if let Ok(date) = date {
-                                        view.calendar.update(cx, |calendar, cx| {
-                                            calendar.set_date(date, window, cx)
-                                        });
-                                    }
-                                    view.calendar_date = Some(index);
-                                    cx.notify();
-                                })),
-                        ),
-                );
-            }
             return form
-                .child(Self::label_row("导出日期", narrow, p, controls))
+                .child(Self::label_row(
+                    "导出日期",
+                    narrow,
+                    p,
+                    self.dates_row("导出日期", &self.dates, false, p, cx),
+                ))
                 .child(
                     div()
                         .pl(px(if narrow { 0. } else { 94. }))
@@ -425,11 +478,8 @@ impl Pilot {
                         .child("点击日期框弹出双月日历，或直接输入 YYYY-MM-DD。"),
                 );
         }
-        if self.current == "wps-writer" {
-            return form.child(self.render_wps(p, cx));
-        }
         if self.current != REPORT {
-            return form.child(self.tool_form(p, cx));
+            return form.child(self.tool_form(narrow, p, cx));
         }
         let mut form = form
             .child(
@@ -553,7 +603,9 @@ impl Pilot {
     }
 
     fn dock(&self, padding: Pixels, p: Palette, cx: &Context<Self>) -> impl IntoElement {
-        let task = self.recent();
+        let task = self
+            .recent()
+            .filter(|task| !self.submitting || active(task));
         let disabled = self.busy() || self.backend.is_disconnected();
         let mut dock = column()
             .border_t_1()
@@ -561,7 +613,19 @@ impl Pilot {
             .flex_shrink_0();
         if let Some(task) = task {
             let id = text(&task["id"]).to_owned();
-            let state = task_label(text(&task["state"]));
+            let is_active = active(task);
+            let state = match text(&task["state"]) {
+                "succeeded" => "已完成",
+                "cancelled" => "已取消",
+                state => task_label(state),
+            };
+            let percent = task["progress"]
+                .as_f64()
+                .map(|value| (value.clamp(0., 1.) * 100.).round());
+            let live_state = percent.filter(|_| is_active).map_or_else(
+                || state.to_owned(),
+                |value| format!("{state} · {value:.0}%"),
+            );
             let output = self.logs.get(&id);
             let tail = if active(task) {
                 output
@@ -571,116 +635,9 @@ impl Pilot {
             } else {
                 text(&task["result"]["message"]).to_owned()
             };
-            if self.logs_open {
-                let query = self.log_search.read(cx).value().to_lowercase();
-                let all_log = output.map(|lines| lines.join("\n")).unwrap_or_default();
-                let copy_log = all_log.clone();
-                let problem = text(&task["error"]).to_owned();
-                dock = dock.child(
-                    column()
-                        .px(padding)
-                        .pt_2()
-                        .pb(px(10.))
-                        .gap(px(6.))
-                        .border_b_1()
-                        .border_color(rgb(p.border))
-                        .bg(rgb(p.subtle))
-                        .child(
-                            line()
-                                .gap_2()
-                                .child(div().font_weight(FontWeight::SEMIBOLD).child("运行日志"))
-                                .child(
-                                    line()
-                                        .h(px(24.))
-                                        .w(px(164.))
-                                        .rounded(px(6.))
-                                        .bg(rgb(p.surface))
-                                        .border_1()
-                                        .border_color(rgb(p.border))
-                                        .child(
-                                            Input::new(&self.log_search)
-                                                .appearance(false)
-                                                .aria_label("查找日志"),
-                                        ),
-                                )
-                                .child(div().flex_1())
-                                .child(
-                                    button("copy-log", "复制全部", p, false, false)
-                                        .h(px(24.))
-                                        .border_0()
-                                        .bg(rgb(p.subtle))
-                                        .on_click(move |_, _, cx| {
-                                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                                copy_log.clone(),
-                                            ))
-                                        }),
-                                )
-                                .when(!problem.is_empty(), |row| {
-                                    row.child(
-                                        button("copy-error", "复制错误", p, false, false)
-                                            .h(px(24.))
-                                            .on_click(move |_, _, cx| {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                                    problem.clone(),
-                                                ))
-                                            }),
-                                    )
-                                })
-                                .child(
-                                    button("save-log", "导出日志", p, false, false)
-                                        .h(px(24.))
-                                        .on_click(cx.listener(move |view, _, window, cx| {
-                                            view.call(
-                                                "ui.logs.save",
-                                                json!({"tool_id": view.current, "text": all_log}),
-                                                window,
-                                                cx,
-                                                |view, result, _, _| match result {
-                                                    Ok(path) => view.open_path(text(&path)),
-                                                    Err(error) => view.error = error,
-                                                },
-                                            );
-                                        })),
-                                )
-                                .child(
-                                    button("close-log", "×", p, false, false)
-                                        .h(px(24.))
-                                        .border_0()
-                                        .bg(rgb(p.subtle))
-                                        .on_click(cx.listener(|view, _, _, cx| {
-                                            view.logs_open = false;
-                                            cx.notify();
-                                        })),
-                                ),
-                        )
-                        .child(
-                            column()
-                                .id("execution-log")
-                                .track_scroll(&self.log_scroll)
-                                .h(px(210.))
-                                .px(px(10.))
-                                .py_2()
-                                .overflow_y_scroll()
-                                .text_size(px(11.5))
-                                .font_family("Menlo")
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(rgb(p.border))
-                                .bg(rgb(p.surface))
-                                .on_scroll(|_, window, _| {
-                                    interaction_receipt(window, "scroll", Instant::now())
-                                })
-                                .children(
-                                    output
-                                        .into_iter()
-                                        .flatten()
-                                        .filter(|line| {
-                                            query.is_empty() || line.to_lowercase().contains(&query)
-                                        })
-                                        .map(|line| div().flex_shrink_0().child(line.clone())),
-                                ),
-                        ),
-                );
+            let has_log = active(task) || output.is_some_and(|lines| !lines.is_empty());
+            if self.logs_open && has_log {
+                dock = dock.child(self.log_drawer(task, output, padding, p, cx));
             }
             let succeeded = task["state"] == "succeeded";
             let failed = task["state"] == "failed";
@@ -689,53 +646,184 @@ impl Pilot {
             } else {
                 tail
             };
-            if active(task)
-                && let Some(progress) = task["progress"].as_f64()
-            {
-                dock = dock.child(
-                    div().h(px(3.)).bg(rgb(p.subtle)).child(
+            if is_active {
+                let fill = percent
+                    .map(|value| {
                         div()
                             .h_full()
-                            .w(relative(progress.clamp(0., 1.) as f32))
-                            .bg(rgb(p.accent)),
-                    ),
+                            .w(relative(value as f32 / 100.))
+                            .bg(rgb(p.accent))
+                            .into_any_element()
+                    })
+                    .unwrap_or_else(|| {
+                        div()
+                            .h_full()
+                            .w(relative(0.35))
+                            .bg(rgb(p.accent))
+                            .with_animation(
+                                "indeterminate-progress",
+                                Animation::new(std::time::Duration::from_millis(1400)).repeat(),
+                                |bar, delta| bar.ml(relative(-0.35 + delta * 1.35)),
+                            )
+                            .into_any_element()
+                    });
+                dock = dock.child(
+                    div()
+                        .h(px(2.5))
+                        .bg(rgb(p.border_subtle))
+                        .overflow_hidden()
+                        .child(fill),
+                );
+                return dock.child(
+                    line()
+                        .px(padding)
+                        .gap_2()
+                        .h(px(49.5))
+                        .child(
+                            line()
+                                .id("live-log")
+                                .h(px(34.))
+                                .flex_1()
+                                .min_w_0()
+                                .gap_2()
+                                .px(px(10.))
+                                .rounded(px(8.))
+                                .cursor_pointer()
+                                .role(Role::Button)
+                                .focusable()
+                                .tab_stop(true)
+                                .aria_label(format!("{live_state} · 查看日志"))
+                                .aria_expanded(self.logs_open)
+                                .hover(|row| row.bg(rgb(p.subtle)))
+                                .child(div().size(px(6.5)).rounded_full().bg(rgb(p.accent)))
+                                .child(div().font_weight(FontWeight::SEMIBOLD).child(live_state))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(p.muted))
+                                        .child(if message.is_empty() {
+                                            "暂无运行日志".to_owned()
+                                        } else {
+                                            message
+                                        }),
+                                )
+                                .child(icon("m4 6 4 4 4-4", p.muted))
+                                .on_click(
+                                    cx.listener(|view, _, window, cx| view.toggle_log(window, cx)),
+                                ),
+                        )
+                        .child(
+                            button(
+                                "cancel-task",
+                                "取消任务",
+                                p,
+                                false,
+                                task["cancellable"] != true || task["state"] == "cancelling",
+                            )
+                            .text_color(rgb(p.danger))
+                            .on_click(cx.listener(
+                                move |view, _, window, cx| {
+                                    view.call(
+                                        "cancel",
+                                        json!({"task_id":id}),
+                                        window,
+                                        cx,
+                                        |view, result, _, _| {
+                                            if let Err(error) = result {
+                                                view.error = error;
+                                            }
+                                        },
+                                    );
+                                },
+                            )),
+                        ),
                 );
             }
             let mut strip = line()
                 .px(padding)
                 .gap_2()
                 .min_h(px(40.))
-                .bg(rgb(p.subtle))
-                .border_b_1()
-                .border_color(rgb(p.border))
-                .text_size(px(11.5))
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(if succeeded {
-                            p.success
-                        } else if failed {
-                            p.danger
+                .flex_wrap()
+                .map(|strip| {
+                    strip.bg(rgb(if failed {
+                        if p.surface == 0xffffff {
+                            0xfef3f2
                         } else {
-                            p.text
-                        }))
-                        .child(state),
-                )
+                            0x3b1d20
+                        }
+                    } else if p.surface == 0xffffff {
+                        0xf7f9fb
+                    } else {
+                        0x1e2630
+                    }))
+                })
+                .border_b_1()
+                .border_color(rgb(p.border_subtle))
+                .text_size(px(11.5))
+                .when(!failed, |strip| {
+                    strip.child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(if succeeded {
+                                p.success
+                            } else if failed {
+                                p.danger
+                            } else {
+                                p.text
+                            }))
+                            .child(state),
+                    )
+                })
                 .child(
                     div()
-                        .max_w(px(340.))
+                        .when(failed, |label| label.min_w_0().flex_1())
+                        .when(!failed, |label| label.max_w(px(340.)))
                         .truncate()
                         .text_color(rgb(if failed { p.danger } else { p.muted }))
                         .child(message),
                 );
+            let result_outputs = rows(&task["result"]["outputs"]);
+            if !text(&task["result"]["thumbnail"]).is_empty() {
+                if let Some(path) = result_outputs.first().and_then(Value::as_str) {
+                    let path = PathBuf::from(path);
+                    strip = strip.child(
+                        line()
+                            .id("wind-thumbnail")
+                            .role(Role::Button)
+                            .focusable()
+                            .tab_stop(true)
+                            .aria_label("放大风力预测截图")
+                            .cursor_pointer()
+                            .child(
+                                img(path.clone())
+                                    .w(px(80.))
+                                    .h(px(40.))
+                                    .object_fit(ObjectFit::Contain),
+                            )
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.wind_preview = Some(path.clone());
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
+            let mut seen = std::collections::HashSet::new();
             for (index, output) in rows(&task["result"]["outputs"]).iter().enumerate() {
                 let path = text(output).to_owned();
+                if path.is_empty() || !seen.insert(path.clone()) {
+                    continue;
+                }
                 let name = PathBuf::from(&path)
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 strip = strip.child(
-                    button(("output", index), format!("▱  {name}"), p, false, false)
+                    control(("output", index), name.clone().into(), p, false, false)
+                        .gap_2()
+                        .child(icon("M4 2h5l3 3v9H4Zm5 0v4h3", p.success))
+                        .child(div().truncate().child(name))
                         .h(px(26.))
                         .rounded(px(6.))
                         .text_size(px(11.5))
@@ -756,74 +844,88 @@ impl Pilot {
                         })),
                 );
             }
+            let missing = rows(&task["result"]["missing"]);
+            if !missing.is_empty() {
+                strip = strip.child(div().text_color(rgb(p.warning)).child(format!(
+                    "缺少场站：{}",
+                    missing.iter().map(text).collect::<Vec<_>>().join("、")
+                )));
+            }
+            let manual_login = failed
+                && task["error_detail"]["login_kind"] == "verification"
+                && rows(&self.tool()["actions"])
+                    .iter()
+                    .any(|action| action["id"] == "login");
             dock = dock.child(
                 strip
                     .child(div().flex_1())
-                    .child(
-                        button(
-                            "toggle-log",
-                            if self.logs_open {
-                                "›_  收起日志"
-                            } else {
-                                "›_  日志"
-                            },
-                            p,
-                            false,
-                            false,
-                        )
-                        .h(px(26.))
-                        .border_0()
-                        .bg(rgb(p.subtle))
-                        .text_size(px(11.5))
-                        .on_click(cx.listener(|view, _, window, cx| {
-                            view.logs_open = !view.logs_open;
-                            if view.logs_open {
-                                let scroll = view.log_scroll.clone();
-                                window.on_next_frame(move |window, _| {
-                                    window.on_next_frame(move |window, _| {
-                                        scroll.scroll_to_bottom();
-                                        window.refresh();
-                                    });
-                                });
-                            }
-                            cx.notify();
-                        })),
-                    )
-                    .when(
-                        failed && !(self.current == "wps-writer" && task["action"] == "run"),
-                        |bar| {
-                            let id = text(&task["id"]).to_owned();
-                            bar.child(button("retry-task", "重试", p, false, disabled).on_click(
-                                cx.listener(move |view, _, window, cx| {
-                                    if !disabled {
-                                        view.retry_task(id.clone(), window, cx);
-                                    }
-                                }),
-                            ))
-                        },
-                    )
-                    .when(active(task) && task["cancellable"] == true, |bar| {
+                    .when(manual_login, |bar| {
                         bar.child(
-                            button("cancel-task", "取消", p, false, false)
+                            button(
+                                "manual-task-login",
+                                "打开浏览器人工登录",
+                                p,
+                                false,
+                                disabled,
+                            )
+                            .h(px(26.))
+                            .on_click(cx.listener(
+                                move |view, _, window, cx| {
+                                    if !disabled {
+                                        view.start_action("login", window, cx);
+                                    }
+                                },
+                            )),
+                        )
+                    })
+                    .when(failed && has_log, |bar| {
+                        let errors = problem_lines(output);
+                        bar.child(
+                            quiet("copy-task-error", "复制错误", p, false)
                                 .h(px(26.))
-                                .on_click(cx.listener(move |view, _, window, cx| {
-                                    view.call(
-                                        "cancel",
-                                        json!({"task_id":id}),
-                                        window,
-                                        cx,
-                                        |view, result, _, _| {
-                                            if let Err(error) = result {
-                                                view.error = error;
-                                            }
-                                        },
-                                    );
+                                .on_click(cx.listener(move |view, _, _, cx| {
+                                    view.copy_error_lines(&errors, cx)
                                 })),
+                        )
+                    })
+                    .when(has_log, |bar| {
+                        let label = if self.logs_open {
+                            "收起日志"
+                        } else if failed {
+                            "查看日志"
+                        } else {
+                            "日志"
+                        };
+                        bar.child(
+                            control("toggle-log", label.into(), p, false, false)
+                                .gap(px(5.))
+                                .aria_expanded(self.logs_open)
+                                .child(icon("m2 4 4 4-4 4m6 0h6", p.secondary))
+                                .child(label)
+                                .h(px(26.))
+                                .border_0()
+                                .bg(rgba(0x00000000))
+                                .text_size(px(11.5))
+                                .on_click(
+                                    cx.listener(|view, _, window, cx| view.toggle_log(window, cx)),
+                                ),
                         )
                     }),
             );
         }
-        let mut actions = line().min_h(px(52.)).flex_wrap().px(padding).gap_2();
+        if self.busy() {
+            if task.is_none() && self.submitting {
+                dock = dock.child(line().h(px(52.)).px(padding).child("正在准备…"));
+            }
+            return dock;
+        }
+        let mut actions = line().min_h(px(52.)).flex_wrap().px(padding).py_2().gap_2();
+        if self.current == "wps-writer" {
+            return dock.child(actions.child(self.wps_dock(p, cx)));
+        }
+        if let Some(capsule) = self.settings_capsule(p, cx) {
+            actions = actions.child(capsule);
+        }
         if self.current == REPORT {
             actions = actions.child(
                 button(
@@ -847,9 +949,15 @@ impl Pilot {
         if !matches!(
             self.current.as_str(),
             "wps-writer" | "group-upload" | "private-batch-upload"
-        ) {
+        ) && self.current != "market-table"
+        {
             actions = actions.child(
-                button("open-output", "↗  打开输出目录", p, false, false)
+                control("open-output", self.output_label().into(), p, false, false)
+                    .border_0()
+                    .bg(rgba(0x00000000))
+                    .gap(px(5.))
+                    .child(icon("M8 3h5v5m0-5L7 9m5 1v3H3V4h3", p.secondary))
+                    .child(self.output_label())
                     .on_click(cx.listener(|view, _, window, cx| view.output_dir(window, cx))),
             );
         }
@@ -859,13 +967,22 @@ impl Pilot {
             .filter(|action| action["id"] != primary)
         {
             let id = text(&action["id"]).to_owned();
-            if (self.offline && id == "login") || id == "inspect" {
+            if (id == "login" && self.current != "wps-writer")
+                || id == "inspect"
+                || (id == "preview"
+                    && self.current == "summary-upload"
+                    && self.forms.value(&self.current, "mode", cx) == "summary")
+            {
                 continue;
             }
             actions = actions.child(
                 button(
                     SharedString::from(id.clone()),
-                    text(&action["label"]).to_owned(),
+                    if self.current == "guangdong-price" && id == "update" {
+                        "先补齐总表".to_owned()
+                    } else {
+                        text(&action["label"]).to_owned()
+                    },
                     p,
                     false,
                     disabled,
@@ -881,114 +998,450 @@ impl Pilot {
             .iter()
             .find(|action| action["id"] == primary)
         {
+            let label = self.run_label(text(&action["label"]), cx);
             actions = actions.child(
-                button(
-                    "start-task",
-                    format!("▷  {}  ⌘↩", text(&action["label"])),
-                    p,
-                    true,
-                    disabled,
-                )
-                .on_click(cx.listener(|view, _, window, cx| view.submit(window, cx))),
+                control("start-task", label.clone().into(), p, true, disabled)
+                    .gap(px(5.))
+                    .child(icon(
+                        "m5 3 8 5-8 5Z",
+                        if disabled { p.muted } else { p.on_accent },
+                    ))
+                    .child(label)
+                    .child(shortcut(
+                        "⌘↩",
+                        if disabled { p.muted } else { p.on_accent },
+                        0xffffff29,
+                    ))
+                    .on_click(cx.listener(|view, _, window, cx| view.submit(window, cx))),
             );
         }
         dock.child(actions)
     }
 
-    fn dialog(&self, p: Palette, cx: &Context<Self>) -> impl IntoElement {
-        let (title, message) = if self.notes {
-            let tool = rows(&self.boot["catalog"])
-                .iter()
-                .find(|tool| tool["id"] == self.current);
-            (
-                "口径说明",
-                tool.map(|tool| text(&tool["notes"]))
-                    .unwrap_or("")
-                    .to_owned(),
-            )
-        } else if self.commands {
-            ("查找工具或操作", String::new())
-        } else {
-            (
-                "离线样例",
-                format!(
-                    "v{} · {} 个后台任务",
-                    text(&self.boot["version"]),
-                    rows(&self.tasks).iter().filter(|task| active(task)).count()
-                ),
-            )
-        };
-        let query = self.search.read(cx).value();
-        overlay(p).child(
-            column()
-                .w(px(540.))
-                .p_5()
-                .gap_3()
-                .rounded(px(11.))
-                .shadow_lg()
-                .bg(rgb(p.surface))
-                .child(
-                    line()
-                        .justify_between()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                        .child(
-                            button("dismiss", "关闭", p, false, false).on_click(cx.listener(
-                                |view, _, _, cx| {
-                                    view.commands = false;
-                                    view.notes = false;
-                                    view.status = false;
-                                    cx.notify();
-                                },
-                            )),
-                        ),
-                )
-                .when(!message.is_empty(), |panel| panel.child(message))
-                .when(self.commands, |panel| {
-                    panel
-                        .child(Input::new(&self.search).aria_label("查找工具或操作"))
-                        .child(
-                            column()
-                                .id("quick-tools")
-                                .max_h(px(420.))
-                                .overflow_y_scroll()
-                                .gap_1()
-                                .children(
-                                    rows(&self.boot["catalog"])
-                                        .iter()
-                                        .filter(|tool| {
-                                            self.available(text(&tool["id"]))
-                                                && text(&tool["name"]).contains(query.as_ref())
-                                        })
-                                        .map(|tool| {
-                                            let id = text(&tool["id"]).to_owned();
-                                            button(
-                                                SharedString::from(id.clone()),
-                                                text(&tool["name"]).to_owned(),
-                                                p,
-                                                false,
-                                                false,
-                                            )
-                                            .on_click(
-                                                cx.listener(move |view, _, window, cx| {
-                                                    view.navigate(&id, window, cx)
-                                                }),
-                                            )
-                                        }),
-                                ),
+    pub(crate) fn log_drawer(
+        &self,
+        task: &Value,
+        output: Option<&Vec<String>>,
+        padding: Pixels,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        let query = self.log_search.read(cx).value();
+        let started = text(&task["started_at"]);
+        let mut header = format!(
+            "模块：{}  版本：{}",
+            text(&self.tool()["name"]),
+            text(&self.boot["version"])
+        );
+        if !started.is_empty() {
+            header.push_str(&format!("  最近任务开始时间：{started}"));
+        }
+        let data = output.map(|lines| lines.join("\n")).unwrap_or_default();
+        let all = format!("{header}\n{data}");
+        let copy = all.clone();
+        let errors = problem_lines(output);
+        let matches: Vec<_> = all
+            .lines()
+            .filter(|line| query.is_empty() || line.contains(query.as_ref()))
+            .map(str::to_owned)
+            .collect();
+        column()
+            .px(padding)
+            .pt_2()
+            .pb(px(10.))
+            .gap(px(6.))
+            .border_b_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.subtle))
+            .child(
+                line()
+                    .gap_2()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(12.))
+                            .child("运行日志"),
+                    )
+                    .child(
+                        line()
+                            .h(px(24.))
+                            .w(px(164.))
+                            .rounded(px(6.))
+                            .bg(rgb(p.surface))
+                            .border_1()
+                            .border_color(rgb(p.border))
+                            .child(
+                                Input::new(&self.log_search)
+                                    .appearance(false)
+                                    .aria_label("查找日志"),
+                            ),
+                    )
+                    .when(!query.is_empty(), |bar| {
+                        bar.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(rgb(p.muted))
+                                .child(format!("匹配 {} 行", matches.len())),
                         )
-                }),
-        )
+                    })
+                    .when(!self.log_notice.is_empty(), |bar| {
+                        bar.child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(rgb(p.muted))
+                                .child(self.log_notice.clone()),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .child(
+                        quiet("copy-error", "复制错误", p, false)
+                            .h(px(24.))
+                            .text_size(px(11.5))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                view.copy_error_lines(&errors, cx)
+                            })),
+                    )
+                    .child(
+                        quiet("copy-log", "复制全部", p, false)
+                            .h(px(24.))
+                            .text_size(px(11.5))
+                            .on_click(cx.listener(move |view, _, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                                view.log_notice = "日志已复制".into();
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        quiet("save-log", "导出", p, false)
+                            .h(px(24.))
+                            .text_size(px(11.5))
+                            .on_click(cx.listener(move |view, _, window, cx| {
+                                view.call(
+                                    "ui.logs.save",
+                                    json!({"tool_id": view.current, "text": all}),
+                                    window,
+                                    cx,
+                                    |view, result, window, cx| match result {
+                                        Ok(path) => {
+                                            let _ = window.prompt(
+                                                PromptLevel::Info,
+                                                "保存日志",
+                                                Some(&format!("已保存：{}", text(&path))),
+                                                &["确定"],
+                                                cx,
+                                            );
+                                        }
+                                        Err(error) => view.error = error,
+                                    },
+                                );
+                            })),
+                    )
+                    .child(
+                        quiet("close-log", "×", p, false)
+                            .aria_label("收起日志")
+                            .px_1()
+                            .h(px(24.))
+                            .on_click(
+                                cx.listener(|view, _, window, cx| view.toggle_log(window, cx)),
+                            ),
+                    ),
+            )
+            .child(
+                column()
+                    .id("execution-log")
+                    .track_scroll(&self.log_scroll)
+                    .h(px(210.))
+                    .px(px(10.))
+                    .py_2()
+                    .overflow_y_scroll()
+                    .text_size(px(11.5))
+                    .font_family("Menlo")
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(rgb(p.border))
+                    .bg(rgb(p.surface))
+                    .on_scroll(|_, window, _| interaction_receipt(window, "scroll", Instant::now()))
+                    .when(matches.is_empty(), |log| log.child("未找到匹配内容"))
+                    .when(query.is_empty() && data.is_empty(), |log| {
+                        log.child("暂无运行日志")
+                    })
+                    .when(!query.is_empty() || !data.is_empty(), |log| {
+                        log.children(
+                            matches
+                                .into_iter()
+                                .map(|item| div().flex_shrink_0().child(item)),
+                        )
+                    }),
+            )
     }
+
+    fn copy_error_lines(&mut self, errors: &[String], cx: &mut Context<Self>) {
+        self.log_notice = if errors.is_empty() {
+            "未发现错误行".into()
+        } else {
+            cx.write_to_clipboard(ClipboardItem::new_string(errors.join("\n")));
+            format!("已复制 {} 行", errors.len())
+        };
+        cx.notify();
+    }
+
+    fn toggle_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.logs_open = !self.logs_open;
+        if self.logs_open {
+            let scroll = self.log_scroll.clone();
+            window.on_next_frame(move |window, _| {
+                window.on_next_frame(move |window, _| {
+                    scroll.scroll_to_bottom();
+                    window.refresh();
+                });
+            });
+        }
+        cx.notify();
+    }
+
+    fn output_label(&self) -> &'static str {
+        match self.current.as_str() {
+            "spot-price" | "power-benefit" | "transaction-info" => "打开工作簿目录",
+            "section-analysis" => "打开结果目录",
+            "guangdong-price" => "打开预测目录",
+            _ => "打开输出目录",
+        }
+    }
+
+    fn run_label(&self, fallback: &str, cx: &App) -> String {
+        let value = |key| self.forms.value(&self.current, key, cx);
+        let mode = value("mode");
+        match (self.current.as_str(), text(&mode)) {
+            ("transaction-info" | "spot-price", _) => "抓取并更新",
+            ("summary-upload", "summary") => "开始汇总",
+            ("summary-upload", "upload") => "开始上传",
+            ("summary-upload", "both") => "汇总并上传",
+            ("daily-pdf-parser", "parse") => "开始解析",
+            ("daily-pdf-parser", "upload") => "上传已有文件",
+            ("daily-pdf-parser", "both") => "解析并上传",
+            ("report", _) => match (value("fetch_data") == true, value("generate_word") == true) {
+                (true, true) => "生成 Excel 和 Word",
+                (true, false) => "生成 Excel",
+                (false, true) => "生成 Word",
+                (false, false) => "选择输出后生成",
+            },
+            _ => fallback,
+        }
+        .to_owned()
+    }
+
+    fn forecast_switch(&self, p: Palette, cx: &Context<Self>) -> Div {
+        line()
+            .p(px(2.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(rgb(p.border))
+            .bg(rgb(p.subtle))
+            .children([(false, "1. 补齐数据总表"), (true, "2. 运行日前预测")].map(
+                |(predict, label)| {
+                    quiet(label, label, p, self.busy())
+                        .h(px(26.))
+                        .when(self.forecast_predict == predict, |button| {
+                            button.bg(rgb(p.surface)).font_weight(FontWeight::SEMIBOLD)
+                        })
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if !view.busy() {
+                                view.forecast_predict = predict;
+                                cx.notify();
+                            }
+                        }))
+                },
+            ))
+    }
+
+    fn command_entries(&self, cx: &App) -> Vec<(String, String)> {
+        let query = self.search.read(cx).value().trim().to_lowercase();
+        let mut commands = vec![
+            (
+                "update".to_owned(),
+                "检查更新".to_owned(),
+                "版本".to_owned(),
+            ),
+            (
+                "tasks".to_owned(),
+                "任务与状态".to_owned(),
+                "历史 日志 账号 诊断".to_owned(),
+            ),
+            (
+                "account".to_owned(),
+                "清能网站账号".to_owned(),
+                "登录 密码 凭据".to_owned(),
+            ),
+        ];
+        if !text(&self.tool()["description"]).is_empty() || !text(&self.tool()["notes"]).is_empty()
+        {
+            commands.push((
+                "notes".to_owned(),
+                format!("查看「{}」说明", text(&self.tool()["name"])),
+                "口径 规则 帮助".to_owned(),
+            ));
+        }
+        commands.extend(rows(&self.boot["catalog"]).iter().filter_map(|tool| {
+            let id = text(&tool["id"]);
+            self.available(id)
+                .then(|| (id.to_owned(), text(&tool["name"]).to_owned(), id.to_owned()))
+        }));
+        commands
+            .into_iter()
+            .filter(|(_, label, keywords)| {
+                format!("{label} {keywords}")
+                    .to_lowercase()
+                    .contains(&query)
+            })
+            .map(|(id, label, _)| (id, label))
+            .collect()
+    }
+
+    fn run_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.commands = false;
+        match id {
+            "update" => {
+                self.system.tab = system::SystemTab::Diagnostics;
+                self.open_system(window, cx);
+                if !self.offline {
+                    self.check_updates(window, cx);
+                }
+            }
+            "tasks" | "account" => {
+                self.system.tab = if id == "tasks" {
+                    system::SystemTab::Tasks
+                } else {
+                    system::SystemTab::Account
+                };
+                self.open_system(window, cx);
+            }
+            "notes" => self.notes = true,
+            tool => self.navigate(tool, window, cx),
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn command_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.commands || !matches!(key, "enter" | "down") {
+            return false;
+        }
+        if self.search.read(cx).focus_handle(cx).is_focused(window) {
+            if let Some((id, _)) = self.command_entries(cx).first() {
+                if key == "enter" {
+                    self.run_command(id, window, cx);
+                } else {
+                    self.command_first.focus(window, cx);
+                }
+            }
+            return true;
+        }
+        false
+    }
+
+    fn dialog(&self, p: Palette, cx: &Context<Self>) -> impl IntoElement {
+        let tool = self.tool();
+        let mut dialog = column()
+            .id("tool-dialog")
+            .role(Role::Dialog)
+            .w(px(540.))
+            .p_4()
+            .gap_3()
+            .rounded(px(11.))
+            .bg(rgb(p.surface))
+            .shadow_lg()
+            .child(
+                line()
+                    .justify_between()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(if self.notes {
+                                "口径说明"
+                            } else {
+                                "查找工具或操作"
+                            }),
+                    )
+                    .child(
+                        quiet("dismiss", "×", p, false)
+                            .aria_label("关闭")
+                            .w(px(28.))
+                            .px_0()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.commands = false;
+                                view.notes = false;
+                                cx.notify();
+                            })),
+                    ),
+            );
+        if self.notes {
+            for message in [text(&tool["description"]), text(&tool["notes"])] {
+                if !message.is_empty() {
+                    dialog = dialog.child(message.to_owned());
+                }
+            }
+        } else {
+            let entries = self.command_entries(cx);
+            dialog = dialog
+                .child(Input::new(&self.search).aria_label("搜索工具或操作"))
+                .when(entries.is_empty(), |dialog| {
+                    dialog.child(
+                        div()
+                            .text_color(rgb(p.muted))
+                            .child("没有匹配的工具或操作。"),
+                    )
+                })
+                .child(
+                    column()
+                        .id("quick-tools")
+                        .max_h(px(420.))
+                        .overflow_y_scroll()
+                        .children(entries.into_iter().enumerate().map(|(index, (id, label))| {
+                            quiet(SharedString::from(id.clone()), label, p, false)
+                                .justify_start()
+                                .w_full()
+                                .when(index == 0, |command| {
+                                    command.track_focus(&self.command_first)
+                                })
+                                .on_click(cx.listener(move |view, _, window, cx| {
+                                    view.run_command(&id, window, cx)
+                                }))
+                        })),
+                );
+        }
+        overlay(p).child(dialog.on_mouse_down_out(cx.listener(|view, _, _, cx| {
+            view.commands = false;
+            view.notes = false;
+            cx.notify();
+        })))
+    }
+}
+
+fn problem_lines(output: Option<&Vec<String>>) -> Vec<String> {
+    output
+        .into_iter()
+        .flatten()
+        .filter(|line| {
+            ["错误", "失败", "Error", "Exception", "Traceback"]
+                .iter()
+                .any(|needle| line.contains(needle))
+        })
+        .cloned()
+        .collect()
 }
 
 pub(crate) fn task_label(state: &str) -> &'static str {
     match state {
-        "queued" => "等待中",
+        "queued" | "created" => "等待",
         "running" => "运行中",
-        "cancelling" => "正在取消",
-        "succeeded" => "已完成",
+        "cancelling" => "取消中",
+        "succeeded" => "完成",
         "failed" => "失败",
-        "cancelled" => "已取消",
+        "cancelled" => "取消",
         _ => "",
     }
 }
@@ -1027,49 +1480,64 @@ impl Render for Pilot {
                                 .child(self.error.clone()),
                         )
                     })
-                    .child(
-                        column()
-                            .id("form")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .px(padding)
-                            .py(px(20.))
-                            .when(self.ready, |canvas| canvas.child(self.form(narrow, p, cx))),
-                    )
+                    .when(self.ready && self.current == "wps-writer", |page| {
+                        page.child(self.render_wps(
+                            window.viewport_size().width - px(if narrow { 196. } else { 224. })
+                                < px(860.),
+                            p,
+                            cx,
+                        ))
+                    })
+                    .when(self.current != "wps-writer", |page| {
+                        page.child(
+                            column()
+                                .id(SharedString::from(format!("form-{}", self.current)))
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_y_scroll()
+                                .px(padding)
+                                .py(px(20.))
+                                .when(self.ready, |canvas| canvas.child(self.form(narrow, p, cx))),
+                        )
+                    })
                     .when(self.ready, |page| page.child(self.dock(padding, p, cx))),
             )
             .when(self.commands || self.notes, |root| {
                 root.child(self.dialog(p, cx))
             })
             .when(self.status, |root| root.child(self.system_panel(p, cx)))
+            .when(self.system.record.is_some(), |root| {
+                root.child(self.task_record(p, cx))
+            })
+            .children(self.wps_overlay(p, cx))
+            .when_some(self.wind_preview.as_ref(), |root, path| {
+                root.child(
+                    overlay(p).child(
+                        column()
+                            .w(px(760.))
+                            .p_4()
+                            .gap_2()
+                            .rounded(px(11.))
+                            .bg(rgb(p.surface))
+                            .child(line().justify_between().child("风力预测截图").child(
+                                quiet("close-wind-preview", "关闭", p, false).on_click(
+                                    cx.listener(|view, _, _, cx| {
+                                        view.wind_preview = None;
+                                        cx.notify();
+                                    }),
+                                ),
+                            ))
+                            .child(
+                                img(path.clone())
+                                    .w(px(728.))
+                                    .h(px(420.))
+                                    .object_fit(ObjectFit::Contain),
+                            ),
+                    ),
+                )
+            })
             .when(self.editor.is_some(), |root| {
                 root.child(self.render_editor(p, window, cx))
             })
-            .when(
-                self.calendar_date.is_some() || self.other_calendar.is_some(),
-                |root| {
-                    root.child(
-                        overlay(p).child(
-                            column()
-                                .p_4()
-                                .gap_2()
-                                .rounded(px(11.))
-                                .shadow_lg()
-                                .bg(rgb(p.surface))
-                                .child(line().justify_between().child("选择日期").child(
-                                    button("close-calendar", "关闭", p, false, false).on_click(
-                                        cx.listener(|view, _, _, cx| {
-                                            view.calendar_date = None;
-                                            view.other_calendar = None;
-                                            cx.notify();
-                                        }),
-                                    ),
-                                ))
-                                .child(Calendar::new(&self.calendar).number_of_months(2)),
-                        ),
-                    )
-                },
-            )
     }
 }

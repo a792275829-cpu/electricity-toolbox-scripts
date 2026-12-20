@@ -34,6 +34,18 @@ class WebUITests(unittest.TestCase):
         fields = {f['key']: f['default'] for f in report['fields']}
         self.assertEqual([fields[k] for k in ('online_workbook','day_ahead_workbook','daily_workbook','template_report')], [''] * 4)
         self.assertEqual('tkinter' in sys.modules, had_tk)
+    def test_desktop_restores_last_tool_and_rejects_unknown_ids(self):
+        self.assertEqual(self.service.call("ui.bootstrap", {})["last_tool"], "")
+        self.service.call("ui.navigation.save", {"tool_id": "wps-writer"})
+        with self.assertRaises(ValueError):
+            self.service.call("ui.navigation.save", {"tool_id": "../unknown"})
+        reopened = ToolboxService(ROOT)
+        try:
+            self.assertEqual(reopened.call("ui.bootstrap", {})["last_tool"], "wps-writer")
+            self.assertTrue(reopened._web_ui.view_settings.is_relative_to(self.data))
+        finally:
+            reopened.call("shutdown", {"cancel": True})
+
     def test_dates_and_pdf_output_share_original_rules(self):
         self.assertEqual(self.service.call('ui.date.normalize', {'value':'2026/11/17'}), '2026-11-17')
         self.assertEqual(self.service.call('ui.daily.output', {'path':'/tmp/广东运行日报2026（11.17）.pdf'}), '/tmp/现货运行日报报价容量区间20261117.xlsx')

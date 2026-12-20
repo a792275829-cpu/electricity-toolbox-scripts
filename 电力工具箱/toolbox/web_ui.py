@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 from toolbox_shared.account_verifier import AccountVerifier
-from toolbox_shared.credentials import CredentialStore
+from toolbox_shared.credentials import CredentialStore, write_private_json
 from toolbox_shared.dates import normalize_date_input, parse_date_input
 from toolbox_shared.storage import data_path
 from .runtime import load_module
@@ -22,6 +22,16 @@ class WebUI:
         self.store = CredentialStore(self.paths.workspace)
         self.verifier = AccountVerifier(self.store)
         self.dialogs = FileDialogState(self.paths.file_dialog_settings)
+        self.view_settings = self.paths.file_dialog_settings.with_name("desktop_view.json")
+
+    def _last_tool(self):
+        try:
+            data = json.loads(self.view_settings.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        if isinstance(data, dict) and isinstance(data.get("last_tool"), str):
+            return data["last_tool"]
+        return ""
 
     def source_version(self):
         config = self.paths.workspace / "desktop/src-tauri/tauri.conf.json"
@@ -65,7 +75,13 @@ class WebUI:
                 self.service.call("auto_match", {"tool_id": "group-upload"}),
             )
             directories = {"online-energy":self.service.call("online_energy.settings",{})["output_dir"],"wind-forecast":self.paths.wind_forecast_output_dir,"market-report":self.paths.market_report_output_dir,"report":data_path(self.paths.report_root/"输出")}
-            return dict(catalog=catalog, initial=initial, directories={key:str(value) for key,value in directories.items()}, version=os.environ.get("TOOLBOX_APP_VERSION") or self.source_version())
+            return dict(catalog=catalog, initial=initial, last_tool=self._last_tool(), directories={key:str(value) for key,value in directories.items()}, version=os.environ.get("TOOLBOX_APP_VERSION") or self.source_version())
+        if method == "ui.navigation.save":
+            tool_id = str(params.get("tool_id", ""))
+            if tool_id not in {item["id"] for item in self.service.call("catalog", {})}:
+                raise ValueError("未知工具")
+            write_private_json(self.view_settings, {"last_tool": tool_id})
+            return True
         if method == "ui.credentials.load":
             saved = self.store.load()
             return dict(username=saved.get("username",""),password=saved.get("password",""))

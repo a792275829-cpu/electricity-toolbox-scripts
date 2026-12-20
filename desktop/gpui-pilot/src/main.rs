@@ -1,3 +1,4 @@
+mod dates;
 mod forms;
 mod market;
 mod system;
@@ -6,10 +7,7 @@ mod wps;
 
 use forms::ToolForms;
 use gpui_kit::{
-    component::{
-        calendar::{CalendarEvent, CalendarState},
-        input::{InputEvent, InputState},
-    },
+    component::input::{InputEvent, InputState},
     prelude::*,
     *,
 };
@@ -39,7 +37,10 @@ fn rows(value: &Value) -> &[Value] {
 }
 
 fn active(task: &Value) -> bool {
-    matches!(text(&task["state"]), "queued" | "running" | "cancelling")
+    matches!(
+        text(&task["state"]),
+        "created" | "queued" | "running" | "cancelling"
+    )
 }
 
 struct Pilot {
@@ -49,13 +50,16 @@ struct Pilot {
     system: SystemPanel,
     wps: Wps,
     request: HashMap<String, (Value, String)>,
-    other_calendar: Option<Entity<InputState>>,
+    date_picker: Option<dates::DatePicker>,
+    date_errors: HashMap<EntityId, String>,
+    date_linked: bool,
+    forecast_predict: bool,
+    tool_settings: bool,
     boot: Value,
     tasks: Value,
     dates: [Entity<InputState>; 2],
     search: Entity<InputState>,
-    calendar: Entity<CalendarState>,
-    calendar_date: Option<usize>,
+    command_first: FocusHandle,
     _subscriptions: Vec<Subscription>,
     report: Value,
     current: String,
@@ -72,6 +76,8 @@ struct Pilot {
     notes: bool,
     status: bool,
     logs_open: bool,
+    log_notice: String,
+    wind_preview: Option<PathBuf>,
     log_search: Entity<InputState>,
     log_scroll: ScrollHandle,
     submitting: bool,
@@ -93,7 +99,6 @@ impl Pilot {
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("查找工具或操作…"));
         let log_search = cx.new(|cx| InputState::new(window, cx).placeholder("查找日志…"));
-        let calendar = cx.new(|cx| CalendarState::new(window, cx));
         let mut subscriptions = vec![cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -104,25 +109,7 @@ impl Pilot {
                 cx.notify();
             }
         }));
-        subscriptions.push(cx.subscribe_in(
-            &calendar,
-            window,
-            |view, _, event: &CalendarEvent, window, cx| {
-                let CalendarEvent::Selected(date) = event;
-                if let (Some(index), Some(date)) = (view.calendar_date.take(), date.start()) {
-                    view.dates[index].update(cx, |input, cx| {
-                        input.set_value(date.to_string(), window, cx)
-                    });
-                    cx.notify();
-                } else if let (Some(input), Some(date)) = (view.other_calendar.take(), date.start())
-                {
-                    input.update(cx, |input, cx| {
-                        input.set_value(date.to_string(), window, cx)
-                    });
-                    cx.notify();
-                }
-            },
-        ));
+        subscriptions.extend(dates.iter().map(|input| Self::bind_date(input, window, cx)));
         let entity = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             let _ = entity.update(cx, |view, cx| view.close(window, cx));
@@ -178,6 +165,15 @@ impl Pilot {
                         view.boot = boot;
                         view.apply_events(tasks, events);
                         view.ready = true;
+                        let last = text(&view.boot["last_tool"]);
+                        if !view.offline
+                            && rows(&view.boot["catalog"])
+                                .iter()
+                                .any(|tool| tool["id"] == last)
+                        {
+                            let last = last.to_owned();
+                            view.navigate(&last, window, cx);
+                        }
                         if let Some(path) = view.report["day_report"]
                             .as_str()
                             .filter(|path| !path.is_empty())
@@ -226,13 +222,16 @@ impl Pilot {
             system: SystemPanel::new(window, cx),
             wps: Wps::default(),
             request: HashMap::new(),
-            other_calendar: None,
+            date_picker: None,
+            date_errors: HashMap::new(),
+            date_linked: true,
+            forecast_predict: true,
+            tool_settings: false,
             boot: Value::Null,
             tasks: Value::Null,
             dates,
             search,
-            calendar,
-            calendar_date: None,
+            command_first: cx.focus_handle(),
             _subscriptions: subscriptions,
             report: json!({}),
             current: ONLINE.into(),
@@ -249,6 +248,8 @@ impl Pilot {
             notes: false,
             status: false,
             logs_open: false,
+            log_notice: String::new(),
+            wind_preview: None,
             log_search,
             log_scroll: ScrollHandle::default(),
             submitting: false,
@@ -333,27 +334,43 @@ impl Pilot {
 
     fn navigate(&mut self, tool: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.available(tool) {
-            if self.wps.draft.is_some() && tool != self.current {
-                self.error = "请先保存或取消当前 WPS 编辑。".into();
-                cx.notify();
+            if self.wps_dirty(cx) && tool != self.current {
+                self.leave_wps_for(wps::WpsExit::Tool(tool.to_owned()), window, cx);
                 return;
             }
             self.current = tool.into();
+            self.date_picker = None;
+            self.tool_settings = false;
+            self.close_wps_panel();
             self.error.clear();
             self.logs_open = false;
+            self.log_notice.clear();
+            self.log_search
+                .update(cx, |input, cx| input.set_value("", window, cx));
             self.commands = false;
             if tool == "wps-writer" {
+                self.open_wps_workspace(window, cx);
                 self.load_wps_recovery(window, cx);
             }
             cx.notify();
         }
     }
 
-    fn recent(&self) -> Option<&Value> {
-        rows(&self.tasks)
+    fn task_for(&self, tool: &str) -> Option<&Value> {
+        let mut tasks = rows(&self.tasks)
             .iter()
             .rev()
-            .find(|task| task["tool_id"] == self.current)
+            .filter(|task| task["tool_id"] == tool);
+        let latest = tasks.next()?;
+        if active(latest) {
+            Some(latest)
+        } else {
+            tasks.find(|task| active(task)).or(Some(latest))
+        }
+    }
+
+    fn recent(&self) -> Option<&Value> {
+        self.task_for(&self.current)
     }
 
     fn busy(&self) -> bool {
@@ -361,8 +378,12 @@ impl Pilot {
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let action = self.main_action().to_owned();
-        self.start_action(&action, window, cx);
+        if self.current == "wps-writer" {
+            self.submit_wps(window, cx);
+        } else {
+            let action = self.main_action().to_owned();
+            self.start_action(&action, window, cx);
+        }
     }
 
     fn start_action(&mut self, action: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -454,6 +475,7 @@ impl Pilot {
                     Ok((_, true)) => {
                         view.submitting = false;
                         view.error = "请先填写并保存清能网站账号。".into();
+                        view.system.tab = system::SystemTab::Account;
                         view.open_system(window, cx);
                     }
                     Ok((prepared, false)) => {
@@ -688,8 +710,16 @@ impl Pilot {
         }
         self.closing = true;
         let service = self.backend.clone();
+        let last_tool = (!self.offline).then(|| self.current.clone());
         cx.spawn_in(window, async move |view, cx| {
             cx.background_spawn(async move {
+                if let Some(tool_id) = last_tool {
+                    if let Err(error) =
+                        service.request("ui.navigation.save", json!({"tool_id": tool_id}))
+                    {
+                        eprintln!("无法保存上次使用的工具：{error}");
+                    }
+                }
                 while !service.is_disconnected() {
                     if service.request("shutdown", json!({"cancel": true})).is_ok() {
                         break;
@@ -715,9 +745,8 @@ impl Pilot {
             self.open_system(window, cx);
             return;
         }
-        if self.wps.draft.is_some() {
-            self.error = "请先保存或取消当前 WPS 编辑。".into();
-            cx.notify();
+        if self.wps_dirty(cx) {
+            self.leave_wps_for(wps::WpsExit::Close, window, cx);
             return;
         }
         if self.editor.is_some() {
@@ -800,15 +829,22 @@ impl Pilot {
         if self.editor.is_some() {
             return self.market_key(event, window, cx);
         }
+        if key.modifiers.platform && key.key == "s" && self.current == "wps-writer" {
+            self.validate_wps(window, cx);
+            return true;
+        }
         if key.modifiers.platform
             && key.key == "enter"
             && self.ready
             && !self.status
             && !self.commands
             && !self.notes
-            && self.wps.draft.is_none()
+            && !self.wps_dirty(cx)
         {
             self.submit(window, cx);
+            return true;
+        }
+        if !key.modifiers.platform && self.command_key(&key.key, window, cx) {
             return true;
         }
         if key.modifiers.platform && key.key == "." && self.ready {
@@ -824,9 +860,23 @@ impl Pilot {
             self.open_commands(window, cx);
             return true;
         }
-        if key.key == "escape"
-            && (self.calendar_date.take().is_some() || self.other_calendar.take().is_some())
-        {
+        if !self.status && !self.commands && !self.notes && self.date_key(&key.key, window, cx) {
+            return true;
+        }
+        if key.key == "escape" && self.wind_preview.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        if key.key == "escape" && self.close_wps_panel() {
+            cx.notify();
+            return true;
+        }
+        if key.key == "escape" && self.tool_settings {
+            self.tool_settings = false;
+            cx.notify();
+            return true;
+        }
+        if key.key == "escape" && self.system.record.take().is_some() {
             cx.notify();
             return true;
         }
