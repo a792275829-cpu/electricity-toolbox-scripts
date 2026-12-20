@@ -40,7 +40,7 @@ class WebViewLaunchModeTests(unittest.TestCase):
         self.assertFalse((ROOT / '00_启动/真实业务测试版.command').exists())
 
     def test_sample_mode_stays_isolated(self):
-        values=self.smoke('--webview-ui-sample')
+        values=self.smoke('--webview-ui-sample', entry='Tauri开发版.command')
         self.assertEqual(values['WEBVIEW_UI_MODE'],'offline')
         self.assertEqual(values['WEBVIEW_UI_SAMPLE'],'1')
         self.assertEqual(values['WEBVIEW_PILOT_FIXTURE'],'0')

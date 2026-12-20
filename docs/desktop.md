@@ -22,12 +22,12 @@ Python 业务服务（desktop/python/service_bridge.py、电力工具箱/toolbox
 首次开发需 Rust stable 与 Xcode Command Line Tools。修改 Rust 价格后端后先跑 `.venv/bin/python native/price-xlsx/build.py`。
 
 ```bash
-./00_启动/电力工具箱.command
+./00_启动/源码调试版.command
 ./00_启动/源码调试版.command --build-only
 ./00_启动/GPUI离线原型.command
 ```
 
-GPUI 源码版复用此前实时调试的数据目录 `~/Library/Application Support/com.electricity.toolbox/development/data/webview-ui/data`。Tauri 对照界面使用 `./00_启动/Tauri开发版.command --webview-ui`，离线对照使用 `./00_启动/源码调试版.command --webview-ui-sample`。测试模式使用隔离数据。
+源码调试版通过 `电力工具箱.command` 从当前源码构建并启动 GPUI，复用实时调试的数据目录 `~/Library/Application Support/com.electricity.toolbox/development/data/webview-ui/data`。Tauri 对照界面使用 `./00_启动/Tauri开发版.command --webview-ui`，离线对照使用同一 Tauri 入口的 `--webview-ui-sample`。测试模式使用隔离数据。
 
 ```bash
 .venv/bin/python tooling/run_tests.py --suite desktop
