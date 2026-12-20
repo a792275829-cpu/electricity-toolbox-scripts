@@ -12,7 +12,7 @@ from unittest import mock
 from openpyxl import Workbook, load_workbook
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT), str(ROOT / "packaging/tauri")]
+sys.path[:0] = [str(ROOT), str(ROOT / "packaging/macos")]
 import prepare_payload
 import prepare_workspace
 

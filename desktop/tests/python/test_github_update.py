@@ -172,7 +172,7 @@ class GitHubUpdateTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
 
     def test_publication_requires_matching_dmg_and_checksum(self):
-        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "packaging/tauri"))
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "packaging/macos"))
         from validate_installer import validate
         data = release()
         data["assets"][0]["name"] = "ElectricityToolbox-1.2.0-apple-silicon.dmg"

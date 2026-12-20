@@ -6,7 +6,7 @@
 
 - **职责与流转**：`toolbox/catalog.py` 维护 16 工具分组与 `tool_id`；`service_catalog.py` 与 `page_contracts.py` 定义桌面表单字段、默认值、动作白名单与口径提示；`service.py`（`ToolboxService`）经 `commands.py`/`adapters/` 在 `tasks/` 独立进程中执行后台任务（切换页面不中断，关闭/重启仅在有运行任务时提示）。日期经 `toolbox_shared.dates` 统一为 `YYYY-MM-DD`。
 - **统一账号与后台验证**：保存于 `.toolbox/qingneng/config.json`（仅本机、Git 忽略、权限 `0600`），供 10 个需清能账号的工具共用，各工具仍独占自己的 `auth_state.json`、锁与 `.browser-profile/`（修改账号不删除登录态）。输入完整停顿 1 秒自动保存，未填完整不覆盖为空；变化后 500ms 单线程联网验证（启动仅检查一次，不做轮询；单次请求 ≤5s、每轮 ≤20s、手动重试间隔 ≥10s；错误/断网/需人工验证即停止，红/橙/绿/灰四态提示；编辑、关闭或更新会作废旧结果）。命令行无统一账号时兼容各工具本地配置或 `上网电量抓取/config.json`。
-- **新增工具清单**：① 建独立工具目录、`README.md`（遵循三段骨架）与 `config.example.json`；② 在 `catalog.py`、`service_catalog.py`、`page_contracts.py` 注册；③ 接入 `commands.py`/`adapters/` 与必要的 `desktop/src/` 控件；④ 补测试并在 `tooling/run_tests.py` 的 `SUITES` 登记；⑤ 更新根 [README.md](../README.md) 索引表。
+- **新增工具清单**：① 建独立工具目录、`README.md`（遵循三段骨架）与 `config.example.json`；② 在 `catalog.py`、`service_catalog.py`、`page_contracts.py` 注册；③ 接入 `commands.py`/`adapters/` 与必要的 `desktop/gpui-pilot/src/` 控件；④ 补测试并在 `tooling/run_tests.py` 的 `SUITES` 登记；⑤ 更新根 [README.md](../README.md) 索引表。
 
 ## 跨工具公共模块（`toolbox_shared/`）
 
@@ -25,7 +25,7 @@
 
 ## 维护、验证与清理（`tooling/`）
 
-- **初始化与依赖**：`./setup_macos.command` 创建根 `.venv`（Python 3.11），依赖锁唯一来源为 `packaging/tauri/requirements-macos.lock`。
+- **初始化与依赖**：`./setup_macos.command` 创建根 `.venv`（Python 3.11），依赖锁唯一来源为 `packaging/macos/requirements-macos.lock`。
 - **完整验证（与 CI 一致）**：
   ```bash
   .venv/bin/python native/price-xlsx/build.py

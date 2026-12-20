@@ -27,7 +27,7 @@ Python 业务服务（desktop/python/service_bridge.py、电力工具箱/toolbox
 ./00_启动/GPUI离线原型.command
 ```
 
-源码调试版通过 `电力工具箱.command` 从当前源码构建并启动 GPUI，复用实时调试的数据目录 `~/Library/Application Support/com.electricity.toolbox/development/data/webview-ui/data`。Tauri 对照界面使用 `./00_启动/Tauri开发版.command --webview-ui`，离线对照使用同一 Tauri 入口的 `--webview-ui-sample`。测试模式使用隔离数据。
+源码调试版通过 `电力工具箱.command` 从当前源码构建并启动 GPUI。新开发环境使用 `~/Library/Application Support/com.electricity.toolbox/development/data/gpui/data`。若 `gpui/` 尚未建立且存在旧开发数据，启动器会继续使用原目录。离线样例使用独立数据。
 
 ```bash
 .venv/bin/python tooling/run_tests.py --suite desktop
@@ -40,22 +40,20 @@ TOOLBOX_SMOKE=1 ./00_启动/电力工具箱.command
 
 Apple 芯片 macOS 14 或以上可运行 `./00_启动/GPUI离线原型.command`。原型使用根目录的 `.venv`、GPUI Kit 和独立的 Python JSON-lines 进程。入口准备 D、D-1、D-2 日合成工作簿并在首次运行时填入日报的文件槽。生成文件位于 `logs/gpui-comparison/gpui-data/`。市场取数和上网电量使用离线样例，Excel 与 PDF 由现有业务代码生成。
 
-`.venv/bin/python tooling/benchmark_gpui.py --repeats 7` 构建两版 Release 并交替运行。需要允许控制端使用 macOS 辅助功能和屏幕录制。测试期间操作样例窗口，输出到 `logs/gpui-comparison/`。已有对应 Release 可加 `--skip-build`。使用 `--startup-only` 只复测启动和空闲 RSS，或用 `--visuals` 截取四个尺寸的浅色、深色对照图。
-
 ## 用户运行目录 v2
 
 正式版与开发版共用 v2 目录结构，根目录位于 `~/Library/Application Support/com.electricity.toolbox/`：
 
 | 子目录 | 职责 |
 | --- | --- |
-| `app/` | 受发行清单管理的托管业务源码（更新可替换；不含测试、CI、前端工程源码） |
+| `app/` | 受发行清单管理的托管业务源码（更新可替换；不含测试、CI、GPUI 工程源码） |
 | `data/` | 用户拥有的运行数据（更新保留）：`.toolbox/qingneng/` 统一账号、`电力工具箱/` 文件记忆、各业务模块独立配置/登录态/profile/总表/输出 |
 | `samples/` | 各模块独立测试样例与说明 |
 | `state/` / `backups/` / `logs/` / `cache/` | 目录版本与安装清单、迁移/源码备份、桌面诊断日志、可重建缓存 |
 | `development/` | 源码开发版独立使用的同构 v2 目录 |
 
 - **路径解析**：静态源码/模板读自 `app/`；内部写入路径统一走 `toolbox_shared.storage.data_path()`（Node 端走 `storage-paths.mjs`），仅在设置 `TOOLBOX_CODE_ROOT`/`TOOLBOX_DATA_ROOT` 时生效，外部工作簿路径保持原值。WPS 默认 3 项配置/39 区域来自 `wps自动/wps_excel_to_kdocs_config.defaults.json`，升级保留本机配置。
-- **迁移与导入**：新版首次启动自动将旧 `workspace/` 按原安装清单拆分为 `app/` 与 `data/`（失败回滚，缺清单停止）。手动迁移：`python packaging/tauri/workspace_layout.py <用户目录>`；导入开发数据：`python packaging/tauri/workspace_layout.py <开发用户目录> --import-from <旧版workspace>`（已有数据时拒绝覆盖）；迁移样例：`migrate_samples.py --source <源码目录> --destination <用户目录> --app-home`。
+- **迁移与导入**：新版首次启动自动将旧 `workspace/` 按原安装清单拆分为 `app/` 与 `data/`（失败回滚，缺清单停止）。手动迁移：`python packaging/macos/workspace_layout.py <用户目录>`；导入开发数据：`python packaging/macos/workspace_layout.py <开发用户目录> --import-from <旧版workspace>`（已有数据时拒绝覆盖）；迁移样例：`migrate_samples.py --source <源码目录> --destination <用户目录> --app-home`。
 
 ## 安装与更新行为
 

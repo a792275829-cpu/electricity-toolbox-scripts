@@ -186,10 +186,10 @@ class ToolboxService:
             with self._lock:
                 if self.closed.is_set():
                     raise ValueError("工具箱正在退出")
-                if not hasattr(self, "_web_ui"):
-                    from .web_ui import WebUI
-                    self._web_ui = WebUI(self)
-            return self._web_ui.call(method, params)
+                if not hasattr(self, "_desktop_ui"):
+                    from .desktop_ui import DesktopUI
+                    self._desktop_ui = DesktopUI(self)
+            return self._desktop_ui.call(method, params)
         if method == "ping":
             return dict(protocol=PROTOCOL_VERSION, ui="headless", workspace=str(self.paths.workspace), pid=os.getpid())
         if method == "catalog":
@@ -326,8 +326,8 @@ class ToolboxService:
                 if remaining:
                     names = "、".join(getattr(task, "name", "后台任务") for task in remaining)
                     raise ValueError(f"{names}尚未退出，请等待当前操作收尾后重试")
-                if hasattr(self, "_web_ui"):
-                    self._web_ui.close()
+                if hasattr(self, "_desktop_ui"):
+                    self._desktop_ui.close()
                 self.closed.set()
                 return True
         raise ValueError("不支持的服务操作")

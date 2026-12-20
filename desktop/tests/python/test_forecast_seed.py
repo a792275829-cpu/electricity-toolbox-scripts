@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "packaging/tauri"))
+sys.path.insert(0, str(ROOT / "packaging/macos"))
 WORKBOOK = ROOT / "广东电价预测/输出/广东电价数据总表.xlsx"
 FEATURES = ROOT / "广东电价预测/gd_price_forecast/features.py"
 DATA = ROOT / "广东电价预测/gd_price_forecast/data.py"

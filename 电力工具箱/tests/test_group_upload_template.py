@@ -82,8 +82,8 @@ class GroupUploadTemplateTests(unittest.TestCase):
     def test_web_selection_keeps_only_energy_and_can_replace_it(self):
         from types import SimpleNamespace
         from toolbox.runtime import ToolPaths
-        from toolbox.web_ui import WebUI
-        ui = WebUI(SimpleNamespace(paths=ToolPaths(ROOT)))
+        from toolbox.desktop_ui import DesktopUI
+        ui = DesktopUI(SimpleNamespace(paths=ToolPaths(ROOT)))
         first = ui.call("ui.group.inspect", {"files": [str(self.energy)]})
         self.assertEqual(first["files"], [str(self.energy)])
         self.assertIn("省内数据模板.xlsx", first["_selection"])

@@ -6755,6 +6755,7 @@ dependencies = [
  "gpui-kit",
  "jiff 1.1.1",
  "serde_json",
+ "tempfile",
  "toolbox-desktop-rpc",
  "unicode-normalization",
  "uuid",

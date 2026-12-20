@@ -364,7 +364,7 @@ def run(args):
               'browser_policy':'before=Python default headless shell; after=actual packaged browser_runtime policy; see per-sample browser_backend; headed/Node=full Chromium',
               'timing_scope':'Fresh subprocess per sample, one discarded warmup, alternating before/after order. OS file cache is not purged; not a cold-boot benchmark.',
               'footprint_scope':'Sum of per-process ri_phys_footprint via macOS proc_pid_rusage v2; includes compressed/ledger charged memory, not whole-system memory pressure.',
-              'rss_scope':'Sampled sum of worker and descendant RSS; shared pages can be counted more than once. Not physical memory pressure or total Tauri application memory.',
+              'rss_scope':'Sampled sum of worker and descendant RSS; shared pages can be counted more than once. Not physical memory pressure or total desktop application memory.',
               'cpu_scope':'Sum of last observed cumulative CPU per PID; short-lived processes may be missed.',
               'limitations':'Synthetic offline workloads; no production website, true cold boot, battery/energy, swapping or low-RAM machine measured.'}, 'records':[]}
     def save():

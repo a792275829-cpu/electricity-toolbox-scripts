@@ -4,7 +4,7 @@
 
 ## 涉及范围
 
-- [ ] Tauri 桌面端 / 安装与更新（`desktop/`、`packaging/`）
+- [ ] GPUI 桌面端 / 安装与更新（`desktop/`、`packaging/`）
 - [ ] Python 业务服务层 / 公共模块（`电力工具箱/`、`toolbox_shared/`）
 - [ ] 业务工具模块（请在上方注明具体工具名）
 - [ ] Rust 原生加速后端（`native/price-xlsx/`）

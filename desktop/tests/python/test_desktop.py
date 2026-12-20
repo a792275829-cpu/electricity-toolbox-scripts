@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "电力工具箱"), str(ROOT / "desktop/python")]
 spec = importlib.util.spec_from_file_location(
-    "prepare_workspace", ROOT / "packaging/tauri/prepare_workspace.py"
+    "prepare_workspace", ROOT / "packaging/macos/prepare_workspace.py"
 )
 workspace = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(workspace)
@@ -19,7 +19,7 @@ spec.loader.exec_module(workspace)
 class DesktopTests(unittest.TestCase):
     def test_release_requires_signed_mac_target(self):
         spec = importlib.util.spec_from_file_location(
-            "release_index", ROOT / "packaging/tauri/release_index.py"
+            "release_index", ROOT / "packaging/macos/release_index.py"
         )
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -39,7 +39,7 @@ class DesktopTests(unittest.TestCase):
 
 
     def test_mac_payload_export_keeps_required_sources_and_excludes_private_data(self):
-        spec = importlib.util.spec_from_file_location("mac_payload_tests", ROOT / "packaging/tauri/prepare_payload.py")
+        spec = importlib.util.spec_from_file_location("mac_payload_tests", ROOT / "packaging/macos/prepare_payload.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         for name in ("上网电量抓取/auth_state.json", "x/config.json", "x/.browser-profile/Default/Cookies",
@@ -48,18 +48,18 @@ class DesktopTests(unittest.TestCase):
                      "测试样例/市场表更新/业务副本.xlsx"):
             with self.subTest(name=name):
                 self.assertFalse(module.build_support.exportable(Path(name)))
-        self.assertTrue(module.build_support.exportable(Path("packaging/tauri/requirements-macos.lock")))
+        self.assertTrue(module.build_support.exportable(Path("packaging/macos/requirements-macos.lock")))
         for name in ("service_bridge.py", "github_update.py", "auto_install.py"):
             self.assertTrue(module.runtime_source(Path("desktop/python") / name))
         self.assertTrue(module.runtime_source(Path("500kV断面分析/data/500kv_node_positions.json")))
         self.assertFalse(module.runtime_source(Path("电力工具箱/tests/test_toolbox.py")))
-        self.assertFalse(module.runtime_source(Path("packaging/tauri/build_support.py")))
+        self.assertFalse(module.runtime_source(Path("packaging/macos/build_support.py")))
         with self.assertRaisesRegex(ValueError, "仅支持 Apple 芯片 Mac"):
             module.prepare("unsupported-target")
 
     def test_draft_asset_urls_use_the_final_release_tag(self):
         spec = importlib.util.spec_from_file_location(
-            "release_index", ROOT / "packaging/tauri/release_index.py"
+            "release_index", ROOT / "packaging/macos/release_index.py"
         )
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)

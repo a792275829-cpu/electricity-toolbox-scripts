@@ -337,14 +337,12 @@ impl Pilot {
     }
 
     fn undo_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let start = std::time::Instant::now();
         let editor = self.editor.as_mut().unwrap();
         let Some((before, _)) = editor.paste.take() else {
             return false;
         };
         editor.replace_period(&before, window, cx);
         editor.status = "已撤销粘贴".into();
-        view::interaction_receipt(window, "undo", start);
         self.preview_market(true, window, cx);
         true
     }
@@ -355,7 +353,6 @@ impl Pilot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let start = std::time::Instant::now();
         let key = &event.keystroke;
         if key.key == "escape" {
             self.close_editor(window, cx);
@@ -406,7 +403,6 @@ impl Pilot {
                     .push_str(&format!("，超出表格的 {dropped} 个单元格已忽略"));
             }
             editor.status.push_str("（⌘Z 撤销）");
-            view::interaction_receipt(window, "paste", start);
             self.preview_market(true, window, cx);
             return true;
         }
@@ -425,7 +421,6 @@ impl Pilot {
             .focus_handle(cx)
             .focus(window, cx);
         editor.scroll.scroll_to_item(next);
-        view::interaction_receipt(window, "navigate", start);
         cx.notify();
         true
     }

@@ -24,7 +24,7 @@ fi
 
 print -r -- "Installing Python dependencies..."
 "$venv_python" -c 'import sys; sys.exit("Please recreate .venv with Python 3.11 (the release runtime).") if sys.version_info[:2] != (3, 11) else None'
-"$venv_python" -m pip install --require-hashes --no-deps --only-binary :all: -r packaging/tauri/requirements-macos.lock
+"$venv_python" -m pip install --require-hashes --no-deps --only-binary :all: -r packaging/macos/requirements-macos.lock
 "$venv_python" -m pip check
 
 print -r -- "Installing Playwright Chromium browser..."

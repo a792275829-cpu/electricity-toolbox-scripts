@@ -1,4 +1,4 @@
 # Source setup and release share one audited dependency lock.
 --require-hashes
 --only-binary=:all:
--r packaging/tauri/requirements-macos.lock
+-r packaging/macos/requirements-macos.lock

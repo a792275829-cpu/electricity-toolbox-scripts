@@ -88,14 +88,14 @@ class MaintenanceTests(unittest.TestCase):
         from openpyxl.cell._writer import _set_attributes
         from openpyxl.worksheet._reader import WorkSheetParser
         from openpyxl.worksheet._writer import WorksheetWriter
-        lock = (ROOT / 'packaging/tauri/requirements-macos.lock').read_text()
+        lock = (ROOT / 'packaging/macos/requirements-macos.lock').read_text()
         self.assertIn(f'openpyxl=={openpyxl.__version__} ', lock)
         self.assertTrue(callable(_set_attributes))
         self.assertTrue(callable(WorksheetWriter.write_rows))
         self.assertTrue(callable(WorkSheetParser.parse))
 
     def test_packaged_runtime_includes_extracted_modules(self):
-        sys.path.insert(0, str(ROOT/'packaging/tauri'))
+        sys.path.insert(0, str(ROOT/'packaging/macos'))
         from prepare_payload import runtime_source
         names = ('toolbox_shared/market_contracts.py', 'toolbox_shared/wps_values.py',
                      'toolbox_shared/atomic_output.py', 'toolbox_shared/wps_browser.py', 'toolbox_shared/wps_service.py', 'toolbox_shared/wps_paths.py',

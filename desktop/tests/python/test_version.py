@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location(
-    "release_version", Path(__file__).resolve().parents[3] / "packaging/tauri/version.py"
+    "release_version", Path(__file__).resolve().parents[3] / "packaging/macos/version.py"
 )
 version = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(version)
@@ -28,19 +28,13 @@ class VersionTests(unittest.TestCase):
         self.override = patch.object(version, "ROOT", self.root)
         self.override.start()
         self.addCleanup(self.override.stop)
-        for name in ("desktop/package.json", "desktop/src-tauri/tauri.conf.json", "desktop/package-lock.json"):
-            path = self.root / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            data = {"version": "0.1.3"}
-            if "lock" in name:
-                data["packages"] = {"": {"version": "0.1.3"}}
-            path.write_text(json.dumps(data))
-        (self.root / "desktop/src-tauri/Cargo.toml").write_text('version = "0.1.3"\n')
-        (self.root / "desktop/src-tauri/Cargo.lock").write_text('name = "electricity-toolbox"\nversion = "0.1.3"\n')
+        config = self.root / version.APP_CONFIG
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({"version": "0.1.3", "identifier": "com.electricity.toolbox"}))
         self.history = "# 更新日志\n\n## [0.1.3] - 2026-10-13\n\n- 保留原版本说明。\n"
         (self.root / "CHANGELOG.md").write_text(self.history)
 
-    def test_set_syncs_versions_and_preserves_history(self):
+    def test_set_updates_app_version_and_preserves_history(self):
         version.set_version("0.1.4", ["修复 Mac 安装与更新。", "验证安装包摘要。"], "2026-10-19", HIGHLIGHTS)
         self.assertEqual(version.check("v0.1.4"), "v0.1.4")
         text = (self.root / "CHANGELOG.md").read_text()
@@ -49,7 +43,8 @@ class VersionTests(unittest.TestCase):
         self.assertIn("2026-10-19", notes)
         self.assertIn("验证安装包摘要", notes)
         self.assertNotIn("保留原版本说明", notes)
-        self.assertIn('version = "0.1.4"', (self.root / "desktop/src-tauri/Cargo.lock").read_text())
+        config = json.loads((self.root / version.APP_CONFIG).read_text())
+        self.assertEqual(config, {"version": "0.1.4", "identifier": "com.electricity.toolbox"})
 
     def test_missing_notes_or_invalid_date_do_not_change_versions(self):
         for notes, date in [([], None), ([" "], None), (["变更\n## 注入标题"], None), (["具体变更"], "2026-02-30")]:
@@ -124,8 +119,8 @@ class VersionTests(unittest.TestCase):
         self.assertIn("### 发布要点", (self.root / "CHANGELOG.md").read_text())
         self.assertEqual(
             version.release_highlights("0.1.4"), ["安装包小 205 MiB", "账号自动保存", "上线前回读"])
-        install = self.root / "packaging/tauri/release_notes.md"
-        install.parent.mkdir(parents=True)
+        install = self.root / "packaging/macos/release_notes.md"
+        install.parent.mkdir(parents=True, exist_ok=True)
         install.write_text("安装说明。\n")
         notes = version.release_notes("0.1.4")
         self.assertTrue(notes.startswith("## 更新要点"))

@@ -21,7 +21,7 @@
 ## 启动与依赖
 
 - Python 环境以根目录 `.venv` 为准，代码中不写个人绝对解释器路径；路径用 `pathlib.Path` 相对定位，保持跨 Mac 可移植。
-- 常用入口：`./setup_macos.command`（初始化）、`./00_启动/电力工具箱.command`（启动）、`00_启动/源码调试版.command`（GPUI 源码调试）、`00_启动/Tauri开发版.command`（Tauri 对照调试）。
+- 常用入口：`./setup_macos.command`（初始化）、`./00_启动/电力工具箱.command`（启动）、`00_启动/源码调试版.command`（GPUI 源码调试）、`00_启动/GPUI离线原型.command`（离线样例）。
 - 仅修改仓库源码，禁止向正式版用户目录 `app/` 或已安装 `.app` 复制调试代码；开发数据由 `TOOLBOX_DATA_ROOT` 隔离。
 - 桌面端启动异常或源码冲突恢复前先读 `docs/desktop.md`，不得伪造安装清单、关闭冲突保护或清空用户数据。
 
@@ -48,4 +48,4 @@
 
 ## 发布
 
-- 打包、安装包体积裁剪与测量、版本同步（`packaging/tauri/version.py`）、更新日志与发布流程，操作前先读 `docs/release.md`。
+- 打包、安装包体积裁剪与测量、版本同步（`packaging/macos/version.py`）、更新日志与发布流程，操作前先读 `docs/release.md`。

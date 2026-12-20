@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "packaging/tauri"))
+sys.path.insert(0, str(ROOT / "packaging/macos"))
 from prune_runtime import prune
 from toolbox_shared.browser_runtime import chromium_launch_options
 

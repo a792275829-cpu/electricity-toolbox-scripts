@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location("migrate_forecast_data", ROOT / "packaging/tauri/migrate_forecast_data.py")
+spec = importlib.util.spec_from_file_location("migrate_forecast_data", ROOT / "packaging/macos/migrate_forecast_data.py")
 migration = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(migration)
 

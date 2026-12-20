@@ -14,7 +14,7 @@
 
 - 正常启动源码版：`./00_启动/电力工具箱.command`
 - GPUI 源码调试：`./00_启动/源码调试版.command`
-- Tauri 对照调试：`./00_启动/Tauri开发版.command`
+- GPUI 离线样例：`./00_启动/GPUI离线原型.command`
 
 开发期数据通过 `TOOLBOX_DATA_ROOT` 自动隔离在 `~/Library/Application Support/com.electricity.toolbox/development/data`，与正式安装版互不干扰。切勿将调试代码复制到已安装的 `~/Applications/电力工具箱.app`。
 
@@ -39,7 +39,7 @@ PYTHONPATH=. .venv/bin/python -m unittest tooling.tests.test_maintenance_next
 .venv/bin/python tooling/run_tests.py --native --report logs/tests.json
 
 # 版本与更新日志校验
-.venv/bin/python packaging/tauri/version.py check --require-notes
+.venv/bin/python packaging/macos/version.py check --require-notes
 
 # 启动冒烟检查
 TOOLBOX_SMOKE=1 ./00_启动/电力工具箱.command

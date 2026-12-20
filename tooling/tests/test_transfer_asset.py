@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "packaging/tauri"))
+sys.path.insert(0, str(ROOT / "packaging/macos"))
 
 import transfer_asset  # noqa: E402
 

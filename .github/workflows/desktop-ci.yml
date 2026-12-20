@@ -17,18 +17,18 @@ jobs:
         include:
           - runner: macos-15
             target: aarch64-apple-darwin
-            requirements: packaging/tauri/requirements-macos.lock
+            requirements: packaging/macos/requirements-macos.lock
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: python3 packaging/tauri/version.py check --require-notes --repository "$GITHUB_REPOSITORY"
+      - run: python3 packaging/macos/version.py check --require-notes --repository "$GITHUB_REPOSITORY"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22.23.3"
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
+          cache-dependency-path: 电力工具脚本/private-data-uploader-tool/package-lock.json
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           version: "0.13.7"
@@ -41,18 +41,10 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: |
-            desktop/src-tauri -> target
-            desktop/gpui-pilot -> ../../logs/gpui-comparison/gpui-target
+          workspaces: desktop/gpui-pilot -> ../../logs/gpui-comparison/gpui-target
       - run: >-
-          uv pip install --python python --require-hashes --no-deps --only-binary :all: -r ${{ matrix.requirements }} -r packaging/tauri/requirements-build-macos.lock
+          uv pip install --python python --require-hashes --no-deps --only-binary :all: -r ${{ matrix.requirements }} -r packaging/macos/requirements-build-macos.lock
       - run: python -m playwright install chromium
-      - run: npm ci
-        working-directory: desktop
-      - run: npm test
-        working-directory: desktop
-      - run: npm run web:build
-        working-directory: desktop
       - run: python native/price-xlsx/build.py
       - name: Run all Python modules in isolated processes
         run: python tooling/run_tests.py --native --report logs/ci-tests.json
@@ -77,14 +69,11 @@ jobs:
           book.save("dist/ci-forecast.xlsx")
           book.close()
           PY
-      - run: python packaging/tauri/prepare_payload.py --target ${{ matrix.target }} --forecast-workbook dist/ci-forecast.xlsx
-      - run: cargo test --manifest-path desktop/src-tauri/Cargo.toml --locked
-      - run: npm run tauri build -- --no-bundle --target ${{ matrix.target }}
-        working-directory: desktop
+      - run: python packaging/macos/prepare_payload.py --target ${{ matrix.target }} --forecast-workbook dist/ci-forecast.xlsx
       - name: Test and bundle GPUI desktop
         run: |
           export RUSTC_WRAPPER="$PWD/desktop/gpui-pilot/rustc-gpui.sh"
           export MACOSX_DEPLOYMENT_TARGET=14.0
           cargo test --release --locked --manifest-path desktop/gpui-pilot/Cargo.toml --target-dir logs/gpui-comparison/gpui-target
-          python packaging/tauri/build_gpui_app.py
+          python packaging/macos/build_gpui_app.py
       - run: TOOLBOX_SMOKE=1 ./00_启动/电力工具箱.command

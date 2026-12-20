@@ -87,7 +87,7 @@ class MaintenanceNextTests(unittest.TestCase):
             relative = path.relative_to(ROOT).as_posix()
             if skip_roots & set(Path(relative).parts):
                 continue
-            if relative.startswith("desktop/src-tauri/payload/"):
+            if relative.startswith("desktop/gpui-pilot/payload/"):
                 continue
             if "/tests/" in relative or relative.startswith("tooling/tests"):
                 continue
@@ -238,8 +238,8 @@ r.run(['fixture'],report=Path({str(report)!r}))
         # Skip dependency trees, generated application copies and business data only.
         skip = {'.git', '.codegraph', '.venv', 'node_modules', 'site-packages', '__pycache__',
                 '.browser-profile', '.browser-profile-uploader', 'wps-browser-profile'}
-        generated = {'.worktrees', '.toolbox', 'dist', 'desktop/src-tauri/target',
-                     'desktop/src-tauri/payload', 'desktop/frontend-dist', 'native/price-xlsx/target',
+        generated = {'.worktrees', '.toolbox', 'dist', 'desktop/gpui-pilot/target',
+                     'desktop/gpui-pilot/payload', 'native/price-xlsx/target',
                      '500kV断面分析/local_data', '广东电价预测/历史分析'}
         for folder, dirs, names in os.walk(root):
             relative = Path(folder).relative_to(root)
@@ -266,7 +266,7 @@ r.run(['fixture'],report=Path({str(report)!r}))
             included = ['logs/notes.md', 'draft.md', 'docs/new.MD', 'logs/notes/draft.md', 'logs/release-archive/audit.md-1',
                         '.superpowers/plans/plan.md', 'tool/logs/guide.md']
             excluded = ['.venv/library.md', 'logs/staged/README.md', 'logs/release-v1.2.3/notes.md',
-                        '500kV断面分析/local_data/report.md', 'desktop/src-tauri/payload/app/README.md']
+                        '500kV断面分析/local_data/report.md', 'desktop/gpui-pilot/payload/app/README.md']
             for name in included + excluded:
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -451,7 +451,7 @@ r.run(['fixture'],report=Path({str(report)!r}))
             'README.md',
             'AGENTS.md',
             'CHANGELOG.md',
-            'packaging/tauri/release_notes.md',
+            'packaging/macos/release_notes.md',
         }
         md_files = set(self.documents)
         graph = self._markdown_graph(md_files)

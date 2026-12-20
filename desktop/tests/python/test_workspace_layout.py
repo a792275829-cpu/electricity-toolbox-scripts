@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT), str(ROOT / "packaging/tauri")]
+sys.path[:0] = [str(ROOT), str(ROOT / "packaging/macos")]
 import workspace_layout as layout
 import prepare_workspace as installer
 from toolbox_shared.storage import data_path
@@ -145,7 +145,7 @@ class LayoutTests(unittest.TestCase):
         bootstrap = payload / "bootstrap"
         bootstrap.mkdir()
         for name in ("prepare_workspace.py", "workspace_layout.py"):
-            shutil.copy2(ROOT / "packaging/tauri" / name, bootstrap / name)
+            shutil.copy2(ROOT / "packaging/macos" / name, bootstrap / name)
         layout.write_json(payload / "manifest.json", {"build": "v2", "files": {
             "模块/tool.py": installer.digest(payload / "app/模块/tool.py")}, "defaults": []})
         command = [sys.executable, "-I", "-B", str(bootstrap / "prepare_workspace.py"),
@@ -181,13 +181,13 @@ class StoragePathTests(unittest.TestCase):
             self.assertEqual(result.stdout.strip(), str(data_path(path)))
 
     def test_payload_only_contains_runtime_sources_and_required_assets(self):
-        spec = importlib.util.spec_from_file_location("payload_layout_test", ROOT / "packaging/tauri/prepare_payload.py")
+        spec = importlib.util.spec_from_file_location("payload_layout_test", ROOT / "packaging/macos/prepare_payload.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         for name in ("desktop/python/service_bridge.py", "toolbox_shared/storage.py", "风力预测截图/fonts/NotoSerifSC.ttf",
                      "每日生产经营情况汇报自动生成工具/模板/每日生产经营情况汇报（自动）.docx", "500kV断面分析/500kV节点拓扑.md"):
             self.assertTrue(module.runtime_source(Path(name)), name)
-        for name in ("desktop/tests/python/test_desktop.py", "desktop/src/App.tsx", "packaging/tauri/prepare_payload.py",
+        for name in ("desktop/tests/python/test_desktop.py", "desktop/gpui-pilot/src/main.rs", "packaging/macos/prepare_payload.py",
                      ".github/workflows/desktop-ci.yml", "电力工具箱/tests/test_toolbox.py", "上网电量抓取/config.json",
                      "上网电量抓取/auth_state.json", "测试样例/输入.xlsx", "00_启动/电力工具箱.command"):
             self.assertFalse(module.runtime_source(Path(name)), name)

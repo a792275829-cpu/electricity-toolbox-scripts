@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT / "packaging/tauri")]
+sys.path[:0] = [str(ROOT / "packaging/macos")]
 import prepare_payload
 import prepare_workspace
 

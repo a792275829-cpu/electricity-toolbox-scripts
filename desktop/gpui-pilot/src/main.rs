@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, path::PathBuf, process::Command, sync::Arc};
 use system::SystemPanel;
 use toolbox_desktop_rpc::{
-    Backend, DISCONNECTED_MESSAGE, Notice, offline_command, python_command, write_ready_receipt,
+    Backend, DISCONNECTED_MESSAGE, Notice, python_command,
 };
 use wps::Wps;
 
@@ -185,9 +185,6 @@ impl Pilot {
                             window.on_next_frame(move |_, _| {
                                 if !offline && let Err(error) = system::health_receipt(&version) {
                                     eprintln!("更新启动确认失败：{error}");
-                                }
-                                if let Err(error) = write_ready_receipt() {
-                                    eprintln!("{error}");
                                 }
                             });
                         });
@@ -908,7 +905,7 @@ fn run() -> Result<(), String> {
         }
         Some(root) => {
             let data = args.next().ok_or("缺少离线样例数据目录")?;
-            (offline_command(&root, &data)?, true)
+            (system::offline_command(&root, &data)?, true)
         }
         None => (system::installed_command()?, false),
     };
@@ -923,18 +920,6 @@ fn run() -> Result<(), String> {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
-            if let Some(dark) = view::theme_override() {
-                use gpui_kit::component::{Theme, ThemeMode};
-                Theme::change(
-                    if dark {
-                        ThemeMode::Dark
-                    } else {
-                        ThemeMode::Light
-                    },
-                    None,
-                    cx,
-                );
-            }
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,

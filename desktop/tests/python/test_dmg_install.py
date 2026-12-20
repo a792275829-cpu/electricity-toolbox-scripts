@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location("user_install", ROOT / "packaging/tauri/install_user_app.py")
+spec = importlib.util.spec_from_file_location("user_install", ROOT / "packaging/macos/install_user_app.py")
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 

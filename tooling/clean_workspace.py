@@ -1,7 +1,7 @@
 """Reclaim workspace space without touching anything that cannot be rebuilt.
 
 ``dist`` is treated as a pure artifact directory: only the newest ``--keep``
-installers, their digests, ``updates/`` (incremental patches), ``tauri-build/``
+installers, their digests, ``updates/`` (incremental patches), ``macos-build/``
 (the packaging download cache) and migration ``*.zip`` deliverables survive.
 Anything else there is release staging left behind by a publish run and belongs
 under ``logs/release-<tag>/`` instead.
@@ -42,8 +42,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DIST = ROOT / "dist"
-TARGET = ROOT / "desktop/src-tauri/target"
-PAYLOAD = ROOT / "desktop/src-tauri/payload"
+TARGET = ROOT / "desktop/gpui-pilot/target"
+PAYLOAD = ROOT / "desktop/gpui-pilot/payload"
 LOGS = ROOT / "logs"
 
 INSTALLER_RE = re.compile(r"^ElectricityToolbox-(\d+)\.(\d+)\.(\d+)-apple-silicon\.dmg$")
@@ -52,7 +52,7 @@ BUILD_DIRS = ("debug", "release", "aarch64-apple-darwin")
 # Staging subtree prepare_payload keeps across builds when target.txt matches.
 RUNTIME = "runtime"
 # Products other tooling depends on: patch index, download cache, migration samples.
-KEEP_NAMES = {"updates", "tauri-build"}
+KEEP_NAMES = {"updates", "macos-build"}
 KEEP_SUFFIXES = (".zip",)
 # logs/ entries that stay at the top level when archiving.
 LOG_ARCHIVE = "release-archive"

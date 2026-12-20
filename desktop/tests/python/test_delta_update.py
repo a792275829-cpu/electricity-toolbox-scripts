@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT / 'desktop/python'), str(ROOT / 'packaging/tauri')]
+sys.path[:0] = [str(ROOT / 'desktop/python'), str(ROOT / 'packaging/macos')]
 from delta_update import (apply_patch, app_version, create_patch, digest, inventory,
                           select_route, validate_inventory, INDEX_NAME)
 from installer_image import LOCAL_FORMAT

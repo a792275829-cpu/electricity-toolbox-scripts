@@ -57,7 +57,7 @@ os.environ['TOOLBOX_DATA_ROOT'] = str(folder / 'data')
 
 # Confine installation to this test and ignore unrelated running real apps.
 installer = folder / 'installer.py'
-installer.write_text((ROOT / 'packaging/tauri/install_user_app.py').read_text() +
+installer.write_text((ROOT / 'packaging/macos/install_user_app.py').read_text() +
     '\nensure_stopped = lambda: None\n_original_install = install\n'
     'def install(source, **kwargs):\n'
     f'    return _original_install(source, Path({str(target)!r}), **kwargs)\n')

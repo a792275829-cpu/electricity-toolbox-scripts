@@ -84,7 +84,7 @@ class PlanTests(unittest.TestCase):
         dist = base / "dist"
         (dist / "updates").mkdir(parents=True)
         (dist / "updates" / "0.1.22-to-0.1.23.patch.tar.xz").write_bytes(b"p")
-        (dist / "tauri-build" / "python-download").mkdir(parents=True)
+        (dist / "macos-build" / "python-download").mkdir(parents=True)
         (dist / "样例.zip").write_bytes(b"z")
         for version in ("0.1.21", "0.1.22", "0.1.23"):
             (dist / installer(version)).write_bytes(b"d")
@@ -125,7 +125,7 @@ class PlanTests(unittest.TestCase):
             dist = self.build_dist(base)
             items = clean_workspace.plan(1, dist=dist, target=base / "t", payload=base / "p")
             names = {item.relative_to(base).as_posix() for item in items}
-            for kept in ("dist/updates", "dist/tauri-build", "dist/样例.zip"):
+            for kept in ("dist/updates", "dist/macos-build", "dist/样例.zip"):
                 self.assertNotIn(kept, names)
 
     def test_apply_removes_the_plan_and_reports_bytes(self):

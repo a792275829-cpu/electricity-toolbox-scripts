@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT / 'desktop/python'), str(ROOT / 'packaging/tauri'), str(ROOT), str(ROOT / '电力工具箱')]
+sys.path[:0] = [str(ROOT / 'desktop/python'), str(ROOT / 'packaging/macos'), str(ROOT), str(ROOT / '电力工具箱')]
 from auto_install import AutoInstall, app_version, run
 from github_update import GitHubUpdater, Release
 from service_bridge import DesktopService
@@ -151,7 +151,7 @@ int main(void) { @autoreleasepool {
             image = root / 'image'
             self.bundle(image / '电力工具箱.app', '0.2.0', startup=failure if failure in {'crash', 'timeout'} else 'healthy')
             # Only ignore unrelated real apps in this temporary installer fixture.
-            installer = (ROOT / 'packaging/tauri/install_user_app.py').read_text()
+            installer = (ROOT / 'packaging/macos/install_user_app.py').read_text()
             installer += ('\nensure_stopped = lambda: None\n_original_install = install\n'
                           'def install(source, **kwargs):\n'
                           f'    return _original_install(source, Path({str(target)!r}), **kwargs)\n')

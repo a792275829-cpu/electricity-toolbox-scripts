@@ -43,7 +43,7 @@ jobs:
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 packaging/tauri/release_gate.py "$RELEASE_TAG" "$RELEASE_SHA" "$RELEASE_MODE"
+        run: python3 packaging/macos/release_gate.py "$RELEASE_TAG" "$RELEASE_SHA" "$RELEASE_MODE"
   build:
     name: Build release assets
     needs: preflight
@@ -76,7 +76,7 @@ jobs:
         with:
           node-version: "22.23.3"
           cache: npm
-          cache-dependency-path: desktop/package-lock.json
+          cache-dependency-path: 电力工具脚本/private-data-uploader-tool/package-lock.json
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           version: "0.13.7"
@@ -91,12 +91,8 @@ jobs:
         with:
           workspaces: desktop/gpui-pilot -> ../../logs/gpui-comparison/gpui-target
       - run: >-
-          uv pip install --python python --require-hashes --no-deps --only-binary :all: -r packaging/tauri/requirements-macos.lock -r packaging/tauri/requirements-build-macos.lock
+          uv pip install --python python --require-hashes --no-deps --only-binary :all: -r packaging/macos/requirements-macos.lock -r packaging/macos/requirements-build-macos.lock
       - run: python -m playwright install chromium
-      - run: npm ci
-        working-directory: desktop
-      - run: npm test
-        working-directory: desktop
       - run: python native/price-xlsx/build.py
       - name: Run all Python modules in isolated processes
         run: python tooling/run_tests.py --native --report logs/ci-tests.json
@@ -107,7 +103,7 @@ jobs:
         with:
           name: python-test-results
           path: logs/ci-tests.json
-      - run: python packaging/tauri/prepare_payload.py --target ${{ env.TARGET }}
+      - run: python packaging/macos/prepare_payload.py --target ${{ env.TARGET }}
         env:
           FORECAST_MASTER_URL: ${{ secrets.FORECAST_MASTER_URL }}
           FORECAST_MASTER_SHA256: ${{ vars.FORECAST_MASTER_SHA256 }}
@@ -117,16 +113,16 @@ jobs:
           export MACOSX_DEPLOYMENT_TARGET=14.0
           cargo test --release --locked --manifest-path desktop/gpui-pilot/Cargo.toml --target-dir logs/gpui-comparison/gpui-target
       - name: Build application for DMG
-        run: python packaging/tauri/build_gpui_app.py
+        run: python packaging/macos/build_gpui_app.py
       - name: Build Apple Silicon installer and verify restored patches
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          app="desktop/src-tauri/target/release/bundle/macos/电力工具箱.app"
-          python packaging/tauri/build_dmg.py "$app" --output dist
+          app="desktop/gpui-pilot/target/release/bundle/macos/电力工具箱.app"
+          python packaging/macos/build_dmg.py "$app" --output dist
           update_args=()
           if [[ "$RELEASE_MODE" == "full" ]]; then update_args+=(--full-only); fi
-          python packaging/tauri/build_updates.py "$app" --output dist "${update_args[@]}"
+          python packaging/macos/build_updates.py "$app" --output dist "${update_args[@]}"
           (cd dist && shasum -a 256 -c ./*.dmg.sha256)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -156,7 +152,7 @@ jobs:
         run: |
           git fetch origin "$RELEASE_SHA"
           git checkout --detach "$RELEASE_SHA"
-          python3 packaging/tauri/version.py check --tag "$RELEASE_TAG" --require-notes --repository "$GITHUB_REPOSITORY" --release-notes "$RUNNER_TEMP/release-notes.md"
+          python3 packaging/macos/version.py check --tag "$RELEASE_TAG" --require-notes --repository "$GITHUB_REPOSITORY" --release-notes "$RUNNER_TEMP/release-notes.md"
           if [[ "$TAG_EXISTS" == "false" ]]; then
             git -c "user.name=github-actions[bot]" -c user.email=41898282+github-actions[bot]@users.noreply.github.com tag -a "$RELEASE_TAG" -m "Release $RELEASE_TAG ($RELEASE_MODE)" "$RELEASE_SHA"
             git push origin "refs/tags/$RELEASE_TAG"
@@ -187,7 +183,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 packaging/tauri/release_gate.py "$RELEASE_TAG" "$RELEASE_SHA" "$RELEASE_MODE" --require-tag
+          python3 packaging/macos/release_gate.py "$RELEASE_TAG" "$RELEASE_SHA" "$RELEASE_MODE" --require-tag
           test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = "true"
           gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/draft-assets"
           while IFS= read -r asset; do
@@ -200,7 +196,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" > "$RUNNER_TEMP/draft.json"
           mkdir "$RUNNER_TEMP/draft"
           gh release download "$RELEASE_TAG" --pattern update-manifest.json --pattern '*.dmg.sha256' --dir "$RUNNER_TEMP/draft"
-          python3 packaging/tauri/validate_installer.py "$RUNNER_TEMP/draft.json" --index "$RUNNER_TEMP/draft/update-manifest.json" --checksum "$RUNNER_TEMP/draft/"*.dmg.sha256
+          python3 packaging/macos/validate_installer.py "$RUNNER_TEMP/draft.json" --index "$RUNNER_TEMP/draft/update-manifest.json" --checksum "$RUNNER_TEMP/draft/"*.dmg.sha256
       - name: Publish and verify the public updater
         env:
           GH_TOKEN: ${{ github.token }}
@@ -225,5 +221,5 @@ jobs:
             [[ "$url" == "https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/"* ]]
             curl --fail --silent --show-error --retry 4 --max-time 45 --location "$url" -o "$check/${url##*/}"
           done < "$check/urls"
-          python3 packaging/tauri/validate_installer.py "$check/release.json" --index "$check/update-manifest.json" --checksum "$check/"*.dmg.sha256 --public
+          python3 packaging/macos/validate_installer.py "$check/release.json" --index "$check/update-manifest.json" --checksum "$check/"*.dmg.sha256 --public
           echo "已验证 $RELEASE_TAG · $RELEASE_SHA · $RELEASE_MODE" >> "$GITHUB_STEP_SUMMARY"

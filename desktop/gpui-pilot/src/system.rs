@@ -1265,32 +1265,58 @@ async fn wait_job(
     }
 }
 
+fn source_version(root: &Path) -> Result<String, String> {
+    let spec = fs::read(root.join("packaging/macos/app.json")).map_err(|error| error.to_string())?;
+    let spec: Value = serde_json::from_slice(&spec).map_err(|error| error.to_string())?;
+    spec["version"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "无法读取源码版本".into())
+}
+
+pub fn offline_command(root: &Path, data: &Path) -> Result<Command, String> {
+    let root = root.canonicalize().map_err(|error| error.to_string())?;
+    let data = data.canonicalize().map_err(|error| error.to_string())?;
+    let sandbox = root.join("logs/gpui-comparison");
+    if data == sandbox || !data.starts_with(&sandbox) {
+        return Err("样例数据必须位于 logs/gpui-comparison/ 下的独立目录。".into());
+    }
+    let mut command = python_command(
+        &root.join(".venv/bin/python"),
+        &root,
+        &root.join("desktop/tests/python/gpui_offline_entry.py"),
+        &source_version(&root)?,
+    );
+    command
+        .env("TOOLBOX_DATA_ROOT", data)
+        .env("TOOLBOX_GPUI_OFFLINE_FIXTURE", "1")
+        .env_remove("TOOLBOX_APP_BUNDLE");
+    Ok(command)
+}
+
 pub fn source_command(root: &Path, home: &Path) -> Result<Command, String> {
     let python = root.join(".venv/bin/python");
     let data = home.join("data");
     let setup = Command::new(&python)
         .args(["-B"])
-        .arg(root.join("packaging/tauri/workspace_layout.py"))
+        .arg(root.join("packaging/macos/workspace_layout.py"))
         .arg(home)
         .output()
         .map_err(|error| error.to_string())?;
     if !setup.status.success() {
         return Err(String::from_utf8_lossy(&setup.stderr).into_owned());
     }
-    let spec = fs::read(root.join("desktop/src-tauri/tauri.conf.json"))
-        .map_err(|error| error.to_string())?;
-    let spec: Value = serde_json::from_slice(&spec).map_err(|error| error.to_string())?;
     let mut command = python_command(
         &python,
         root,
         &root.join("desktop/python/service_bridge.py"),
-        text(&spec["version"]),
+        &source_version(root)?,
     );
     command
         .env("TOOLBOX_DATA_ROOT", data)
         .env_remove("TOOLBOX_APP_BUNDLE")
         .env_remove("TOOLBOX_PORTABLE")
-        .env_remove("TOOLBOX_WEBVIEW_PILOT_FIXTURE");
+        .env_remove("TOOLBOX_GPUI_OFFLINE_FIXTURE");
     Ok(command)
 }
 
@@ -1346,7 +1372,7 @@ pub fn installed_command() -> Result<Command, String> {
         .env("TOOLBOX_APP_BUNDLE", bundle)
         .env("TOOLBOX_PORTABLE", "1")
         .env("PLAYWRIGHT_BROWSERS_PATH", runtime.join("ms-playwright"))
-        .env_remove("TOOLBOX_WEBVIEW_PILOT_FIXTURE");
+        .env_remove("TOOLBOX_GPUI_OFFLINE_FIXTURE");
     Ok(command)
 }
 

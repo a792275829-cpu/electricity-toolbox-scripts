@@ -43,7 +43,7 @@ git ls-files -co --exclude-standard -z |
 "$workspace_root/.venv/bin/python" -B -c '
 import sys
 from pathlib import Path
-sys.path.insert(0, "packaging/tauri")
+sys.path.insert(0, "packaging/macos")
 from prepare_payload import prepare_forecast_seed, validate_runtime_assets
 validate_runtime_assets(Path(sys.argv[1]))
 prepare_forecast_seed(Path(sys.argv[1]))

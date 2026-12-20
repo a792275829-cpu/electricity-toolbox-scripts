@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "packaging/tauri"))
+sys.path.insert(0, str(ROOT / "packaging/macos"))
 FONT = ROOT / "风力预测截图/fonts/NotoSerifSC.ttf"
 MODULE = ROOT / "风力预测截图/wind_forecast_screenshot.py"
 

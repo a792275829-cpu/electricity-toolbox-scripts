@@ -1,7 +1,6 @@
 use super::*;
 use gpui_kit::component::input::Input;
 use jiff::{Span, civil::Date};
-use std::time::Instant;
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -27,12 +26,10 @@ pub struct Palette {
 
 impl Palette {
     fn new(window: &Window) -> Self {
-        if theme_override().unwrap_or_else(|| {
-            matches!(
-                window.appearance(),
-                WindowAppearance::Dark | WindowAppearance::VibrantDark
-            )
-        }) {
+        if matches!(
+            window.appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        ) {
             Self {
                 surface: 0x1b222a,
                 sidebar: 0x171d24,
@@ -188,42 +185,12 @@ pub fn overlay(p: Palette) -> Stateful<Div> {
         .bg(rgba(p.shade))
 }
 
-pub fn theme_override() -> Option<bool> {
-    match std::env::var("TOOLBOX_COMPARISON_THEME").as_deref() {
-        Ok("dark") => Some(true),
-        Ok("light") => Some(false),
-        _ => None,
-    }
-}
-
 pub fn shift_date(date: &str, days: i64) -> String {
     date.parse::<Date>()
         .ok()
         .and_then(|date| date.checked_add(Span::new().days(days)).ok())
         .map(|date| date.to_string())
         .unwrap_or_default()
-}
-
-/// Samples the render callbacks following an input during the local comparison.
-pub fn interaction_receipt(window: &Window, action: &'static str, start: Instant) {
-    if std::env::var_os("TOOLBOX_COMPARISON_INTERACTIONS").is_none() {
-        return;
-    }
-    window.on_next_frame(move |window, _| {
-        let first_frame = Instant::now();
-        window.on_next_frame(move |_, _| {
-            let _ = toolbox_desktop_rpc::record_interaction(
-                action,
-                start.elapsed().as_secs_f64() * 1000.,
-            );
-            if action == "scroll" {
-                let _ = toolbox_desktop_rpc::record_interaction(
-                    "scroll_frame",
-                    first_frame.elapsed().as_secs_f64() * 1000.,
-                );
-            }
-        });
-    });
 }
 
 impl Pilot {
@@ -321,9 +288,7 @@ impl Pilot {
                                 if view.current == id && !view.commands {
                                     return;
                                 }
-                                let start = Instant::now();
                                 view.navigate(&id, window, cx);
-                                interaction_receipt(window, "switch", start);
                             }))
                     }),
             );
@@ -1176,7 +1141,6 @@ impl Pilot {
                     .border_1()
                     .border_color(rgb(p.border))
                     .bg(rgb(p.surface))
-                    .on_scroll(|_, window, _| interaction_receipt(window, "scroll", Instant::now()))
                     .when(matches.is_empty(), |log| log.child("未找到匹配内容"))
                     .when(query.is_empty() && data.is_empty(), |log| {
                         log.child("暂无运行日志")

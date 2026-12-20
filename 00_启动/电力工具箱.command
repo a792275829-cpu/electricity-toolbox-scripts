@@ -3,9 +3,13 @@ set -euo pipefail
 root_dir=${0:A:h:h}
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 export MACOSX_DEPLOYMENT_TARGET=14.0
-unset TOOLBOX_WEBVIEW_UI TOOLBOX_WEBVIEW_UI_SAMPLE TOOLBOX_WEBVIEW_PILOT TOOLBOX_WEBVIEW_PILOT_FIXTURE
 unset TOOLBOX_APP_BUNDLE TOOLBOX_UPDATE_HEALTH_FILE
-app_home="$HOME/Library/Application Support/com.electricity.toolbox/development/data/webview-ui"
+development="$HOME/Library/Application Support/com.electricity.toolbox/development/data"
+app_home="$development/gpui"
+# Keep using the source data created before the directory name changed.
+if [[ ! -e "$app_home" && -d "$development/webview-ui/data" ]]; then
+  app_home="$development/webview-ui"
+fi
 manifest="$root_dir/desktop/gpui-pilot/Cargo.toml"
 target="$root_dir/logs/gpui-comparison/gpui-target"
 case "${1:-}" in
