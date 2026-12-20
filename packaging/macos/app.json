@@ -1,6 +1,6 @@
 {
   "productName": "电力工具箱",
-  "version": "0.1.40",
+  "version": "0.2.0",
   "identifier": "com.electricity.toolbox",
   "minimumSystemVersion": "14.0",
   "signingIdentity": "-"
