@@ -705,7 +705,7 @@ impl Pilot {
     }
 
     fn shutdown(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.closing {
+        if self.closing || self.flush_account_before_shutdown(window, cx) {
             return;
         }
         self.closing = true;

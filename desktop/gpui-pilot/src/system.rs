@@ -20,6 +20,11 @@ pub struct SystemPanel {
     password: Entity<InputState>,
     loaded: bool,
     saving: bool,
+    account_dirty: bool,
+    shutdown_after_account_save: bool,
+    account_revision: u64,
+    account_timer: Option<Task<()>>,
+    show_password: bool,
     credentials: Value,
     diagnostics: Value,
     diagnostics_pending: bool,
@@ -35,15 +40,37 @@ pub struct SystemPanel {
 
 impl SystemPanel {
     pub fn new(window: &mut Window, cx: &mut Context<Pilot>) -> Self {
+        let username = cx.new(|cx| InputState::new(window, cx).placeholder("账号"));
+        let password = cx.new(|cx| InputState::new(window, cx).placeholder("密码").masked(true));
+        for input in [&username, &password] {
+            cx.subscribe_in(
+                input,
+                window,
+                |view, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => view.account_edited(window, cx),
+                    InputEvent::Blur if view.system.credentials["running"] != true => {
+                        view.schedule_account(Duration::from_millis(500), true, window, cx);
+                    }
+                    InputEvent::PressEnter { .. } => view.save_account(true, window, cx),
+                    _ => {}
+                },
+            )
+            .detach();
+        }
         Self {
             tab: SystemTab::Tasks,
             record: None,
             all_tasks: false,
             hidden: HashSet::new(),
-            username: cx.new(|cx| InputState::new(window, cx).placeholder("账号")),
-            password: cx.new(|cx| InputState::new(window, cx).placeholder("密码").masked(true)),
+            username,
+            password,
             loaded: false,
             saving: false,
+            account_dirty: false,
+            shutdown_after_account_save: false,
+            account_revision: 0,
+            account_timer: None,
+            show_password: false,
             credentials: Value::Null,
             diagnostics: Value::Null,
             diagnostics_pending: false,
@@ -57,6 +84,19 @@ impl SystemPanel {
             job: String::new(),
         }
     }
+}
+
+fn mask_username(username: &str) -> String {
+    let username = username.trim();
+    if username.chars().count() <= 3 {
+        return username.to_owned();
+    }
+    let first = username.chars().take(2).collect::<String>();
+    let last = username
+        .chars()
+        .skip(username.chars().count() - 2)
+        .collect::<String>();
+    format!("{first}***{last}")
 }
 
 impl Pilot {
@@ -87,55 +127,192 @@ impl Pilot {
                         view.system.password.update(cx, |input, cx| {
                             input.set_value(text(&saved["password"]), window, cx)
                         });
-                        view.check_account("ui.credentials.status", window, cx);
+                        if !text(&saved["username"]).is_empty()
+                            && !text(&saved["password"]).is_empty()
+                        {
+                            view.check_account("ui.credentials.verify", window, cx);
+                        } else {
+                            view.check_account("ui.credentials.status", window, cx);
+                        }
                     }
-                    Err(error) => view.error = error,
+                    Err(_) => {
+                        view.system.credentials = json!({
+                            "text":"读取失败，请检查本机账号配置文件", "kind":"error"
+                        });
+                    }
                 }
             },
         );
     }
 
-    fn save_account(&mut self, window: &Window, cx: &mut Context<Self>) {
+    fn account_edited(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.system.account_dirty = true;
+        self.system.editing_account = true;
+        self.system.account_revision += 1;
+        if self.system.credentials["running"] == true {
+            self.call(
+                "ui.credentials.cancel",
+                json!({}),
+                window,
+                cx,
+                |_, _, _, _| {},
+            );
+        }
+        self.system.credentials = json!({"text":"账号已修改，等待自动保存","kind":"neutral"});
+        self.schedule_account(Duration::from_secs(1), false, window, cx);
+        cx.notify();
+    }
+
+    fn schedule_account(
+        &mut self,
+        delay: Duration,
+        leaving: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.system.account_dirty && self.system.credentials["text"] != "账号已保存，待验证"
+        {
+            return;
+        }
+        self.system.account_timer = Some(cx.spawn_in(window, async move |view, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                let focused = view.account_focused(window, cx);
+                view.save_account(leaving && !focused, window, cx);
+            });
+        }));
+    }
+
+    fn account_focused(&self, window: &Window, cx: &App) -> bool {
+        self.status
+            && self.system.tab == SystemTab::Account
+            && [&self.system.username, &self.system.password]
+                .iter()
+                .any(|input| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    pub(crate) fn flush_account_before_shutdown(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.system.account_timer.take();
+        if !self.system.account_dirty || self.account_values(cx).is_none() {
+            return false;
+        }
+        self.system.shutdown_after_account_save = true;
+        self.save_account(false, window, cx);
+        true
+    }
+
+    fn account_values(&self, cx: &App) -> Option<Value> {
         let username = self.system.username.read(cx).value();
         let password = self.system.password.read(cx).value();
-        if username.trim().is_empty() || password.is_empty() {
-            self.system.credentials = json!({"text":"请填写账号和密码。"});
-            cx.notify();
+        (!username.trim().is_empty() && !password.is_empty())
+            .then(|| json!({ "username": username.as_ref(), "password": password.as_ref() }))
+    }
+
+    fn save_account(&mut self, verify: bool, window: &Window, cx: &mut Context<Self>) {
+        if !self.system.loaded || self.system.saving {
+            return;
+        }
+        let Some(values) = self.account_values(cx) else {
+            if verify {
+                self.system.credentials = json!({
+                    "text":"账号和密码需填写完整，尚未保存","kind":"error"
+                });
+                cx.notify();
+            }
+            return;
+        };
+        if !self.system.account_dirty {
+            if verify {
+                self.check_account("ui.credentials.verify", window, cx);
+            }
             return;
         }
         self.system.saving = true;
+        let revision = self.system.account_revision;
         self.call(
             "ui.credentials.save",
-            json!({"username":username.as_ref(),"password":password.as_ref()}),
+            values,
             window,
             cx,
-            |view, result, window, cx| {
+            move |view, result, window, cx| {
                 view.system.saving = false;
+                let shutting_down = std::mem::take(&mut view.system.shutdown_after_account_save);
+                if view.system.account_revision != revision {
+                    if shutting_down {
+                        view.shutdown(window, cx);
+                    } else {
+                        view.schedule_account(Duration::from_secs(1), false, window, cx);
+                    }
+                    return;
+                }
                 match result {
                     Ok(status) => {
+                        view.system.account_dirty = false;
                         view.system.credentials = status;
-                        view.system.editing_account = false;
-                        view.check_account("ui.credentials.verify", window, cx);
+                        if shutting_down {
+                            view.shutdown(window, cx);
+                        } else if verify || !view.account_focused(window, cx) {
+                            view.check_account("ui.credentials.verify", window, cx);
+                        }
                     }
-                    Err(error) => view.system.credentials = json!({"text":error}),
+                    Err(_) => {
+                        view.system.credentials = json!({
+                            "text":"保存失败，请检查本机文件写入权限","kind":"error","retry":true
+                        });
+                        if shutting_down {
+                            view.system.tab = SystemTab::Account;
+                            view.open_system(window, cx);
+                        }
+                    }
                 }
             },
         );
     }
 
     fn check_account(&self, method: &'static str, window: &Window, cx: &Context<Self>) {
-        self.call(method, json!({}), window, cx, |view, result, window, cx| {
-            view.system.credentials = result.unwrap_or_else(|error| json!({"text": error}));
-            if view.system.credentials["running"] == true {
-                cx.spawn_in(window, async move |view, cx| {
-                    cx.background_executor().timer(Duration::from_secs(1)).await;
-                    let _ = view.update_in(cx, |view, window, cx| {
-                        view.check_account("ui.credentials.status", window, cx)
-                    });
-                })
-                .detach();
-            }
-        });
+        let revision = self.system.account_revision;
+        self.call(
+            method,
+            json!({}),
+            window,
+            cx,
+            move |view, result, window, cx| {
+                if view.system.account_revision != revision || view.system.account_dirty {
+                    return;
+                }
+                view.system.credentials = result.unwrap_or_else(|_| {
+                    json!({
+                        "text":"验证状态读取失败，请重试","kind":"error","retry":true
+                    })
+                });
+                if view.system.credentials["kind"] == "valid" {
+                    view.system.editing_account = false;
+                    view.system.show_password = false;
+                    view.system
+                        .password
+                        .update(cx, |input, cx| input.set_masked(true, window, cx));
+                }
+                if view.system.credentials["running"] == true {
+                    cx.spawn_in(window, async move |view, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(350))
+                            .await;
+                        let _ = view.update_in(cx, |view, window, cx| {
+                            if view.system.account_revision == revision
+                                && view.system.credentials["running"] == true
+                            {
+                                view.check_account("ui.credentials.status", window, cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+            },
+        );
     }
 
     pub fn status_trigger(&self, p: Palette, cx: &Context<Self>) -> Div {
@@ -530,9 +707,19 @@ impl Pilot {
             || username.is_empty()
             || self.system.password.read(cx).value().is_empty()
             || self.system.credentials["kind"] == "error";
-        let can_login = self.tool()["actions"]
-            .as_array()
-            .is_some_and(|actions| actions.iter().any(|action| action["id"] == "login"))
+        let login_task = rows(&self.tasks)
+            .iter()
+            .rev()
+            .find(|task| task["tool_id"] == self.current.as_str());
+        let needs_login = self.system.credentials["kind"] == "manual"
+            || login_task.is_some_and(|task| {
+                task["state"] == "failed" && task["error_detail"]["login_kind"] == "verification"
+            });
+        let can_login = !pending
+            && needs_login
+            && rows(&self.tool()["actions"])
+                .iter()
+                .any(|action| action["id"] == "login")
             && !matches!(self.current.as_str(), "wps-writer" | "section-analysis");
         let account = column()
             .gap_2()
@@ -553,7 +740,7 @@ impl Pilot {
                                         .text_color(rgb(p.muted))
                                         .child("清能网站账号"),
                                 )
-                                .child(div().truncate().child(username)),
+                                .child(div().truncate().child(mask_username(&username))),
                         )
                         .child(quiet("edit-account", "修改", p, busy).h(px(26.)).on_click(
                             cx.listener(|view, _, _, cx| {
@@ -570,7 +757,7 @@ impl Pilot {
                     p,
                     div().flex_1().min_w_0().child(
                         Input::new(&self.system.username)
-                            .disabled(blocked)
+                            .disabled(!self.system.loaded || self.system.installing)
                             .aria_label("清能账号"),
                     ),
                 ))
@@ -580,10 +767,36 @@ impl Pilot {
                     p,
                     div().flex_1().min_w_0().child(
                         Input::new(&self.system.password)
-                            .disabled(blocked)
+                            .disabled(!self.system.loaded || self.system.installing)
                             .aria_label("清能密码"),
                     ),
                 ))
+                .child(
+                    quiet(
+                        "show-account-password",
+                        if self.system.show_password {
+                            "☑ 显示密码"
+                        } else {
+                            "☐ 显示密码"
+                        },
+                        p,
+                        blocked,
+                    )
+                    .role(Role::CheckBox)
+                    .aria_label("显示密码")
+                    .aria_selected(self.system.show_password)
+                    .justify_start()
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if !blocked {
+                            view.system.show_password = !view.system.show_password;
+                            let masked = !view.system.show_password;
+                            view.system.password.update(cx, |input, cx| {
+                                input.set_masked(masked, window, cx);
+                            });
+                            cx.notify();
+                        }
+                    })),
+                )
             })
             .child(
                 div()
@@ -599,26 +812,18 @@ impl Pilot {
                 line()
                     .gap_1()
                     .flex_wrap()
-                    .when(show_account, |bar| {
-                        bar.child(
-                            button("save-account", "保存并验证", p, true, blocked).on_click(
+                    .when(
+                        self.system.credentials["retry"] == true && !pending,
+                        |bar| {
+                            bar.child(quiet("check-account", "重试验证", p, blocked).on_click(
                                 cx.listener(move |view, _, window, cx| {
                                     if !blocked {
-                                        view.save_account(window, cx);
+                                        view.save_account(true, window, cx);
                                     }
                                 }),
-                            ),
-                        )
-                    })
-                    .when(!show_account && !pending, |bar| {
-                        bar.child(quiet("check-account", "重新验证", p, blocked).on_click(
-                            cx.listener(move |view, _, window, cx| {
-                                if !blocked {
-                                    view.check_account("ui.credentials.verify", window, cx);
-                                }
-                            }),
-                        ))
-                    })
+                            ))
+                        },
+                    )
                     .when(pending, |bar| {
                         bar.child(quiet("cancel-account", "停止验证", p, false).on_click(
                             cx.listener(|view, _, window, cx| {
@@ -628,8 +833,9 @@ impl Pilot {
                     })
                     .when(can_login, |bar| {
                         bar.child(
-                            quiet("manual-login", "打开浏览器人工登录", p, self.busy()).on_click(
+                            quiet("manual-login", "打开登录窗口", p, self.busy()).on_click(
                                 cx.listener(|view, _, window, cx| {
+                                    view.status = false;
                                     view.start_action("login", window, cx);
                                 }),
                             ),
@@ -846,6 +1052,9 @@ impl Pilot {
                         tab.bg(rgb(p.surface)).font_weight(FontWeight::SEMIBOLD)
                     })
                     .on_click(cx.listener(move |view, _, window, cx| {
+                        if view.system.tab == SystemTab::Account && tab != SystemTab::Account {
+                            view.schedule_account(Duration::from_millis(500), true, window, cx);
+                        }
                         view.system.tab = tab;
                         view.open_system(window, cx);
                         cx.notify();
@@ -881,8 +1090,9 @@ impl Pilot {
                             .shadow_lg()
                             .occlude()
                             .overflow_hidden()
-                            .on_mouse_down_out(cx.listener(|view, _, _, cx| {
+                            .on_mouse_down_out(cx.listener(|view, _, window, cx| {
                                 view.status = false;
+                                view.schedule_account(Duration::from_millis(500), true, window, cx);
                                 cx.notify();
                             }))
                             .child(tabs)
