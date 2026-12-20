@@ -647,6 +647,7 @@ impl Pilot {
                 tail
             };
             if is_active {
+                let preview = message.split_whitespace().collect::<Vec<_>>().join(" ");
                 let fill = percent
                     .map(|value| {
                         div()
@@ -687,6 +688,8 @@ impl Pilot {
                                 .min_w_0()
                                 .gap_2()
                                 .px(px(10.))
+                                .text_size(px(13.))
+                                .line_height(px(18.))
                                 .rounded(px(8.))
                                 .cursor_pointer()
                                 .role(Role::Button)
@@ -695,21 +698,33 @@ impl Pilot {
                                 .aria_label(format!("{live_state} · 查看日志"))
                                 .aria_expanded(self.logs_open)
                                 .hover(|row| row.bg(rgb(p.subtle)))
-                                .child(div().size(px(6.5)).rounded_full().bg(rgb(p.accent)))
-                                .child(div().font_weight(FontWeight::SEMIBOLD).child(live_state))
+                                .child(
+                                    div()
+                                        .size(px(6.5))
+                                        .flex_shrink_0()
+                                        .rounded_full()
+                                        .bg(rgb(p.accent)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .whitespace_nowrap()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(live_state),
+                                )
                                 .child(
                                     div()
                                         .flex_1()
+                                        .min_w_0()
                                         .truncate()
-                                        .text_size(px(12.))
                                         .text_color(rgb(p.muted))
-                                        .child(if message.is_empty() {
-                                            "暂无运行日志".to_owned()
+                                        .child(if preview.is_empty() {
+                                            "暂无运行日志".into()
                                         } else {
-                                            message
+                                            preview
                                         }),
                                 )
-                                .child(icon("m4 6 4 4 4-4", p.muted))
+                                .child(div().flex_shrink_0().child(icon("m4 6 4 4 4-4", p.muted)))
                                 .on_click(
                                     cx.listener(|view, _, window, cx| view.toggle_log(window, cx)),
                                 ),
@@ -722,6 +737,7 @@ impl Pilot {
                                 false,
                                 task["cancellable"] != true || task["state"] == "cancelling",
                             )
+                            .flex_shrink_0()
                             .text_color(rgb(p.danger))
                             .on_click(cx.listener(
                                 move |view, _, window, cx| {
