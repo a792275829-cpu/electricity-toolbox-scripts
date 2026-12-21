@@ -180,14 +180,15 @@ impl Pilot {
                         {
                             view.detect_date(path.to_owned(), window, cx);
                         }
-                        let version = text(&view.boot["version"]).to_owned();
-                        window.on_next_frame(move |window, _| {
-                            window.on_next_frame(move |_, _| {
-                                if !offline && let Err(error) = system::health_receipt(&version) {
+                        if !offline {
+                            let version = text(&view.boot["version"]).to_owned();
+                            // macOS can suspend frame callbacks for an occluded window.
+                            window.defer(cx, move |_, _| {
+                                if let Err(error) = system::health_receipt(&version) {
                                     eprintln!("更新启动确认失败：{error}");
                                 }
                             });
-                        });
+                        }
                     }
                     Err(error) => {
                         eprintln!("工具箱启动失败：{error}");
