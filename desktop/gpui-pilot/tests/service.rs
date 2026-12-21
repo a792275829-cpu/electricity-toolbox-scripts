@@ -183,9 +183,9 @@ fn run_delta_update_rpc(production: bool) {
         backend.request("shutdown", json!({}))?;
         backend.wait().map_err(|error| error.to_string())?;
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
-        while !folder.join("release/0.1.14.launched").exists() {
+        while !folder.join("state/update-result.json").is_file() {
             if std::time::Instant::now() > deadline {
-                return Err("updated app did not relaunch".into());
+                return Err("installer did not report the update result".into());
             }
             std::thread::sleep(Duration::from_millis(100));
         }
