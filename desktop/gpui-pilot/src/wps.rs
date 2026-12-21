@@ -43,12 +43,12 @@ pub struct Wps {
     review: bool,
     show_preview: bool,
     target_summary: bool,
-    drilled: bool,
+    pub(crate) drilled: bool,
     after_save: Option<WpsExit>,
 }
 
 pub struct Draft {
-    index: usize,
+    pub(crate) index: usize,
     raw: Value,
     fields: HashMap<&'static str, Entity<InputState>>,
     regions: Vec<[Entity<InputState>; 6]>,
@@ -64,7 +64,12 @@ fn input(value: &str, window: &mut Window, cx: &mut Context<Pilot>) -> Entity<In
 }
 
 impl Draft {
-    fn make(index: usize, raw: Value, window: &mut Window, cx: &mut Context<Pilot>) -> Self {
+    pub(crate) fn make(
+        index: usize,
+        raw: Value,
+        window: &mut Window,
+        cx: &mut Context<Pilot>,
+    ) -> Self {
         let fields = ROW_FIELDS
             .into_iter()
             .map(|(key, _)| (key, input(text(&raw[key]), window, cx)))
@@ -81,7 +86,7 @@ impl Draft {
         }
     }
 
-    fn value(&self, cx: &App) -> Value {
+    pub(crate) fn value(&self, cx: &App) -> Value {
         let mut raw = self.raw.clone();
         for (key, field) in &self.fields {
             raw[*key] = json!(field.read(cx).value().as_ref().trim());
@@ -832,11 +837,18 @@ impl Pilot {
             self.complete_wps_exit(next, window, cx);
             return;
         }
+        let keep =
+            matches!(next, WpsExit::Close) && !self.offline && self.prefs["restore"] != false;
+        let choices: &[&str] = if keep {
+            &["保存并继续", "放弃修改", "取消", "保留草稿并退出"]
+        } else {
+            &["保存并继续", "放弃修改", "取消"]
+        };
         let answer = window.prompt(
             PromptLevel::Warning,
             "WPS 配置有未保存修改",
             Some("离开前要保存当前配置吗？"),
-            &["保存并继续", "放弃修改", "取消"],
+            choices,
             cx,
         );
         cx.spawn_in(window, async move |view, cx| {
@@ -845,6 +857,12 @@ impl Pilot {
                 Ok(0) => {
                     view.wps.after_save = Some(next);
                     view.validate_wps(window, cx);
+                }
+                Ok(3) if keep => {
+                    if view.preserve_draft(window, cx) {
+                        view.wps.draft = None;
+                        view.complete_wps_exit(next, window, cx);
+                    }
                 }
                 Ok(1) => {
                     view.wps.draft = None;
@@ -1143,6 +1161,7 @@ impl Pilot {
                 .child(
                     column()
                         .w(px(760.))
+                        .max_w(relative(0.96))
                         .max_h(px(530.))
                         .p_4()
                         .bg(rgb(p.surface))

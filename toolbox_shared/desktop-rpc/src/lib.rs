@@ -52,6 +52,13 @@ pub struct Backend {
 impl Backend {
     pub fn spawn(
         mut command: Command,
+        receive: impl FnMut(Notice) + Send + 'static,
+    ) -> Result<Arc<Self>, String> {
+        Self::launch(&mut command, receive)
+    }
+
+    pub fn launch(
+        command: &mut Command,
         mut receive: impl FnMut(Notice) + Send + 'static,
     ) -> Result<Arc<Self>, String> {
         command

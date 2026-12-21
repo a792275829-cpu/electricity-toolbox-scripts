@@ -20,7 +20,7 @@ pub struct SystemPanel {
     password: Entity<InputState>,
     loaded: bool,
     saving: bool,
-    account_dirty: bool,
+    pub(crate) account_dirty: bool,
     shutdown_after_account_save: bool,
     account_revision: u64,
     account_timer: Option<Task<()>>,
@@ -389,8 +389,9 @@ impl Pilot {
     }
 
     fn task_list(&self, p: Palette, cx: &Context<Self>) -> Div {
-        let tasks: Vec<_> = rows(&self.tasks)
+        let tasks: Vec<_> = rows(&self.history)
             .iter()
+            .chain(rows(&self.tasks))
             .rev()
             .filter(|task| !self.system.hidden.contains(text(&task["id"])))
             .collect();
@@ -403,8 +404,8 @@ impl Pilot {
         for task in tasks.iter().take(limit) {
             let id = text(&task["id"]).to_owned();
             let time = text(&task["started_at"])
-                .get(11..19)
-                .or_else(|| text(&task["created_at"]).get(11..19))
+                .get(5..19)
+                .or_else(|| text(&task["created_at"]).get(5..19))
                 .unwrap_or_default();
             let name = text(&task["name"]);
             let state = crate::view::task_label(text(&task["state"]));
@@ -442,7 +443,28 @@ impl Pilot {
                             )
                             .on_click(cx.listener({
                                 let id = id.clone();
-                                move |view, _, _, cx| {
+                                let archived = task["archived"] == true;
+                                move |view, _, window, cx| {
+                                    if archived {
+                                        let key = id.clone();
+                                        view.call(
+                                            "history.logs",
+                                            json!({"id":id}),
+                                            window,
+                                            cx,
+                                            move |view, result, _, _| {
+                                                if let Ok(log) = result {
+                                                    view.logs.insert(
+                                                        key,
+                                                        rows(&log)
+                                                            .iter()
+                                                            .map(|l| text(l).to_owned())
+                                                            .collect(),
+                                                    );
+                                                }
+                                            },
+                                        );
+                                    }
                                     view.system.record = Some(id.clone());
                                     view.status = false;
                                     cx.notify();
@@ -503,6 +525,7 @@ impl Pilot {
                                     view.system.hidden.extend(
                                         rows(&view.tasks)
                                             .iter()
+                                            .chain(rows(&view.history))
                                             .filter(|task| task["state"] == "succeeded")
                                             .map(|task| text(&task["id"]).to_owned()),
                                     );
@@ -531,11 +554,15 @@ impl Pilot {
     pub fn task_record(&self, p: Palette, cx: &Context<Self>) -> impl IntoElement {
         let task = rows(&self.tasks)
             .iter()
+            .chain(rows(&self.history))
             .find(|task| task["id"].as_str() == self.system.record.as_deref())
             .unwrap_or(&Value::Null);
         let id = text(&task["id"]).to_owned();
         let owner = text(&task["tool_id"]).to_owned();
-        let failed = task["state"] == "failed" && !owner.is_empty();
+        let review = owner == "wps-writer" && task["action"] == "run";
+        let can_retry = task["state"] == "failed" && !owner.is_empty() && task["archived"] != true;
+        let can_review =
+            review && matches!(text(&task["state"]), "failed" | "interrupted" | "cancelled");
         let log = self
             .logs
             .get(&id)
@@ -543,6 +570,9 @@ impl Pilot {
             .unwrap_or_default();
         overlay(p).child(
             column()
+                .id("task-record")
+                .max_h(px(520.))
+                .overflow_y_scroll()
                 .w(px(650.))
                 .gap_3()
                 .p_4()
@@ -569,9 +599,11 @@ impl Pilot {
                 .child(format!(
                     "{} · {}",
                     crate::view::task_label(text(&task["state"])),
-                    text(&task["started_at"])
+                    task["started_at"]
+                        .as_str()
+                        .unwrap_or(text(&task["created_at"]))
                 ))
-                .when(failed, |panel| {
+                .when(!text(&task["error"]).is_empty(), |panel| {
                     panel.child(
                         div()
                             .text_color(rgb(p.danger))
@@ -620,11 +652,11 @@ impl Pilot {
                     line()
                         .gap_2()
                         .justify_end()
-                        .when(failed, |bar| {
+                        .when(can_retry || can_review, |bar| {
                             bar.child(
                                 button(
                                     "retry-record",
-                                    if owner == "wps-writer" && task["action"] == "run" {
+                                    if review {
                                         "前往 WPS 核对结果"
                                     } else {
                                         "重试任务"
@@ -638,7 +670,7 @@ impl Pilot {
                                     move |view, _, window, cx| {
                                         view.system.record = None;
                                         view.navigate(&owner, window, cx);
-                                        if owner != "wps-writer" {
+                                        if !review && view.current == owner && !view.wps_dirty(cx) {
                                             view.retry_task(id.clone(), window, cx);
                                         }
                                     }

@@ -1311,7 +1311,7 @@ impl Pilot {
         }
     }
 
-    fn apply_patch(
+    pub(crate) fn apply_patch(
         &mut self,
         owner: &str,
         result: Result<Value, String>,

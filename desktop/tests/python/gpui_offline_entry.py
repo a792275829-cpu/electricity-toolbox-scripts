@@ -58,7 +58,7 @@ class FixtureService(DesktopService):
         if method in {"start", "prepare_task"}:
             if params.get("tool_id") not in {"online-energy", "market-report"} or params.get("action", "run") != "run":
                 raise ValueError("样例模式仅支持导出上网电量和生成日报，不连接网站。")
-        elif method not in {"ping", "catalog", "tasks", "events", "task.retry", "cancel", "shutdown", "request_close"}:
+        elif method not in {"ping", "health.startup", "history.list", "history.logs", "history.clear", "catalog", "tasks", "events", "task.retry", "cancel", "shutdown", "request_close"}:
             raise ValueError("样例模式不支持此操作。")
         return super().call(method, params)
 

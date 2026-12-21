@@ -13,7 +13,10 @@ Python 业务服务（desktop/python/service_bridge.py、电力工具箱/toolbox
 ```
 
 - **协议与任务隔离**：服务端仅接受白名单 `tool_id`、动作与字段；`start` 请求按唯一标识防重放，失败不自动重试并保留首条有效错误、退出码与脱敏 traceback；只读检查在后台线程池派发，不阻塞状态查询与取消响应；采集/分析支持进程组取消，写入/上传走协作取消。
-- **退出保护**：退出前检查正在运行的任务，用户确认后请求取消，等待后台安全收尾。Python 后台断连时可以关闭窗口或按 `⌘Q`。
+- **窗口与退出**：默认有任务时点红色关闭按钮或按 `⌘W` 隐藏应用，任务结束后仍驻留，点 Dock 图标恢复。空闲时关闭主窗口或按 `⌘Q` 走退出检查，有任务时确认取消后等待收尾。窄窗可点“工具”切换，宽窗可按 `⌘B` 折叠侧栏。
+- **设置与恢复**：`⌘,` 打开设置，可调整外观、后台通知、窗口记忆和表单恢复。窗口、表单及未保存的市场补录和 WPS 草稿每 4 秒检查一次，有变动时写入数据目录的 `.toolbox/desktop/`。跨日启动使用各工具默认日期。草稿恢复需确认，账号仍由独立机制管理。
+- **任务历史**：任务中心可查看 30 天内的本地任务摘要和 7 天内的脱敏日志。设置中清理往期记录会保留本次运行任务与业务文件。历史记录不提供整批重放。
+- **后台异常**：连续断连最多自动尝试 3 次，稳定运行 60 秒后重新计数。失败后可点“重启后台”。中断的任务不会自动执行，请先核对文件与上传结果。
 - **核心交互**：侧栏直达 16 个业务工具，支持文件选择、拖放、日期键盘输入、系统深色模式、任务取消、日志筛选和导出。按 `⌘K` 搜索工具，按 `⌘Enter` 执行，按 `⌘.` 打开任务、清能账号、诊断和更新面板。上传、文件归类及 WPS 覆盖由共享业务服务先生成确认内容。
 - **WPS**：可编辑来源、金山文档链接和区域，导入/导出模板，预览后写入并回读。中断后按目标核对上次结果并续写，已完成的目标由后台阻止重复写入。
 
@@ -35,6 +38,16 @@ RUSTC_WRAPPER="$PWD/desktop/gpui-pilot/rustc-gpui.sh" MACOSX_DEPLOYMENT_TARGET=1
   cargo test --release --manifest-path desktop/gpui-pilot/Cargo.toml --locked --target-dir logs/gpui-comparison/gpui-target
 TOOLBOX_SMOKE=1 ./00_启动/电力工具箱.command
 ```
+
+`TOOLBOX_SMOKE=1` 只检查路径。真实窗口测试在有桌面会话的 Mac 上运行，使用临时数据目录。它在离线导出过程中隐藏窗口并回读工作簿，在浅色宽窗和深色窄窗下逐页切换，验证设置窗口、后台断连恢复和重新启动后的表单与尺寸。计时从进程启动到首次测试页回调，切换记录两帧耗时。请保持测试窗口可见直到页面遍历结束。
+
+```bash
+RUSTC_WRAPPER="$PWD/desktop/gpui-pilot/rustc-gpui.sh" MACOSX_DEPLOYMENT_TARGET=14.0 \
+  cargo build --release --locked --features desktop-qa --manifest-path desktop/gpui-pilot/Cargo.toml --target-dir logs/gpui-comparison/gpui-target
+.venv/bin/python desktop/tests/python/gpui_window_qa.py
+```
+
+加 `--seconds 28800` 运行 8 小时驻留测试。长测在页面遍历后自动隐藏窗口，每分钟记录主进程和直接子进程的 RSS 与 CPU，结束后正常退出。断连和重新启动由短测覆盖。
 
 ## GPUI 本机离线原型
 

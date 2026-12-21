@@ -1,6 +1,11 @@
 mod dates;
 mod forms;
 mod market;
+mod preferences;
+#[cfg(feature = "desktop-qa")]
+mod qa;
+mod recovery;
+mod session;
 mod system;
 mod view;
 mod wps;
@@ -15,9 +20,7 @@ use market::MarketEditor;
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::PathBuf, process::Command, sync::Arc};
 use system::SystemPanel;
-use toolbox_desktop_rpc::{
-    Backend, DISCONNECTED_MESSAGE, Notice, python_command,
-};
+use toolbox_desktop_rpc::{Backend, DISCONNECTED_MESSAGE, Notice, python_command};
 use wps::Wps;
 
 const ONLINE: &str = "online-energy";
@@ -44,6 +47,19 @@ fn active(task: &Value) -> bool {
 }
 
 struct Pilot {
+    session_day: String,
+    pending_draft: Option<Value>,
+    restore_market: bool,
+    prefs: Value,
+    directory: PathBuf,
+    collapsed: bool,
+    settings_window: Option<AnyWindowHandle>,
+    service: Arc<recovery::Service>,
+    generation: u64,
+    attempts: u32,
+    recovering: bool,
+    connected: std::time::Instant,
+    history: Value,
     backend: Arc<Backend>,
     offline: bool,
     forms: ToolForms,
@@ -90,7 +106,10 @@ impl Pilot {
     fn new(
         backend: Arc<Backend>,
         offline: bool,
-        notices: async_channel::Receiver<Notice>,
+        directory: PathBuf,
+        prefs: Value,
+        service: Arc<recovery::Service>,
+        notices: async_channel::Receiver<(u64, Notice)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -112,11 +131,16 @@ impl Pilot {
         subscriptions.extend(dates.iter().map(|input| Self::bind_date(input, window, cx)));
         let entity = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
-            let _ = entity.update(cx, |view, cx| view.close(window, cx));
+            let _ = entity.update(cx, |view, cx| view.close_window(window, cx));
             false
         });
         let entity = cx.weak_entity();
+        let main = window.window_handle();
+        preferences::menus(cx, main, entity.clone());
         subscriptions.push(cx.intercept_keystrokes(move |event, window, app| {
+            if window.window_handle() != main {
+                return;
+            }
             let handled = entity
                 .update(app, |view, cx| view.key(event, window, cx))
                 .unwrap_or(false);
@@ -124,96 +148,54 @@ impl Pilot {
                 app.stop_propagation();
             }
         }));
-        let service = backend.clone();
         cx.spawn_in(window, async move |view, cx| {
-            let initialized = cx
-                .background_spawn(async move {
-                    let boot = service.request("ui.bootstrap", json!({}))?;
-                    if !offline && std::env::var_os("TOOLBOX_UPDATE_HEALTH_FILE").is_some() {
-                        let check = service.request("health.startup", json!({}))?;
-                        if check["version"] != boot["version"] {
-                            return Err("Python 服务未确认当前版本".into());
-                        }
+            while let Ok((generation, notice)) = notices.recv().await {
+                let _ = view.update_in(cx, |view, window, cx| {
+                    if generation != view.generation {
+                        return;
                     }
-                    let tasks = service.request("tasks", json!({}))?;
-                    let wps = service.request("wps.get", json!({}))?;
-                    let events = service.request("events", json!({"after": 0}))?;
-                    Ok::<_, String>((boot, tasks, events, wps))
-                })
-                .await;
-            let _ = view.update_in(cx, |view, window, cx| {
-                match initialized {
-                    Ok((boot, tasks, events, wps)) => {
-                        if let Some(tool) = rows(&boot["catalog"])
-                            .iter()
-                            .find(|tool| tool["id"] == ONLINE)
+                    match notice {
+                        Notice::Event(event)
+                            if matches!(
+                                text(&event["kind"]),
+                                "tasks-changed" | "task-finished"
+                            ) =>
                         {
-                            for (input, key) in view.dates.iter().zip(["start_date", "end_date"]) {
-                                if let Some(field) = rows(&tool["fields"])
-                                    .iter()
-                                    .find(|field| field["key"] == key)
-                                {
-                                    input.update(cx, |input, cx| {
-                                        input.set_value(text(&field["default"]), window, cx)
-                                    });
-                                }
+                            if event["kind"] == "task-finished" {
+                                view.notify_finished(&event, window, cx);
                             }
+                            view.refresh(window, cx)
                         }
-                        view.report = boot["initial"][REPORT].clone();
-                        view.forms = ToolForms::load(&boot, window, cx);
-                        view.wps.config = wps;
-                        view.boot = boot;
-                        view.apply_events(tasks, events);
-                        view.ready = true;
-                        let last = text(&view.boot["last_tool"]);
-                        if !view.offline
-                            && rows(&view.boot["catalog"])
-                                .iter()
-                                .any(|tool| tool["id"] == last)
-                        {
-                            let last = last.to_owned();
-                            view.navigate(&last, window, cx);
+                        Notice::Event(event) if event["kind"] == "history-error" => {
+                            view.error = "无法保存任务历史，请检查存储空间和数据目录权限。".into();
+                            cx.notify();
                         }
-                        if let Some(path) = view.report["day_report"]
-                            .as_str()
-                            .filter(|path| !path.is_empty())
-                        {
-                            view.detect_date(path.to_owned(), window, cx);
+                        Notice::Disconnected if !view.closing => {
+                            if view.connected.elapsed().as_secs() > 60 {
+                                view.attempts = 0;
+                            }
+                            view.recover(window, cx);
                         }
-                        if !offline {
-                            let version = text(&view.boot["version"]).to_owned();
-                            // macOS can suspend frame callbacks for an occluded window.
-                            window.defer(cx, move |_, _| {
-                                if let Err(error) = system::health_receipt(&version) {
-                                    eprintln!("更新启动确认失败：{error}");
-                                }
-                            });
-                        }
+                        _ => {}
                     }
-                    Err(error) => {
-                        eprintln!("工具箱启动失败：{error}");
-                        view.error = error;
-                    }
-                }
-                cx.notify();
-            });
-            while let Ok(notice) = notices.recv().await {
-                let _ = view.update_in(cx, |view, window, cx| match notice {
-                    Notice::Event(event)
-                        if matches!(text(&event["kind"]), "tasks-changed" | "task-finished") =>
-                    {
-                        view.refresh(window, cx)
-                    }
-                    Notice::Disconnected if !view.closing => {
-                        view.error = DISCONNECTED_MESSAGE.into();
-                        cx.notify();
-                    }
-                    _ => {}
                 });
             }
         })
         .detach();
-        Self {
+        let view = Self {
+            directory,
+            prefs,
+            collapsed: false,
+            settings_window: None,
+            session_day: jiff::ZonedDateTime::now().date().to_string(),
+            pending_draft: None,
+            restore_market: false,
+            service,
+            generation: 0,
+            recovering: false,
+            attempts: 0,
+            connected: std::time::Instant::now(),
+            history: json!([]),
             backend,
             offline,
             forms: ToolForms::default(),
@@ -254,7 +236,105 @@ impl Pilot {
             closing: false,
             topology_open: false,
             close_prompt: false,
-        }
+        };
+        view.initialize(window, cx);
+        view.autosave(window, cx);
+        view
+    }
+
+    fn initialize(&self, window: &Window, cx: &Context<Self>) {
+        let offline = self.offline;
+        let service = self.backend.clone();
+        let generation = self.generation;
+        cx.spawn_in(window, async move |view, cx| {
+            let initialized = cx
+                .background_spawn(async move {
+                    let boot = service.request("ui.bootstrap", json!({}))?;
+                    if !offline && std::env::var_os("TOOLBOX_UPDATE_HEALTH_FILE").is_some() {
+                        let check = service.request("health.startup", json!({}))?;
+                        if check["version"] != boot["version"] {
+                            return Err("Python 服务未确认当前版本".into());
+                        }
+                    }
+                    let tasks = service.request("tasks", json!({}))?;
+                    let wps = service.request("wps.get", json!({}))?;
+                    let events = service.request("events", json!({"after": 0}))?;
+                    Ok::<_, String>((boot, tasks, events, wps))
+                })
+                .await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                if generation != view.generation {
+                    return;
+                }
+                match initialized {
+                    Ok((boot, tasks, events, wps)) => {
+                        if let Some(tool) = rows(&boot["catalog"])
+                            .iter()
+                            .find(|tool| tool["id"] == ONLINE)
+                        {
+                            for (input, key) in view.dates.iter().zip(["start_date", "end_date"]) {
+                                if let Some(field) = rows(&tool["fields"])
+                                    .iter()
+                                    .find(|field| field["key"] == key)
+                                {
+                                    input.update(cx, |input, cx| {
+                                        input.set_value(text(&field["default"]), window, cx)
+                                    });
+                                }
+                            }
+                        }
+                        view.report = boot["initial"][REPORT].clone();
+                        view.forms = ToolForms::load(&boot, window, cx);
+                        view.wps.config = wps;
+                        view.boot = boot;
+                        view.apply_events(tasks, events);
+                        view.ready = true;
+                        view.load_history(window, cx);
+                        let session = preferences::read(&view.directory.join("session.json"));
+                        view.collapsed = session["collapsed"] == true;
+                        let last = if view.prefs["restore"] == false {
+                            ONLINE
+                        } else {
+                            session["tool"]
+                                .as_str()
+                                .unwrap_or(text(&view.boot["last_tool"]))
+                        };
+                        if !view.offline
+                            && rows(&view.boot["catalog"])
+                                .iter()
+                                .any(|tool| tool["id"] == last)
+                        {
+                            let last = last.to_owned();
+                            view.navigate(&last, window, cx);
+                        }
+                        view.restore(&session, window, cx);
+                        #[cfg(feature = "desktop-qa")]
+                        view.check_window(window, cx);
+                        if let Some(path) = view.report["day_report"]
+                            .as_str()
+                            .filter(|path| !path.is_empty())
+                        {
+                            view.detect_date(path.to_owned(), window, cx);
+                        }
+                        if !offline {
+                            let version = text(&view.boot["version"]).to_owned();
+                            // macOS can suspend frame callbacks for an occluded window.
+                            window.defer(cx, move |_, _| {
+                                if let Err(error) = system::health_receipt(&version) {
+                                    eprintln!("更新启动确认失败：{error}");
+                                }
+                            });
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("工具箱启动失败：{error}");
+                        view.error = error;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn call(
@@ -265,12 +345,18 @@ impl Pilot {
         cx: &Context<Self>,
         done: impl FnOnce(&mut Self, Result<Value, String>, &mut Window, &mut Context<Self>) + 'static,
     ) {
+        let generation = self.generation;
         let backend = self.backend.clone();
         cx.spawn_in(window, async move |view, cx| {
             let result = cx
                 .background_spawn(async move { backend.request(method, params) })
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
+                if generation != view.generation
+                    && matches!(method, "start" | "tasks" | "task.retry" | "history.list")
+                {
+                    return;
+                }
                 done(view, result, window, cx);
                 cx.notify();
             });
@@ -283,10 +369,11 @@ impl Pilot {
         self.cursor = events["cursor"].as_u64().unwrap_or(self.cursor);
         for event in rows(&events["events"]) {
             if event["kind"] == "log" {
-                self.logs
-                    .entry(text(&event["task_id"]).into())
-                    .or_default()
-                    .push(text(&event["message"]).into());
+                let lines = self.logs.entry(text(&event["task_id"]).into()).or_default();
+                if lines.len() >= 2000 {
+                    lines.drain(..200);
+                }
+                lines.push(text(&event["message"]).into());
             }
         }
     }
@@ -297,6 +384,7 @@ impl Pilot {
             return;
         }
         self.refreshing = true;
+        let generation = self.generation;
         let after = self.cursor;
         let backend = self.backend.clone();
         cx.spawn_in(window, async move |view, cx| {
@@ -308,6 +396,9 @@ impl Pilot {
                 })
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
+                if generation != view.generation {
+                    return;
+                }
                 view.refreshing = false;
                 match updated {
                     Ok((tasks, events)) => {
@@ -437,9 +528,23 @@ impl Pilot {
         {
             return;
         }
+        let gate = if rows(&self.history)
+            .iter()
+            .chain(rows(&self.tasks))
+            .rev()
+            .find(|row| row["tool_id"] == tool && row["action"] == action)
+            .is_some_and(|row| row["state"] == "interrupted")
+        {
+            format!(
+                "上次执行时后台连接中断。请先核对已有输出、写入和上传结果，确认不会重复操作后再继续。\n{gate}"
+            )
+        } else {
+            gate
+        };
         self.error.clear();
         self.submitting = true;
         let service = self.backend.clone();
+        let generation = self.generation;
         let params =
             json!({"tool_id": tool, "action": action, "values": values, "field_feedback": true});
         cx.spawn_in(window, async move |view, cx| {
@@ -469,6 +574,9 @@ impl Pilot {
                 })
                 .await;
             let _ = view.update_in(cx, |view, window, cx| {
+                if generation != view.generation {
+                    return;
+                }
                 match prepared {
                     Ok((_, true)) => {
                         view.submitting = false;
@@ -495,6 +603,9 @@ impl Pilot {
                             cx.spawn_in(window, async move |view, cx| {
                                 let confirmed = prompt.await == Ok(0);
                                 let _ = view.update_in(cx, |view, window, cx| {
+                                    if generation != view.generation {
+                                        return;
+                                    }
                                     if confirmed && !view.closing {
                                         view.launch_task(
                                             tool,
@@ -604,7 +715,7 @@ impl Pilot {
             json!({"path": path}),
             window,
             cx,
-            move |view, result, _, _| {
+            move |view, result, window, cx| {
                 if view.report["day_report"] != path {
                     return;
                 }
@@ -615,6 +726,18 @@ impl Pilot {
                             view.manual = Value::Null;
                         }
                         view.report_date = date.into();
+                        if view.restore_market {
+                            if view
+                                .pending_draft
+                                .as_ref()
+                                .is_some_and(|d| d["market"]["report_date"] == date)
+                            {
+                                view.open_editor(window, cx);
+                            } else {
+                                view.restore_market = false;
+                                view.error = "报告日期已变更，已保留补录草稿。".into();
+                            }
+                        }
                     }
                     Err(error) => view.error = error,
                 }
@@ -706,6 +829,16 @@ impl Pilot {
         if self.closing || self.flush_account_before_shutdown(window, cx) {
             return;
         }
+        if self.ready
+            && !self.offline
+            && preferences::write(
+                &self.directory.join("session.json"),
+                &self.snapshot(window, cx),
+            )
+            .is_err()
+        {
+            eprintln!("退出时无法保存工作状态");
+        }
         self.closing = true;
         let service = self.backend.clone();
         let last_tool = (!self.offline).then(|| self.current.clone());
@@ -743,13 +876,68 @@ impl Pilot {
             self.open_system(window, cx);
             return;
         }
+        if self.backend.is_disconnected() && self.system.account_dirty {
+            self.close_prompt = true;
+            let answer = window.prompt(
+                PromptLevel::Warning,
+                "后台断开，账号修改无法保存",
+                Some("退出将放弃尚未保存的账号修改。"),
+                &["继续编辑", "放弃并退出"],
+                cx,
+            );
+            cx.spawn_in(window, async move |view, cx| {
+                let discard = answer.await == Ok(1);
+                let _ = view.update_in(cx, |v, w, c| {
+                    v.close_prompt = false;
+                    if discard {
+                        v.system.account_dirty = false;
+                        v.close(w, c);
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
         if self.wps_dirty(cx) {
             self.leave_wps_for(wps::WpsExit::Close, window, cx);
             return;
         }
-        if self.editor.is_some() {
-            self.close_editor(window, cx);
-            return;
+        if let Some(editor) = &self.editor {
+            if editor.saving || editor.confirming {
+                return;
+            }
+            if editor.data(&self.report_date, cx) != editor.initial {
+                self.close_prompt = true;
+                let can_save = self.prefs["restore"] != false && !self.offline;
+                let choices: &[&str] = if can_save {
+                    &["继续编辑", "放弃并退出", "保留草稿并退出"]
+                } else {
+                    &["继续编辑", "放弃并退出"]
+                };
+                let answer = window.prompt(
+                    PromptLevel::Warning,
+                    "市场补录有未保存的修改",
+                    None,
+                    choices,
+                    cx,
+                );
+                cx.spawn_in(window, async move |view, cx| {
+                    let choice = answer.await;
+                    let _ = view.update_in(cx, |v, w, c| {
+                        v.close_prompt = false;
+                        if choice == Ok(2) && !v.preserve_draft(w, c) {
+                            return;
+                        }
+                        if matches!(choice, Ok(1 | 2)) {
+                            v.editor = None;
+                            v.close(w, c);
+                        }
+                    });
+                })
+                .detach();
+                return;
+            }
+            self.editor = None;
         }
         if !rows(&self.tasks).iter().any(active) && !self.submitting {
             self.close_topology(window, cx);
@@ -820,6 +1008,18 @@ impl Pilot {
 
     fn key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let key = &event.keystroke;
+        if key.key == "tab"
+            && !key.modifiers.platform
+            && !key.modifiers.control
+            && !key.modifiers.alt
+        {
+            if key.modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+            return true;
+        }
         if key.modifiers.platform && key.key == "q" {
             self.close(window, cx);
             return true;
@@ -913,51 +1113,83 @@ fn run() -> Result<(), String> {
     if args.next().is_some() {
         return Err("参数过多".into());
     }
+    let directory = command
+        .get_envs()
+        .find(|(k, _)| *k == "TOOLBOX_DATA_ROOT")
+        .and_then(|(_, v)| v)
+        .map(PathBuf::from)
+        .ok_or("缺少数据目录")?
+        .join(".toolbox/desktop");
+    let prefs = preferences::read(&directory.join("preferences.json"));
     let (tx, rx) = async_channel::unbounded();
-    let backend = Backend::spawn(command, move |notice| {
-        let _ = tx.try_send(notice);
-    })?;
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1440.), px(820.)),
-                    cx,
-                ))),
-                window_min_size: Some(size(px(900.), px(600.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some(
-                        if offline {
-                            "电力工具箱 · GPUI 离线原型"
-                        } else {
-                            "电力工具箱"
-                        }
-                        .into(),
-                    ),
-                    appears_transparent: true,
-                    traffic_light_position: Some(point(px(13.), px(14.))),
-                }),
-                ..Default::default()
-            };
-            let service = backend.clone();
-            let result = gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| Pilot::new(service, offline, rx, window, cx))
-            });
-            cx.spawn(async move |cx| {
-                if let Err(error) = result.await {
-                    eprintln!("无法打开 GPUI 窗口：{error}");
-                    let _ = backend.request("shutdown", json!({"cancel": true}));
-                    let _ = backend.wait();
-                    cx.update(|cx| cx.quit());
-                } else {
-                    cx.update(|cx| cx.activate(true));
-                }
+    let launcher = Arc::new(recovery::Service {
+        command: std::sync::Mutex::new(command),
+        notices: tx,
+    });
+    let backend = launcher.launch(0)?;
+    let app = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
+    app.on_reopen(|cx| {
+        cx.activate(true);
+        if let Some(w) = cx.windows().first() {
+            let _ = w.update(cx, |_, w, _| w.activate_window());
+        }
+    });
+    app.run(move |cx| {
+        gpui_kit::init(cx);
+        preferences::appearance(&prefs, cx);
+        let session = preferences::read(&directory.join("session.json"));
+        let display = cx
+            .displays()
+            .into_iter()
+            .find(|d| {
+                prefs["bounds"] != false
+                    && d.uuid()
+                        .is_ok_and(|id| session["display"] == id.to_string())
             })
-            .detach();
+            .or_else(|| cx.primary_display());
+        let options = WindowOptions {
+            display_id: display.as_ref().map(|d| d.id()),
+            window_bounds: display.map(|display| {
+                WindowBounds::Windowed(session::fit(
+                    if prefs["bounds"] == false {
+                        &Value::Null
+                    } else {
+                        &session["bounds"]
+                    },
+                    display.visible_bounds(),
+                ))
+            }),
+            window_min_size: Some(size(px(680.), px(560.))),
+            titlebar: Some(TitlebarOptions {
+                title: Some(
+                    if offline {
+                        "电力工具箱 · GPUI 离线原型"
+                    } else {
+                        "电力工具箱"
+                    }
+                    .into(),
+                ),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(13.), px(14.))),
+            }),
+            ..Default::default()
+        };
+        let service = backend.clone();
+        let result = gpui_kit::open_window(options, cx, move |window, cx| {
+            cx.new(|cx| Pilot::new(service, offline, directory, prefs, launcher, rx, window, cx))
         });
+        cx.spawn(async move |cx| {
+            if let Err(error) = result.await {
+                eprintln!("无法打开 GPUI 窗口：{error}");
+                let _ = backend.request("shutdown", json!({"cancel": true}));
+                let _ = backend.wait();
+                cx.update(|cx| cx.quit());
+            } else {
+                cx.update(|cx| cx.activate(true));
+            }
+        })
+        .detach();
+    });
     Ok(())
 }
 

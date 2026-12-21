@@ -10,14 +10,14 @@ pub struct MarketEditor {
     fields: Vec<Value>,
     cells: [Vec<[Entity<InputState>; 2]>; 2],
     period: usize,
-    initial: Value,
+    pub(crate) initial: Value,
     paste: Option<(Value, Value)>,
     revision: u64,
     preview: Value,
     error: String,
     status: String,
-    saving: bool,
-    confirming: bool,
+    pub(crate) saving: bool,
+    pub(crate) confirming: bool,
     scroll: ScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -73,7 +73,7 @@ impl MarketEditor {
         editor
     }
 
-    fn data(&self, date: &str, cx: &App) -> Value {
+    pub(crate) fn data(&self, date: &str, cx: &App) -> Value {
         let mut data = json!({"report_date": date, "day_ahead": {}, "realtime": {}});
         for (period, cells) in self.cells.iter().enumerate() {
             for (row, inputs) in cells.iter().enumerate() {
@@ -192,6 +192,17 @@ impl Pilot {
                             window,
                             cx,
                         ));
+                        if view.restore_market
+                            && let Some(draft) = view.pending_draft.take()
+                        {
+                            view.restore_market = false;
+                            let editor = view.editor.as_mut().unwrap();
+                            for period in 0..2 {
+                                editor.period = period;
+                                editor.replace_period(&draft["market"], window, cx);
+                            }
+                            editor.period = 0;
+                        }
                         view.error.clear();
                         view.preview_market(true, window, cx);
                     }

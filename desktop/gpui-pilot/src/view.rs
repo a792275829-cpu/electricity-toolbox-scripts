@@ -25,7 +25,7 @@ pub struct Palette {
 }
 
 impl Palette {
-    fn new(window: &Window) -> Self {
+    pub fn new(window: &Window) -> Self {
         if matches!(
             window.appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
@@ -327,7 +327,13 @@ impl Pilot {
             .child(self.status_trigger(p, cx))
     }
 
-    fn header(&self, padding: Pixels, p: Palette, cx: &Context<Self>) -> impl IntoElement {
+    fn header(
+        &self,
+        compact: bool,
+        padding: Pixels,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let tool = rows(&self.boot["catalog"])
             .iter()
             .find(|tool| tool["id"] == self.current);
@@ -386,6 +392,14 @@ impl Pilot {
         line()
             .border_b_1()
             .border_color(rgb(p.border_subtle))
+            .when(compact, |bar| {
+                bar.child(
+                    line().pl(px(84.)).child(
+                        quiet("switch", "工具", p, !self.ready)
+                            .on_click(cx.listener(|v, _, w, c| v.open_commands(w, c))),
+                    ),
+                )
+            })
             .child(title)
             .when(self.current == "wps-writer", |header| {
                 header.child(div().pr(padding).child(self.wps_connection(p, cx)))
@@ -1378,7 +1392,7 @@ impl Pilot {
                 .child(
                     column()
                         .id("quick-tools")
-                        .max_h(px(420.))
+                        .max_h(px(380.))
                         .overflow_y_scroll()
                         .children(entries.into_iter().enumerate().map(|(index, (id, label))| {
                             quiet(SharedString::from(id.clone()), label, p, false)
@@ -1421,6 +1435,7 @@ pub(crate) fn task_label(state: &str) -> &'static str {
         "cancelling" => "取消中",
         "succeeded" => "完成",
         "failed" => "失败",
+        "interrupted" => "中断",
         "cancelled" => "取消",
         _ => "",
     }
@@ -1440,29 +1455,67 @@ impl Render for Pilot {
             .font_family("SF Pro Text")
             .text_size(px(13.))
             .line_height(px(18.))
-            .child(self.sidebar(narrow, p, cx))
+            .when(
+                !self.collapsed && window.viewport_size().width > px(850.),
+                |root| root.child(self.sidebar(narrow, p, cx)),
+            )
             .child(
                 column()
                     .flex_1()
                     .h_full()
                     .min_w_0()
                     .overflow_hidden()
-                    .child(self.header(padding, p, cx))
-                    .when(!self.error.is_empty(), |page| {
-                        page.child(
-                            div()
-                                .mx(padding)
-                                .my_2()
-                                .p_2()
-                                .rounded(px(6.))
-                                .text_color(rgb(p.danger))
-                                .bg(rgb(p.subtle))
-                                .child(self.error.clone()),
-                        )
-                    })
+                    .child(self.header(
+                        self.collapsed || window.viewport_size().width <= px(850.),
+                        padding,
+                        p,
+                        cx,
+                    ))
+                    .when(
+                        !self.error.is_empty() || self.backend.is_disconnected(),
+                        |page| {
+                            page.child(
+                                line()
+                                    .gap_2()
+                                    .when(
+                                        self.backend.is_disconnected() && !self.recovering,
+                                        |bar| {
+                                            bar.child(
+                                                quiet("restart", "重启后台", p, false).on_click(
+                                                    cx.listener(|view, _, window, cx| {
+                                                        view.attempts = 0;
+                                                        view.recover(window, cx);
+                                                    }),
+                                                ),
+                                            )
+                                        },
+                                    )
+                                    .mx(padding)
+                                    .my_2()
+                                    .p_2()
+                                    .rounded(px(6.))
+                                    .text_color(rgb(p.danger))
+                                    .bg(rgb(p.subtle))
+                                    .child(if self.error.is_empty() {
+                                        DISCONNECTED_MESSAGE.to_owned()
+                                    } else {
+                                        self.error.clone()
+                                    }),
+                            )
+                        },
+                    )
                     .when(self.ready && self.current == "wps-writer", |page| {
                         page.child(self.render_wps(
-                            window.viewport_size().width - px(if narrow { 196. } else { 224. })
+                            window.viewport_size().width
+                                - px(
+                                    if self.collapsed || window.viewport_size().width <= px(850.) {
+                                        0.
+                                    } else if narrow {
+                                        196.
+                                    } else {
+                                        224.
+                                    },
+                                )
                                 < px(860.),
                             p,
                             cx,
@@ -1495,6 +1548,7 @@ impl Render for Pilot {
                     overlay(p).child(
                         column()
                             .w(px(760.))
+                            .max_w(relative(0.96))
                             .p_4()
                             .gap_2()
                             .rounded(px(11.))
@@ -1509,7 +1563,7 @@ impl Render for Pilot {
                             ))
                             .child(
                                 img(path.clone())
-                                    .w(px(728.))
+                                    .w_full()
                                     .h(px(420.))
                                     .object_fit(ObjectFit::Contain),
                             ),

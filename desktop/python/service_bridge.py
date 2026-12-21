@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / "电力工具箱")]
+from toolbox.desktop_history import DesktopHistory
 from toolbox.service import ToolboxService
 from toolbox.tasks import TaskEvent, TaskEventKind
 from toolbox_shared.redaction import redact
@@ -27,6 +28,15 @@ class DesktopService(ToolboxService):
     def __init__(self, workspace, emit):
         super().__init__(workspace)
         self.emit = emit
+        self.history = None
+        self.history_error = False
+        self.history_lock = threading.Lock()
+        if root := os.environ.get("TOOLBOX_DATA_ROOT"):
+            try:
+                self.history = DesktopHistory(root)
+            except Exception:
+                self.history_error = True
+                print("无法打开任务历史", file=sys.stderr)
         self.updater = GitHubUpdater(os.environ.get("TOOLBOX_APP_VERSION", "0.0.0"))
         self.release = None
         self.update_task = None
@@ -34,11 +44,41 @@ class DesktopService(ToolboxService):
         self.update_error = None
         self.install_task = None
 
+    def archive(self):
+        if self.history is None:
+            return
+        try:
+            with self.history_lock:
+                with self._lock:
+                    events = list(self._journal)
+                    tasks = self.snapshots()
+                self.history.save(tasks, events)
+        except Exception:
+            if not self.history_error:
+                self.history_error = True
+                self.emit(dict(event=dict(kind="history-error")))
+            print("任务历史保存失败", file=sys.stderr)
+
     def task_finished(self, snapshot, action):
-        if action in {"run", "update", "predict"}:
+        if action in {"run", "update", "predict", "preview"}:
             self.emit(dict(event=dict(kind="task-finished", name=snapshot.name, state=snapshot.state.value)))
 
     def call(self, method, params):
+        if method.startswith("history.") and self.history is None and self.history_error:
+            raise RuntimeError("无法打开任务历史，请检查存储空间和数据目录权限")
+        if method == "history.list":
+            return self.history.load() if self.history else []
+        if method == "history.logs":
+            return self.history.logs(params["id"]) if self.history else []
+        if method == "history.clear":
+            if self.history:
+                with self.history_lock:
+                    self.history.clear([t["id"] for t in self.snapshots()])
+            return True
+        if method == "start":
+            task = super().call(method, params)
+            self.archive()
+            return task
         if method == "health.startup":
             return {"version": self.updater.current}
         if method == "updates.reserve":
@@ -135,7 +175,9 @@ def serve(workspace):
 
     def push_task_changes():
         while not stop_events.is_set():
-            wake.wait()
+            if not wake.wait(timeout=3600):
+                service.archive()
+                continue
             wake.clear()
             if stop_events.is_set():
                 break
@@ -143,6 +185,7 @@ def serve(workspace):
             if stop_events.wait(0.06):
                 break
             service.collect_events()
+            service.archive()
             send(dict(event=dict(kind="tasks-changed")))
             if service.registry.events.pending_count:
                 wake.set()
@@ -191,6 +234,10 @@ def serve(workspace):
     stop_events.set()
     wake.set()
     event_thread.join()
+    while service.registry.events.pending_count:
+        service.collect_events()
+        service.archive()
+    service.archive()
     send(dict(event=dict(kind="service-closed")))
 
 

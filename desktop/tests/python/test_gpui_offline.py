@@ -102,6 +102,19 @@ class GPUIOfflineTests(unittest.TestCase):
             finally:
                 book.close()
 
+    def test_history_readback_does_not_expose_replay_inputs(self):
+        task = self.finish(self.start())
+        for _ in range(100):
+            records = self.value("history.list")
+            if records and records[0]["state"] == "succeeded":
+                break
+            time.sleep(0.02)
+        self.assertEqual(records[0]["state"], "succeeded")
+        self.assertEqual(records[0]["result"]["outputs"], task["result"]["outputs"])
+        self.assertNotIn("values", records[0])
+        self.assertTrue(records[0]["archived"])
+        self.assertIsInstance(self.value("history.logs", {"id": task["id"]}), list)
+
     def test_background_events_deliver_progress_and_completion_without_polling(self):
         task_id = self.start()
         changed = False
