@@ -9,6 +9,7 @@ MODULE_ROOT = Path(__file__).resolve().parent
 if str(MODULE_ROOT) not in sys.path:
     sys.path.insert(0, str(MODULE_ROOT))
 
+from src.analyze_500kv_section_gaps import validate_threshold
 from src.generate_500kv_blockage_map import generate_blockage_map
 from toolbox_shared.trade_batch import plan_batch_outputs
 from toolbox_shared.task_progress import report_progress
@@ -30,12 +31,11 @@ def run_many(
     fetch_maintenance: bool = False,
     maintenance_json: Path | None = None,
 ) -> list[Path]:
+    validate_threshold(threshold)
     topology_path = Path(topology_path).resolve()
     output_root = Path(output_root).resolve()
     if not topology_path.is_file():
         raise FileNotFoundError(f"拓扑文件不存在：{topology_path}")
-    if threshold < 0:
-        raise ValueError("价差阈值不能小于 0")
     if not raw_price_paths:
         raise ValueError("至少需要一个节点电价 Excel")
 

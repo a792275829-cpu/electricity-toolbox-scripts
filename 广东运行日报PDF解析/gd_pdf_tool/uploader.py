@@ -14,7 +14,7 @@ from openpyxl import load_workbook
 from toolbox_shared.task_cancellation import cancellation_checkpoint
 
 from .excel_writer import HEADERS
-from .parser import QuoteRow, extract_report_date, price_intervals
+from .parser import QuoteRow, extract_report_date, parse_pdf, price_intervals
 
 
 TOOL_DIR = Path(__file__).resolve().parents[1]
@@ -64,7 +64,9 @@ def verify_quote_workbook(path: Path, expected_rows: list[QuoteRow] | None = Non
         workbook.close()
 
 
-def build_upload_plan(pdf_path: str | Path, excel_path: str | Path) -> UploadPlan:
+def build_upload_plan(
+    pdf_path: str | Path, excel_path: str | Path, *, baseline_capacity: float | None = None,
+) -> UploadPlan:
     pdf = Path(pdf_path).expanduser().resolve()
     excel = Path(excel_path).expanduser().resolve()
     for path, suffix in ((pdf, ".pdf"), (excel, ".xlsx")):
@@ -74,10 +76,20 @@ def build_upload_plan(pdf_path: str | Path, excel_path: str | Path) -> UploadPla
     if not re.fullmatch(r"20\d{6}", stamp):
         raise ValueError("无法确定 PDF 报告日期，已停止上传。请检查源文件日期。")
     report_date = datetime.strptime(stamp, "%Y%m%d").date()
-    filename_date = re.search(r"报价容量区间(20\d{6})", excel.stem)
-    if filename_date and filename_date.group(1) != stamp:
+    filename_dates = set(re.findall(r"(?<!\d)20\d{6}(?!\d)", excel.stem))
+    filename_dates.update(
+        f"{year}{int(month):02d}{int(day):02d}"
+        for year, month, day in re.findall(r"(?<!\d)(20\d{2})[-_.年](\d{1,2})[-_.月](\d{1,2})(?!\d)", excel.stem)
+    )
+    if len(filename_dates) == 1 and stamp not in filename_dates:
         raise ValueError("解析 Excel 文件名日期与 PDF 报告日期不一致，已停止上传。")
-    verify_quote_workbook(excel)
+    if filename_dates == {stamp}:
+        verify_quote_workbook(excel)
+    else:
+        result = parse_pdf(pdf, baseline_capacity)
+        if result.report_date != stamp:
+            raise ValueError("解析结果日期与 PDF 报告日期不一致，已停止上传。")
+        verify_quote_workbook(excel, result.rows)
     return UploadPlan(pdf, excel, report_date)
 
 

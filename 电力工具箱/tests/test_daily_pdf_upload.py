@@ -45,6 +45,40 @@ class DailyPdfUploadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "日期不一致"):
             uploader.build_upload_plan(self.pdf, wrong)
 
+    def test_existing_workbook_dates_and_ambiguous_names(self):
+        for filename in ("20261011.xlsx", "报价 2026-10-11.xlsx"):
+            with self.subTest(filename=filename):
+                wrong = self.folder / filename
+                write_quote_excel(self.rows, wrong)
+                with self.assertRaisesRegex(ValueError, "日期不一致"):
+                    uploader.build_upload_plan(self.pdf, wrong)
+        result = SimpleNamespace(report_date="20261012", rows=self.rows)
+        for filename in ("自定义.xlsx", "20261011至20261012.xlsx"):
+            with self.subTest(filename=filename), mock.patch.object(uploader, "parse_pdf", return_value=result):
+                chosen = self.folder / filename
+                write_quote_excel(self.rows, chosen)
+                self.assertEqual(uploader.build_upload_plan(self.pdf, chosen).report_date, date(2026, 10, 12))
+                write_quote_excel([QuoteRow(self.rows[0].interval, 6, 7, 8)], chosen)
+                with self.assertRaisesRegex(ValueError, "数据行数不正确"):
+                    uploader.build_upload_plan(self.pdf, chosen)
+
+    def test_conversion_preserves_source_and_existing_output_on_failure(self):
+        original_pdf = self.pdf.read_bytes()
+        original_excel = self.excel.read_bytes()
+        alias = self.folder / "alias.xlsx"
+        alias.hardlink_to(self.pdf)
+        result = SimpleNamespace(report_date="20261012", baseline_capacity=100, rows=self.rows, diagnostics={})
+        with mock.patch.object(pipeline, "parse_pdf", return_value=result):
+            for path in (self.pdf, alias, self.folder / "out.pdf"):
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    pipeline.convert_pdf_to_excel(self.pdf, path, logger=lambda _: None)
+            with mock.patch.object(pipeline, "verify_quote_workbook", side_effect=ValueError("回读失败")):
+                with self.assertRaisesRegex(ValueError, "回读失败"):
+                    pipeline.convert_pdf_to_excel(self.pdf, self.excel, logger=lambda _: None)
+        self.assertEqual(self.pdf.read_bytes(), original_pdf)
+        self.assertEqual(self.excel.read_bytes(), original_excel)
+        self.assertEqual(list(self.folder.glob(".quote-*")), [])
+
     def test_readback_checks_values_order_and_display_format(self):
         for cell, value, formatting in (("B3", -1, "0.0"), ("A3", "(25, 50]", None), ("B3", 0.2, "0%")):
             with self.subTest(cell=cell, value=value, formatting=formatting):

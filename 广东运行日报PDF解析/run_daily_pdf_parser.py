@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 WORKSPACE_DIR = SCRIPT_DIR.parent
@@ -24,6 +25,13 @@ def default_output_path(pdf_path: str | Path, report_date: str) -> Path:
     return source.parent / f"现货运行日报报价容量区间{suffix}.xlsx"
 
 
+def validate_output_path(source: Path, output: Path) -> None:
+    if source == output or (output.exists() and output.samefile(source)):
+        raise ValueError("输出不能覆盖输入 PDF")
+    if output.suffix.lower() != ".xlsx":
+        raise ValueError("输出必须是 .xlsx 文件")
+
+
 def convert_pdf_to_excel(
     pdf_path: str | Path,
     output_path: str | Path | None = None,
@@ -31,16 +39,21 @@ def convert_pdf_to_excel(
     logger=print,
 ) -> Path:
     source = Path(pdf_path).expanduser().resolve()
+    output = Path(output_path).expanduser().resolve() if output_path else None
+    if output is not None:
+        validate_output_path(source, output)
     logger(f"正在解析：{source.name}")
     result = parse_pdf(source, baseline_capacity)
-    output = (
-        Path(output_path).expanduser().resolve()
-        if output_path
-        else default_output_path(source, result.report_date)
-    )
+    output = output or default_output_path(source, result.report_date).resolve()
+    validate_output_path(source, output)
     cancellation_checkpoint()
-    written = write_quote_excel(result.rows, output)
-    verify_quote_workbook(written, result.rows)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".quote-", dir=output.parent) as folder:
+        staged = write_quote_excel(result.rows, Path(folder) / output.name)
+        verify_quote_workbook(staged, result.rows)
+        cancellation_checkpoint()
+        validate_output_path(source, output)
+        staged.replace(output)
     logger(f"报告日期：{result.report_date}")
     logger(f"申报容量基准值：{result.baseline_capacity:.4f} MW")
     if result.diagnostics.get("declaration_info_source") == "image-labels":
@@ -54,8 +67,8 @@ def convert_pdf_to_excel(
             f"精度提示：{len(low_segments)} 个电源分段不足 3 个原图像素，已按颜色覆盖率估算；"
             f"汇总校准前 1 像素约 {pixel_mw:.1f} MW，细小分段仍受原图分辨率限制。"
         )
-    logger(f"已生成：{written}")
-    return written
+    logger(f"已生成：{output}")
+    return output
 
 
 def process_report(
@@ -76,7 +89,7 @@ def process_report(
     else:
         output = convert_pdf_to_excel(pdf_path, output_path, baseline_capacity, logger=logger)
     if mode != "parse":
-        plan = build_upload_plan(pdf_path, output)
+        plan = build_upload_plan(pdf_path, output, baseline_capacity=baseline_capacity)
         logger(f"上传日期：{plan.report_date.isoformat()}（PDF 报告日期）")
         upload_report_files(plan, logger=logger)
         logger("源 PDF 与报价容量 Excel 均已上传并回读确认。")

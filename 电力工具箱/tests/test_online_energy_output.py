@@ -132,6 +132,39 @@ class OnlineEnergyOutputTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "重复"):
                 self.module.fetch_qingyuan_rows(context, "2026-10-28", "tenant")
 
+    def test_locked_export_keeps_original_and_publishes_unique_verified_copies(self):
+        import fcntl
+        import openpyxl
+
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder)
+            rows = [{"company": "汕头电厂", "unit": "#1", "time": "00:00", "onlineEle": 12.5}]
+            original = self.module.save_excel("2026-10-24", rows, output)
+            old_bytes = original.read_bytes()
+            rows[0]["onlineEle"] = 0
+            stamp = self.module.datetime(2026, 10, 24, 15, 30)
+            with original.open("rb") as handle, mock.patch.object(self.module, "datetime") as clock:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                clock.now.return_value = stamp
+                fallbacks = [self.module.save_excel("2026-10-24", rows, output) for _ in range(2)]
+                self.assertEqual({file.name for file in fallbacks}, {
+                    f"{original.stem}_153000.xlsx", f"{original.stem}_153000_2.xlsx",
+                })
+                self.assertEqual(handle.read(), old_bytes)
+            self.assertEqual(original.read_bytes(), old_bytes)
+            for path in fallbacks:
+                workbook = openpyxl.load_workbook(path)
+                try:
+                    self.assertEqual(workbook.active["A3"].value, 0)
+                    self.assertEqual(workbook.active["A3"].number_format, "General")
+                finally:
+                    workbook.close()
+            with mock.patch.object(self.module, "verify_summary", side_effect=RuntimeError("回读失败")):
+                with self.assertRaisesRegex(RuntimeError, "回读失败"):
+                    self.module.save_excel("2026-10-24", rows, output)
+            self.assertEqual(original.read_bytes(), old_bytes)
+            self.assertFalse(list(output.glob(".online-energy-*")))
+
     def test_qingyuan_unreported_values_stay_blank_and_other_values_remain(self):
         import openpyxl
 

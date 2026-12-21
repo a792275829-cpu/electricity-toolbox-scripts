@@ -142,3 +142,52 @@ class GroupUploadShutdownTests(unittest.TestCase):
         self.assertLess(events.index("save"), events.index("close"))
         self.assertLess(events.index("close"), events.index("集团上传登录态锁已释放。"))
         self.assertEqual(events[-1], "\n处理完成。")
+
+    def test_browser_skips_already_uploaded_before_selecting_a_file(self):
+        module = self.module
+        upload = module.UploadFile(Path("能销-20261008.xlsx"), "能销", "2026-10-08")
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(module, "AUTH_LOCK_PATH", Path(directory) / "auth_state.json.lock"),
+            mock.patch.object(module, "prepare_upload_files", return_value=(upload.date, [upload])),
+            mock.patch.object(module, "update_province_excel_for_upload", return_value=[upload]),
+            mock.patch.object(module, "get_daily_status", return_value={"dataStatus": 1}),
+            mock.patch.object(module, "upload_one_file") as submit,
+            mock.patch.multiple(module, sync_playwright=mock.MagicMock(), launch_context=mock.Mock(),
+                                load_config=module.Config, ensure_login=mock.Mock(), open_report_page=mock.Mock(),
+                                set_report_date=mock.Mock(), save_auth_state=mock.Mock(), log=mock.Mock()),
+        ):
+            module.run_browser_upload([upload.path], headless=True, create_report=False)
+            submit.assert_not_called()
+            self.assertFalse(Path(directory, "auth_state.json.lock").exists())
+
+    def test_force_upload_checks_receipt_and_fresh_status_before_creating_report(self):
+        module = self.module
+        upload = module.UploadFile(Path("能销-20261008.xlsx"), "能销", "2026-10-08")
+        before = {"dataStatus": 1, "updateTime": "2026-10-08 09:30:00"}
+        newer = {"dataStatus": 1, "updateTime": "2026-10-08 09:31:00"}
+        for receipt, after, error in (({"data": ["校验失败"]}, newer, "校验信息"),
+                                      ({"data": []}, before, "未确认本次重传"),
+                                      ({"data": []}, newer, None)):
+            with (
+                self.subTest(receipt=receipt, status=after),
+                tempfile.TemporaryDirectory() as directory,
+                mock.patch.object(module, "AUTH_LOCK_PATH", Path(directory) / "auth_state.json.lock"),
+                mock.patch.object(module, "prepare_upload_files", return_value=(upload.date, [upload])),
+                mock.patch.object(module, "update_province_excel_for_upload", return_value=[upload]),
+                mock.patch.object(module, "get_daily_status", side_effect=[before, after]),
+                mock.patch.object(module, "import_daily_file", return_value=receipt) as submit,
+                mock.patch.object(module, "create_daily_report") as report,
+                mock.patch.multiple(module, sync_playwright=mock.MagicMock(), launch_context=mock.Mock(),
+                                    load_config=module.Config, save_auth_state=mock.Mock(),
+                                    close_upload_context=mock.Mock(), log=mock.Mock()),
+            ):
+                if error:
+                    with self.assertRaisesRegex(RuntimeError, error):
+                        module.run_api_upload([upload.path], force=True)
+                    report.assert_not_called()
+                else:
+                    module.run_api_upload([upload.path], force=True)
+                    report.assert_called_once()
+                submit.assert_called_once()
+                self.assertFalse(Path(directory, "auth_state.json.lock").exists())

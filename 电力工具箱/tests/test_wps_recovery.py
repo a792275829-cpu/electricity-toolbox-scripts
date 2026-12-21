@@ -138,3 +138,16 @@ class WpsRecoveryTests(unittest.TestCase):
         with patch.object(wps, "write_to_wps", side_effect=SystemExit(1)), self.assertRaises(SystemExit):
             self.apply()
         self.assertEqual(self.recovery()["targets"][0]["state"], "unknown")
+
+    def test_wrong_readback_keeps_recovery_record(self):
+        for expected, actual in ((True, 1), ("9007199254740993", 9007199254740992), ("null", "")):
+            with self.subTest(expected=expected, actual=actual), (
+                patch.object(wps, "write_to_wps", return_value=dict(
+                    saved=True, results=[dict(index=1, expectedValues=[[expected]], value=actual)]))
+            ):
+                with self.assertRaisesRegex(RuntimeError, "回读不一致"):
+                    self.apply("1")
+                recovery = self.recovery()
+                self.assertEqual(recovery["targets"][0]["state"], "unknown")
+                self.service.call("wps.review", dict(revision=recovery["revision"], reviewed=True))
+        self.assertEqual(wps.compare_matrix([[0]], "0", 1, 1), [])

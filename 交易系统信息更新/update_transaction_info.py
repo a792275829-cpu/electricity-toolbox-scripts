@@ -13,8 +13,10 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 from xml.etree import ElementTree
+from xml.sax.saxutils import escape
 
 import openpyxl
+from openpyxl.formula.translate import Translator
 from openpyxl.utils import column_index_from_string, get_column_letter
 from openpyxl.utils.datetime import from_excel, to_excel
 from playwright.sync_api import sync_playwright
@@ -95,6 +97,7 @@ class PreparedWorkbook:
     pairs: tuple[DailyLoadPair, ...]
     group_rows: tuple[int, ...] = ()
     preserved_cells: dict[str, tuple[Any, str]] = field(default_factory=dict)
+    appended_formulas: dict[str, str] = field(default_factory=dict)
 
 
 def log(message: str) -> None:
@@ -459,14 +462,40 @@ def _row_xml(xml_text: str, row_number: int) -> str:
     return match.group(0)
 
 
-def _renumber_row(row_xml: str, source_row: int, target_row: int) -> str:
+def _renumber_row(
+    row_xml: str, source_row: int, target_row: int, formulas: dict[str, str] | None = None,
+) -> str:
     row_xml = re.sub(
         rf'(<row\b[^>]*\br="){source_row}("[^>]*>)',
         rf'\g<1>{target_row}\2',
         row_xml,
         count=1,
     )
-    return re.sub(rf'([A-Z]+){source_row}(?=")', rf'\g<1>{target_row}', row_xml)
+
+    def move_cell(match: re.Match[str]) -> str:
+        opening, separator, body = match[0].partition(">")
+        column = match[1]
+        source = f"{column}{source_row}"
+        target = f"{column}{target_row}"
+        if formula_match := re.search(r'<f\b[^>]*?(?:/>|>.*?</f>)', body, re.S):
+            formula = ElementTree.fromstring(formula_match[0])
+            if formula.get("t", "normal") != "normal" or not formula.text:
+                raise RuntimeError(f"模板 {source} 含共享或特殊公式，停止接续。")
+            translated = Translator("=" + formula.text, origin=source).translate_formula(target)
+            formula_opening = formula_match[0].partition(">")[0]
+            body = (body[:formula_match.start()] + f"{formula_opening}>{escape(translated[1:])}</f>"
+                    + body[formula_match.end():])
+            body = re.sub(r'<v\b[^>]*?(?:/>|>.*?</v>)', '', body, count=1, flags=re.S)
+            opening = re.sub(r'\s+t="[^"]+"', '', opening, count=1)
+            if formulas is not None:
+                formulas[target] = translated
+        opening = re.sub(rf'(\br="){source}"', rf'\g<1>{target}"', opening, count=1)
+        return opening + separator + body
+
+    return re.sub(
+        rf'<c\b(?=[^>]*\br="([A-Z]+){source_row}")[^>]*?(?:/>|>.*?</c>)',
+        move_cell, row_xml, flags=re.S,
+    )
 
 
 def _cell_pattern(cell_ref: str) -> re.Pattern[str]:
@@ -533,6 +562,7 @@ def patch_sheet_xml(
     epoch,
     group_rows: tuple[int, ...] = (),
     preserved_cells: dict[str, tuple[Any, str]] | None = None,
+    appended_formulas: dict[str, str] | None = None,
 ) -> tuple[bytes, int, int]:
     xml_text = xml_bytes.decode("utf-8")
     row_pattern = re.compile(r'<row\b[^>]*?\br="(\d+)"[^>]*?(?:/>|>.*?</row>)', re.S)
@@ -566,7 +596,9 @@ def patch_sheet_xml(
             if dated_group:
                 row_xml = original
             else:
-                row_xml = _renumber_row(_row_xml(xml_text, template_start + offset), template_start + offset, row)
+                row_xml = _renumber_row(
+                    _row_xml(xml_text, template_start + offset), template_start + offset, row, appended_formulas,
+                )
                 if original:
                     # An empty formatted tail row may already have deliberate cell styles.
                     for blank in re.finditer(r'<c\b(?=[^>]*\br="([A-Z]+\d+)")[^>]*?(?:/>|>.*?</c>)', original, re.S):
@@ -587,6 +619,8 @@ def patch_sheet_xml(
             for coordinate, value in values.items():
                 if coordinate in preserved_cells:
                     continue
+                if appended_formulas is not None:
+                    appended_formulas.pop(coordinate, None)
                 if not _cell_pattern(coordinate).search(row_xml):
                     source_cell = _cell_pattern(re.sub(r'\d+$', str(template_start + offset), coordinate)).search(
                         _row_xml(xml_text, template_start + offset))
@@ -656,6 +690,7 @@ def _write_patched_workbook(
     pairs: tuple[DailyLoadPair, ...],
     group_rows: tuple[int, ...] = (),
     preserved_cells: dict[str, tuple[Any, str]] | None = None,
+    appended_formulas: dict[str, str] | None = None,
 ) -> tuple[int, int]:
     sheet_part = xlsx_sheet_paths(original).get(SHEET_NAME)
     if not sheet_part:
@@ -677,6 +712,7 @@ def _write_patched_workbook(
                     epoch=epoch,
                     group_rows=group_rows,
                     preserved_cells=preserved_cells,
+                    appended_formulas=appended_formulas,
                 )
                 bounds = (first_row, last_row)
             output.writestr(info, data)
@@ -699,12 +735,17 @@ def verify_workbook(path: Path, prepared: PreparedWorkbook) -> None:
     workbook = load_value_workbook(path, data_only=True, read_only=True, native_in_auto=False)
     try:
         columns = (3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15)
-        snapshots = read_cell_snapshots(workbook, (
+        keys = [
             (SHEET_NAME, f"{get_column_letter(column)}{row}")
             for start in (prepared.group_rows or tuple(prepared.first_row + index * GROUP_HEIGHT for index in range(len(prepared.pairs))))
             for row in range(start, start + len(CATEGORY_ORDER))
             for column in columns
-        ))
+        ]
+        keys.extend((SHEET_NAME, coordinate) for coordinate in prepared.appended_formulas)
+        snapshots = read_cell_snapshots(workbook, keys)
+        for coordinate in prepared.appended_formulas:
+            if snapshots[(SHEET_NAME, coordinate)][0] is not None:
+                raise RuntimeError(f"接续公式保留了旧缓存：{coordinate}")
 
         def value(row, column):
             return snapshots[(SHEET_NAME, f"{get_column_letter(column)}{row}")][0]
@@ -741,13 +782,17 @@ def verify_workbook(path: Path, prepared: PreparedWorkbook) -> None:
                     raise RuntimeError(f"实际数值回读失败：第 {row} 行。")
     finally:
         workbook.close()
-    if prepared.preserved_cells:
+    if prepared.preserved_cells or prepared.appended_formulas:
         raw = openpyxl.load_workbook(path, data_only=False, read_only=True)
         try:
-            actual = read_cell_snapshots(raw, ((SHEET_NAME, coordinate) for coordinate in prepared.preserved_cells))
+            coordinates = prepared.preserved_cells.keys() | prepared.appended_formulas.keys()
+            actual = read_cell_snapshots(raw, ((SHEET_NAME, coordinate) for coordinate in coordinates))
             for coordinate, expected in prepared.preserved_cells.items():
                 if actual[(SHEET_NAME, coordinate)] != expected:
                     raise RuntimeError(f"已有单元格回读失败：{coordinate}")
+            for coordinate, expected in prepared.appended_formulas.items():
+                if actual[(SHEET_NAME, coordinate)][0] != expected:
+                    raise RuntimeError(f"接续公式回读失败：{coordinate}")
         finally:
             raw.close()
 
@@ -797,6 +842,7 @@ def prepare_workbook(
                        else tail.start_row + (pair.day_ahead_date - tail.day_ahead_date).days * GROUP_HEIGHT
                        for pair in pair_tuple)
     preserved_cells = preserved_cell_snapshot(groups, pair_tuple, overwrite=overwrite)
+    appended_formulas: dict[str, str] = {}
     try:
         first_row, last_row = _write_patched_workbook(
             original,
@@ -805,6 +851,7 @@ def prepare_workbook(
             pairs=pair_tuple,
             group_rows=group_rows,
             preserved_cells=preserved_cells,
+            appended_formulas=appended_formulas,
         )
         prepared = PreparedWorkbook(
             original=original,
@@ -815,6 +862,7 @@ def prepare_workbook(
             pairs=pair_tuple,
             group_rows=group_rows,
             preserved_cells=preserved_cells,
+            appended_formulas=appended_formulas,
         )
         verify_workbook(temporary, prepared)
         assert_workbook_unchanged(original, source_fingerprint)

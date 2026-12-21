@@ -4,10 +4,16 @@ from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
 
-from src.analyze_500kv_section_gaps import analyze_section_gaps, match_price_rows, _price_row_priority
+from src.analyze_500kv_section_gaps import analyze_section_gaps, match_price_rows, validate_threshold, _price_row_priority
 
 
 class Analyze500kVSectionGapsTest(unittest.TestCase):
+    def test_nonfinite_threshold_is_rejected_before_input_processing(self):
+        for threshold in (float("nan"), float("inf"), float("-inf"), -1):
+            with self.subTest(threshold=threshold), self.assertRaisesRegex(ValueError, "有限的非负数"):
+                analyze_section_gaps(Path("missing.md"), Path("missing.xlsx"), Path("."), threshold)
+        validate_threshold(0)
+
     def test_direct_matching_never_falls_back_to_220kv(self):
         from src.analyze_500kv_section_gaps import normalize_price_node_name
         names = ["其他东莞变220_KV#1", "其他500kV东莞变220kV#2", "其他东莞变500kV#1M"]

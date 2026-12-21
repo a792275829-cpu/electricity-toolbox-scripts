@@ -4,6 +4,7 @@ The legacy GUI re-exports these names for standalone callers.
 """
 from __future__ import annotations
 from datetime import date, datetime, time
+from decimal import Decimal, InvalidOperation
 from typing import Any
 try:
     from openpyxl.utils import get_column_letter
@@ -30,24 +31,23 @@ def normalize_for_compare(value: Any) -> Any:
         return value
     if isinstance(value, (int, float)):
         return value
-    text = str(value).strip()
-    if text.lower() in {"none", "null"}:
-        return ""
-    return text
+    return str(value).strip()
 
 
 def values_equivalent(expected: Any, actual: Any) -> bool:
     expected_value = normalize_for_compare(expected)
     actual_value = normalize_for_compare(actual)
+    if isinstance(expected_value, bool) or isinstance(actual_value, bool):
+        return expected_value is actual_value
     if expected_value == actual_value:
         return True
-    if isinstance(expected_value, bool) or isinstance(actual_value, bool):
-        return False
+    if isinstance(expected_value, float) and isinstance(actual_value, float):
+        return abs(expected_value - actual_value) <= 1e-9
     try:
-        expected_number = float(expected_value)
-        actual_number = float(actual_value)
-        return abs(expected_number - actual_number) <= 1e-9
-    except (TypeError, ValueError):
+        expected_number = Decimal(str(expected_value))
+        actual_number = Decimal(str(actual_value))
+        return expected_number.is_finite() and actual_number.is_finite() and expected_number == actual_number
+    except InvalidOperation:
         return False
 
 

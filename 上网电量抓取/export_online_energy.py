@@ -2,15 +2,19 @@
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import math
 import os
 import re
+import stat
 import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import count
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 import openpyxl
@@ -25,12 +29,15 @@ WORKSPACE = SCRIPT_DIR.parent
 if str(WORKSPACE) not in sys.path:
     sys.path.insert(0, str(WORKSPACE))
 from toolbox_shared.auth_lock import AuthFileLock
+from toolbox_shared.atomic_output import publish_new_file
 from toolbox_shared.credentials import mark_browser_session, prepare_browser_session, read_login_config, write_private_json
 from toolbox_shared import qingneng_login
 from toolbox_shared.browser_runtime import chromium_launch_options
 from toolbox_shared.auth_loader import wait_for_login
 from toolbox_shared.dates import normalize_date_input
+from toolbox_shared.task_cancellation import cancellation_checkpoint
 from toolbox_shared.task_progress import report_progress
+from toolbox_shared.workbook_commit import workbook_identity
 
 APP_ROOT = SCRIPT_DIR.parent if SCRIPT_DIR.name in {"scripts", "\u811a\u672c"} else SCRIPT_DIR
 BASE_URL = "https://xhxt.chng.com.cn"
@@ -666,6 +673,54 @@ def write_summary_sheet(ws, detail_rows: list[dict[str, Any]]) -> None:
         ws.column_dimensions[openpyxl.utils.get_column_letter(col)].width = 12
 
 
+def verify_summary(path: Path, expected) -> None:
+    workbook = openpyxl.load_workbook(path, read_only=True)
+    try:
+        if workbook.sheetnames != [expected.title]:
+            raise RuntimeError("上网电量汇总工作表回读失败")
+        saved = workbook[expected.title]
+        if (saved.max_row, saved.max_column) != (expected.max_row, expected.max_column):
+            raise RuntimeError("上网电量汇总范围回读失败")
+        for originals, readback in zip(expected.iter_rows(), saved.iter_rows(), strict=True):
+            for original, cell in zip(originals, readback, strict=True):
+                value = original.value
+                if isinstance(value, float):
+                    value = float(format(value, ".16g"))
+                if value != cell.value or original.number_format != (cell.number_format or "General"):
+                    raise RuntimeError(f"上网电量汇总回读失败：{original.coordinate}")
+    finally:
+        workbook.close()
+
+
+def replace_available_summary(staged: Path, path: Path) -> bool:
+    if path.with_name(f"~${path.name}").exists() or path.is_symlink():
+        return False
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        try:
+            publish_new_file(staged, path)
+            return True
+        except (FileExistsError, PermissionError):
+            return False
+    except PermissionError:
+        return False
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        original = os.fstat(descriptor)
+        if (not stat.S_ISREG(original.st_mode)
+                or workbook_identity(original) != workbook_identity(path.lstat())
+                or not os.access(path, os.W_OK)
+                or path.with_name(f"~${path.name}").exists()):
+            return False
+        staged.replace(path)
+        return True
+    except (BlockingIOError, PermissionError, FileNotFoundError):
+        return False
+    finally:
+        os.close(descriptor)
+
+
 def save_excel(run_date: str, detail_rows: list[dict[str, Any]], output_dir: Path) -> Path:
     output_dir.mkdir(parents=True, exist_ok=True)
     path = output_dir / f"上网电量汇总_{run_date}.xlsx"
@@ -675,13 +730,26 @@ def save_excel(run_date: str, detail_rows: list[dict[str, Any]], output_dir: Pat
     ws.title = "汇总"
     write_summary_sheet(ws, detail_rows)
 
+    with NamedTemporaryFile(prefix=".online-energy-", suffix=".xlsx", dir=output_dir, delete=False) as handle:
+        staged = Path(handle.name)
     try:
-        wb.save(path)
-        return path
-    except PermissionError:
-        fallback = output_dir / f"上网电量汇总_{run_date}_{datetime.now().strftime('%H%M%S')}.xlsx"
-        wb.save(fallback)
-        return fallback
+        wb.save(staged)
+        verify_summary(staged, ws)
+        cancellation_checkpoint()
+        if replace_available_summary(staged, path):
+            return path
+        timestamp = datetime.now().strftime("%H%M%S")
+        for index in count(1):
+            suffix = "" if index == 1 else f"_{index}"
+            fallback = path.with_name(f"{path.stem}_{timestamp}{suffix}.xlsx")
+            try:
+                publish_new_file(staged, fallback)
+                return fallback
+            except FileExistsError:
+                continue
+    finally:
+        staged.unlink(missing_ok=True)
+        wb.close()
 
 
 def export_online_energy(run_date: str, config: Config) -> Path:

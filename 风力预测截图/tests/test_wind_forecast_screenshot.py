@@ -166,6 +166,15 @@ class WindForecastScreenshotTests(unittest.TestCase):
         with self.assertRaisesRegex(MODULE.ForecastDataUnavailable, "只有 6 个完整预测日期.*实际为 95 个"):
             MODULE.select_seven_rows(raw)
 
+    def test_invalid_point_prevents_a_day_from_counting_as_complete(self) -> None:
+        start = date(2026, 8, 21)
+        raw = [api_row(start + timedelta(days=index)) for index in range(7)]
+        for value in ("NaN", float("inf"), True):
+            with self.subTest(value=value):
+                raw[2]["forecastPower"] = [1] * 95 + [value]
+                with self.assertRaisesRegex(MODULE.ForecastDataUnavailable, "只有 6 个完整预测日期.*第96点"):
+                    MODULE.select_seven_rows(raw)
+
     def test_rendered_png_has_23_hour_column_and_expected_dimensions(self) -> None:
         start = date(2026, 8, 21)
         rows = MODULE.select_seven_rows([api_row(start + timedelta(days=index)) for index in range(7)])

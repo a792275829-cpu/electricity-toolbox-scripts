@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import re
 import sys
 from dataclasses import dataclass, field
@@ -23,6 +24,11 @@ from toolbox_shared.section_schema import (
 MIN_SECTION_INTERVALS = 4
 
 
+def validate_threshold(threshold: float) -> None:
+    if not math.isfinite(threshold) or threshold < 0:
+        raise ValueError("价差阈值必须为有限的非负数")
+
+
 @dataclass(frozen=True)
 class AnalysisResult:
     output_path: Path
@@ -43,6 +49,7 @@ def analyze_section_gaps(
     *,
     export_workbook: bool = True,
 ) -> AnalysisResult:
+    validate_threshold(threshold)
     topology_path = Path(topology_path)
     workbook_path = Path(workbook_path)
     output_dir = Path(output_dir)

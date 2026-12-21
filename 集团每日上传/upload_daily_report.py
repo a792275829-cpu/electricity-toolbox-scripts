@@ -417,6 +417,38 @@ def smoke_daily_report_page(*, headless: bool = True) -> None:
 
 
 
+def should_import(name: str, status: dict | None, *, force: bool = False) -> bool:
+    uploaded = bool(status and status.get("dataStatus") == 1)
+    if uploaded and not force:
+        update_time = status.get("updateTime") or "未知时间"
+        log(f"{name} 已上传，跳过。更新时间：{update_time}")
+        return False
+    if uploaded:
+        if not status.get("updateTime"):
+            raise RuntimeError(f"{name} 已上传，但网站未返回原更新时间，无法核对重传结果。")
+        log(f"{name} 已上传，按 --force 要求重新导入。")
+    else:
+        log(f"{name} 未上传，开始导入。")
+    return True
+
+
+def verify_import_receipt(name: str, payload: dict) -> None:
+    errors = payload.get("data") or []
+    if errors:
+        raise RuntimeError(f"{name} 导入返回校验信息：{json.dumps(errors, ensure_ascii=False)[:1000]}")
+
+
+def verify_import_status(name: str, before: dict | None, after: dict | None) -> None:
+    if after is None or after.get("dataStatus") != 1:
+        raise RuntimeError(f"{name} 已提交，但未确认上传状态；请先核对网站，勿直接重传。")
+    if before and before.get("dataStatus") == 1:
+        previous = before.get("updateTime")
+        current = after.get("updateTime")
+        if not previous or not current or str(current) <= str(previous):
+            raise RuntimeError(f"{name} 已提交，但回读未确认本次重传的更新时间；请先核对网站。")
+    log(f"{name} 导入成功，日期、类型、省份和上传状态已核对。")
+
+
 def run_api_upload(
     paths: list[Path],
     *,
@@ -469,26 +501,14 @@ def run_api_upload(
                         ensure_login(context, config)
                         login_refreshed = True
                         status = get_daily_status(context, target_date, data_type, province_id)
-                    uploaded = bool(status and status.get("dataStatus") == 1)
-                    if uploaded and not force:
-                        update_time = status.get("updateTime") or "未知时间"
-                        log(f"{spec['name']} 已上传，跳过。更新时间：{update_time}")
+                    if not should_import(spec["name"], status, force=force):
                         continue
-
-                    if uploaded and force:
-                        log(f"{spec['name']} 已上传，按 --force 要求重新导入。")
-                    else:
-                        log(f"{spec['name']} 未上传，开始导入。")
 
                     cancellation_checkpoint()
                     payload = import_daily_file(context, upload, target_date, province_id)
-                    errors = payload.get("data") or []
-                    if errors:
-                        raise RuntimeError(f"{spec['name']} 导入返回校验信息：{json.dumps(errors, ensure_ascii=False)[:1000]}")
-                    status = get_daily_status(context, target_date, data_type, province_id)
-                    if status is None or status.get('dataStatus') != 1:
-                        raise RuntimeError(f"{spec['name']} 已提交，但未确认上传状态；请先核对网站，勿直接重传。")
-                    log(f"{spec['name']} 导入成功，日期、类型、省份和上传状态已核对。")
+                    verify_import_receipt(spec["name"], payload)
+                    updated = get_daily_status(context, target_date, data_type, province_id)
+                    verify_import_status(spec["name"], status, updated)
                 if create_report:
                     cancellation_checkpoint()
                     create_daily_report(context, target_date, headless=config.headless)
@@ -520,10 +540,15 @@ def run_browser_upload(paths: list[Path], *, headless: bool, create_report: bool
                 page = open_report_page(context, allow_manual=not headless)
                 set_report_date(page, target_date)
                 for upload in uploads:
-                    upload_one_file(page, upload)
-                    status = get_daily_status(context, target_date, str(UPLOAD_TYPES[upload.kind]['data_type']), DEFAULT_PROVINCE_ID)
-                    if status is None or status.get('dataStatus') != 1:
-                        raise RuntimeError('文件已选择或提交，但上传结果未确认；请核对网站后再操作。')
+                    cancellation_checkpoint()
+                    spec = UPLOAD_TYPES[upload.kind]
+                    data_type = str(spec["data_type"])
+                    status = get_daily_status(context, target_date, data_type, DEFAULT_PROVINCE_ID)
+                    if not should_import(spec["name"], status):
+                        continue
+                    verify_import_receipt(spec["name"], upload_one_file(page, upload))
+                    updated = get_daily_status(context, target_date, data_type, DEFAULT_PROVINCE_ID)
+                    verify_import_status(spec["name"], status, updated)
                 if create_report:
                     create_daily_report(context, target_date, headless=headless)
                 save_auth_state(context)

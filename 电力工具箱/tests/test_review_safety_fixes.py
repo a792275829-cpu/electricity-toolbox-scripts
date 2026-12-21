@@ -174,6 +174,24 @@ class ForecastCompletionTests(unittest.TestCase):
         self.assertIn('日前光伏出力(MW)', merged.columns)
         self.assertEqual(merged['日前光伏出力(MW)'].tolist(), list(range(96)))
 
+    def test_capacity_total_is_recomputed_from_final_values_for_both_merge_modes(self):
+        module = self.module
+        base = self.sample()
+        base[module.WEST_TO_EAST] = 10.0
+        base[module.B_CLASS] = 20.0
+        base.loc[3, module.B_CLASS] = np.nan
+        base[module.COMBINED_CAPACITY] = 30.0
+        increment = base.iloc[:4].copy()
+        increment[module.WEST_TO_EAST] = [15.0, 0.0, np.nan, 15.0]
+        increment[module.B_CLASS] = np.nan
+        increment[module.COMBINED_CAPACITY] = np.nan
+        for mode in ("full", "incremental"):
+            with self.subTest(mode=mode), patch.dict(os.environ, TOOLBOX_FORECAST_MERGE=mode):
+                merged = module.merge_data_frames(base, increment)
+                total = merged[module.COMBINED_CAPACITY]
+                self.assertEqual(total.iloc[:3].tolist(), [35.0, 20.0, 30.0])
+                self.assertTrue(pd.isna(total.iloc[3]))
+                self.assertEqual(total.iloc[4], 30.0)
     def test_failed_serialization_keeps_existing_master_and_removes_temporary(self):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)

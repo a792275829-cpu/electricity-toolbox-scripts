@@ -307,6 +307,10 @@ class TransactionInfoUpdateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             workbook_path = Path(directory) / "交易系统信息收集.xlsx"
             self._build_fixture(workbook_path)
+            original = openpyxl.load_workbook(workbook_path)
+            original["Sheet1"]["P1"] = '=IF(E1>L1,"A1",E$1+$L1+$L$1)'
+            original.save(workbook_path)
+            original.close()
             target_date = date(2026, 9, 11)
             actual_date = target_date - timedelta(days=3)
             pair = self.module.build_daily_load_pair(
@@ -333,11 +337,28 @@ class TransactionInfoUpdateTests(unittest.TestCase):
                 self.assertEqual(sheet["E9"].value, 2000)
                 self.assertEqual(sheet["H9"].value, 24006)
                 self.assertEqual(sheet["E8"].number_format, sheet["E1"].number_format)
+                self.assertIsNone(sheet["P8"].value)
                 self.assertEqual(workbook["保留工作表"]["A1"].value, "不应改动")
             finally:
                 workbook.close()
             self.assertIsNotNone(backup)
             self.assertTrue(backup.is_file())
+            formulas = openpyxl.load_workbook(workbook_path, data_only=False)
+            try:
+                self.assertEqual(formulas["Sheet1"]["P1"].value, '=IF(E1>L1,"A1",E$1+$L1+$L$1)')
+                self.assertEqual(formulas["Sheet1"]["P8"].value, '=IF(E8>L8,"A1",E$1+$L8+$L$1)')
+            finally:
+                formulas.close()
+
+    def test_appended_cell_drops_cached_value_and_rejects_shared_formulas(self):
+        source = '<row r="1"><c r="P1"><f>E1-L1</f><v>42</v></c></row>'
+        self.assertEqual(
+            self.module._renumber_row(source, 1, 8),
+            '<row r="8"><c r="P8"><f>E8-L8</f></c></row>',
+        )
+        for formula in ('<f t="shared" si="0"/>', '<f t="shared" si="0" ref="P1:P6">E1-L1</f>'):
+            with self.subTest(formula=formula), self.assertRaisesRegex(RuntimeError, "共享"):
+                self.module._renumber_row(source.replace("<f>E1-L1</f>", formula), 1, 8)
 
     def test_resolve_start_date_requires_contiguous_append(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

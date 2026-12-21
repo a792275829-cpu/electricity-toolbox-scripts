@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -112,9 +113,12 @@ def load_auth_module():
 
 def _number(value: Any, *, label: str) -> float:
     try:
-        return float(value)
-    except (TypeError, ValueError) as exc:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
         raise RuntimeError(f"{label}不是有效数字：{value!r}") from exc
+    if isinstance(value, bool) or not math.isfinite(number):
+        raise RuntimeError(f"{label}不是有效数字：{value!r}")
+    return number
 
 
 def build_forecast_row(item: dict[str, Any]) -> ForecastRow:

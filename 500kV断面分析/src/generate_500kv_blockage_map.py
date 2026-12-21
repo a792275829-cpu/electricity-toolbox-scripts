@@ -9,7 +9,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.append(str(Path(__file__).resolve().parents[1]))
 
-from src.analyze_500kv_section_gaps import analyze_section_gaps
+from src.analyze_500kv_section_gaps import analyze_section_gaps, validate_threshold
 from src.build_500kv_map_html import build_map_html
 from src.deduplicate_500kv_prices import process_workbook
 
@@ -35,6 +35,7 @@ def generate_blockage_map(
     html_name: str | None = None,
     maintenance_data: dict | None = None,
 ) -> BlockageMapResult:
+    validate_threshold(threshold)
     topology_path = Path(topology_path)
     raw_price_path = Path(raw_price_path)
     output_dir = Path(output_dir)

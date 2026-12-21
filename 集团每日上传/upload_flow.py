@@ -12,9 +12,9 @@ import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from playwright.sync_api import Page
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from page_navigation import BASE_URL, HUANENG_GROUP_URL
 from toolbox_shared.province_excel import (
@@ -28,6 +28,7 @@ from upload_files import UPLOAD_TYPES, UploadFile
 SCRIPT_DIR = Path(__file__).resolve().parent
 BUILTIN_PROVINCE_TEMPLATE = SCRIPT_DIR / "templates" / "省内数据模板.xlsx"
 DEFAULT_PUBLIC_PROVINCE_AREA_ID = "044"
+IMPORT_URL = f"{HUANENG_GROUP_URL}/api/group/data/import/create/multi"
 DIAGNOSTICS_DIR = Path.cwd()
 
 
@@ -132,7 +133,7 @@ def dump_upload_diagnostics(page: Page) -> str:
     return str(path)
 
 
-def upload_one_file(page: Page, upload: UploadFile) -> None:
+def upload_one_file(page: Page, upload: UploadFile) -> dict[str, Any]:
     spec = UPLOAD_TYPES[upload.kind]
     log(f"正在上传 {spec['name']}：{upload.path.name}")
     target_kind = mark_upload_target(page, spec["page_keywords"])
@@ -140,19 +141,19 @@ def upload_one_file(page: Page, upload: UploadFile) -> None:
         diagnostics = dump_upload_diagnostics(page)
         raise RuntimeError(f"没有找到“{spec['name']}”对应的选择文件按钮。诊断已保存：{diagnostics}")
 
-    if target_kind == "file-input":
-        page.locator('[data-codex-upload-target="file-input"]').set_input_files(str(upload.path), timeout=15000)
-    else:
-        with page.expect_file_chooser(timeout=15000) as chooser_info:
-            page.locator('[data-codex-upload-target="chooser"]').click(timeout=10000)
-        chooser_info.value.set_files(str(upload.path))
-
-    try:
-        page.wait_for_load_state("networkidle", timeout=20000)
-    except PlaywrightTimeoutError:
-        pass
-    page.wait_for_timeout(2000)
-    log(f"{spec['name']} 已选择/上传。")
+    endpoint = urlsplit(IMPORT_URL)
+    with page.expect_response(
+        lambda response: response.request.method == "POST"
+        and urlsplit(response.url)._replace(query="", fragment="") == endpoint,
+        timeout=120000,
+    ) as receipt:
+        if target_kind == "file-input":
+            page.locator('[data-codex-upload-target="file-input"]').set_input_files(str(upload.path), timeout=15000)
+        else:
+            with page.expect_file_chooser(timeout=15000) as chooser_info:
+                page.locator('[data-codex-upload-target="chooser"]').click(timeout=10000)
+            chooser_info.value.set_files(str(upload.path))
+    return parse_api_payload(receipt.value, f"导入{spec['name']}")
 
 
 def parse_api_payload(response, label: str) -> dict[str, Any]:
@@ -369,7 +370,7 @@ def import_daily_file(context, upload: UploadFile, run_date: str, province_id: s
     spec = UPLOAD_TYPES[upload.kind]
     data_type = str(spec["data_type"])
     response = context.request.post(
-        f"{HUANENG_GROUP_URL}/api/group/data/import/create/multi",
+        IMPORT_URL,
         multipart={
             "files": file_payload(upload.path),
             "date": run_date,

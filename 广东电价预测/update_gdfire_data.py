@@ -195,6 +195,17 @@ def apply_price_list(
         frame.loc[frame["日期"].eq(date), column] = numeric_values
 
 
+WEST_TO_EAST = "日前西电东送电力(MW)"
+B_CLASS = "日前B类竞价空间(MW)"
+COMBINED_CAPACITY = "日前西电东送电力与B类竞价空间总加(MW)"
+
+
+def recompute_combined_capacity(frame: pd.DataFrame) -> None:
+    west_to_east = pd.to_numeric(frame.get(WEST_TO_EAST, np.nan), errors="coerce")
+    b_class = pd.to_numeric(frame.get(B_CLASS, np.nan), errors="coerce")
+    frame[COMBINED_CAPACITY] = west_to_east + b_class
+
+
 def build_increment(
     start_date: str,
     end_date: str,
@@ -218,9 +229,7 @@ def build_increment(
                 ACTUAL_LOAD_COLUMNS[load_type],
             )
 
-    frame["日前西电东送电力与B类竞价空间总加(MW)"] = (
-        frame.get("日前西电东送电力(MW)", np.nan) + frame.get("日前B类竞价空间(MW)", np.nan)
-    )
+    recompute_combined_capacity(frame)
 
     price_data = price_payload["data"]
     apply_price_list(
@@ -268,7 +277,7 @@ def deduplicate_columns(frame: pd.DataFrame) -> tuple[pd.DataFrame, list[tuple[s
     cleaned = frame.loc[:, ~frame.columns.duplicated(keep="first")].copy()
     duplicates = duplicate_data_columns(cleaned)
     protected = {*FORECAST_LOAD_COLUMNS.values(), *ACTUAL_LOAD_COLUMNS.values(),
-                 "全省日前平均电价", "全省实时平均电价", "日前西电东送电力与B类竞价空间总加(MW)"}
+                 "全省日前平均电价", "全省实时平均电价", COMBINED_CAPACITY}
     duplicates = [(first, duplicate) for first, duplicate in duplicates if duplicate not in protected]
     if duplicates:
         cleaned = cleaned.drop(columns=[duplicate for _, duplicate in duplicates])
@@ -328,6 +337,8 @@ def merge_data_frames(base: pd.DataFrame, increment: pd.DataFrame) -> pd.DataFra
             .last()
             .sort_values(["日期", "时刻"])
         )
+    if any(column in merged for column in (WEST_TO_EAST, B_CLASS, COMBINED_CAPACITY)):
+        recompute_combined_capacity(merged)
     merged, _ = deduplicate_columns(merged)
     if merged.duplicated(["日期", "时刻"]).any():
         raise RuntimeError("合并后仍存在重复的日期+时刻记录")
