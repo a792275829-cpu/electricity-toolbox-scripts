@@ -179,3 +179,26 @@ class RuntimePruningTests(unittest.TestCase):
                 run.assert_not_called()
                 with self.assertRaisesRegex(RuntimeError, '仍缺少'):
                     prepare_payload.ensure_browser_runtime(root, native=True)
+
+    def test_reuse_preinstalled_browsers_copies_only_matching_revisions(self):
+        import prepare_payload
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / 'runtime'
+            registry = runtime / 'python/lib/python3.11/site-packages/playwright/driver/package/browsers.json'
+            registry.parent.mkdir(parents=True)
+            registry.write_text(json.dumps({'browsers': [
+                {'name': 'chromium', 'revision': '1187'},
+                {'name': 'chromium-headless-shell', 'revision': '1187'},
+                {'name': 'ffmpeg', 'revision': '1011'},
+            ]}))
+            cache = root / 'cache'
+            for name in ('chromium-1187', 'chromium_headless_shell-1187', 'ffmpeg-1011', 'chromium-9999'):
+                (cache / name).mkdir(parents=True)
+                (cache / name / 'marker').write_text(name)
+            with patch.dict(os.environ, {'PLAYWRIGHT_BROWSERS_PATH': str(cache)}):
+                self.assertTrue(prepare_payload.reuse_preinstalled_browsers(runtime))
+            self.assertTrue((runtime / 'ms-playwright/chromium-1187/marker').is_file())
+            self.assertTrue((runtime / 'ms-playwright/chromium_headless_shell-1187/marker').is_file())
+            self.assertTrue((runtime / 'ms-playwright/ffmpeg-1011/marker').is_file())
+            self.assertFalse((runtime / 'ms-playwright/chromium-9999').exists())

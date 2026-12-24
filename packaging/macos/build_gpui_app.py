@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import tempfile
 
-from build_support import ROOT
+from build_support import ROOT, copy_tree_fast
 
 CONFIG = Path(__file__).with_name("app.json")
 CRATE = ROOT / "desktop/gpui-pilot"
@@ -50,7 +50,7 @@ def build(output: Path, target_dir: Path) -> Path:
         resources.mkdir()
         shutil.copy2(target_dir / "release/toolbox-gpui-pilot", binaries / executable)
         shutil.copy2(ROOT / "desktop/assets/app-icon.icns", resources / "icon.icns")
-        shutil.copytree(payload, resources / "payload", symlinks=True)
+        copy_tree_fast(payload, resources / "payload")
         info = {
             "CFBundleDisplayName": name,
             "CFBundleName": name,

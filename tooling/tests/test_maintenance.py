@@ -185,6 +185,12 @@ class MaintenanceTests(unittest.TestCase):
                 self.assertEqual(json.loads(report.read_text())[0]['returncode'], 124)
                 (folder/'test_a.py').write_text('')
                 self.assertEqual(runner.run(['fixture'], pattern='test_a.py'), 1)
+                (folder/'test_a.py').write_text('import unittest\nclass T(unittest.TestCase):\n def test_ok(self): self.assertTrue(True)\n')
+                self.assertEqual(runner.run(['fixture'], report=report, jobs=2), 0)
+                self.assertEqual(
+                    sorted(item['module'] for item in json.loads(report.read_text())),
+                    ['test_a.py', 'test_b.py'],
+                )
 
 
 if __name__ == '__main__':

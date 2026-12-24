@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 import subprocess
+import sys
 import tarfile
 import urllib.request
 import zipfile
@@ -11,6 +12,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PLAYWRIGHT_VERSION = "1.55.0"
+
+
+def copy_tree_fast(source: Path, destination: Path) -> None:
+    """Clone a directory tree via APFS copy-on-write on macOS, falling back to shutil.copytree."""
+    if sys.platform == "darwin" and not destination.exists():
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(
+            ["/bin/cp", "-cR", str(source), str(destination)],
+            capture_output=True,
+        )
+        if result.returncode == 0:
+            return
+        shutil.rmtree(destination, ignore_errors=True)
+    shutil.copytree(source, destination, symlinks=True)
 
 
 def normalize_permissions(root: Path) -> None:

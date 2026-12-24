@@ -218,9 +218,43 @@ def shrink_fallback_font(source: Path) -> None:
 
 def copy_reusable_runtime(source: Path, destination: Path) -> None:
     for name in ("python", "ms-playwright"):
-        shutil.copytree(source / name, destination / name, symlinks=True)
+        build_support.copy_tree_fast(source / name, destination / name)
     if (source / "node/bin/node").is_file():
-        shutil.copytree(source / "node", destination / "node", symlinks=True)
+        build_support.copy_tree_fast(source / "node", destination / "node")
+
+
+def reuse_preinstalled_browsers(runtime: Path) -> bool:
+    """Clone matching Playwright browser revisions from PLAYWRIGHT_BROWSERS_PATH when available."""
+    configured = os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+    if not configured:
+        return False
+    source_root = Path(configured).expanduser()
+    if not source_root.is_dir():
+        return False
+    registry = runtime / "python/lib/python3.11/site-packages/playwright/driver/package/browsers.json"
+    if not registry.is_file():
+        return False
+    browsers = {b["name"]: b["revision"] for b in json.loads(registry.read_text())["browsers"]}
+    target_root = runtime / "ms-playwright"
+    target_root.mkdir(parents=True, exist_ok=True)
+    mapping = (
+        ("chromium", "chromium"),
+        ("chromium-headless-shell", "chromium_headless_shell"),
+        ("ffmpeg", "ffmpeg"),
+    )
+    copied = False
+    for name, prefix in mapping:
+        revision = browsers.get(name)
+        if not revision:
+            continue
+        folder_name = f"{prefix}-{revision}"
+        src = source_root / folder_name
+        dst = target_root / folder_name
+        if src.is_dir() and not dst.exists():
+            build_support.copy_tree_fast(src, dst)
+            copied = True
+    from prune_runtime import missing_browsers
+    return copied and not missing_browsers(runtime)
 
 
 def prepare(target: str, runtime_from: Path | None = None, forecast_workbook: Path | None = None):
@@ -278,31 +312,33 @@ def prepare(target: str, runtime_from: Path | None = None, forecast_workbook: Pa
                     "--no-bin",
                 ]
             )
-            shutil.copytree(downloads / identity, runtime / "python", symlinks=True)
+            build_support.copy_tree_fast(downloads / identity, runtime / "python")
             python = runtime / "python/bin/python3"
             run(
                 [
-                    python,
-                    "-m",
+                    uv,
                     "pip",
                     "install",
+                    "--python",
+                    python,
+                    "--system",
                     "--break-system-packages",
-                    "--disable-pip-version-check",
-                    "--no-compile",
                     "--no-deps",
                     "--require-hashes",
-                    "--only-binary=:all:",
+                    "--only-binary",
+                    ":all:",
                     "-r",
                     ROOT / "packaging/macos/requirements-macos.lock",
                 ]
             )
             # Node is not staged separately: the Playwright wheel ships the
             # interpreter that both the JS tools and its own driver use.
-            env = {
-                **os.environ,
-                "PLAYWRIGHT_BROWSERS_PATH": str(runtime / "ms-playwright"),
-            }
-            run([python, "-m", "playwright", "install", "chromium"], env=env)
+            if not reuse_preinstalled_browsers(runtime):
+                env = {
+                    **os.environ,
+                    "PLAYWRIGHT_BROWSERS_PATH": str(runtime / "ms-playwright"),
+                }
+                run([python, "-m", "playwright", "install", "chromium"], env=env)
         marker.write_text(target)
     ensure_browser_runtime(runtime, native=target == native)
     uploader = source / "电力工具脚本/private-data-uploader-tool"

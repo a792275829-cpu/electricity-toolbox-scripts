@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import json
 from pathlib import Path
@@ -14,7 +15,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'desktop/python'))
 from delta_update import (FORMAT, INDEX_NAME, apply_patch, app_version, create_patch,
-                          digest, select_route, verify_app)
+                          digest, inventory, select_route, verify_app)
 from github_update import REPOSITORY, UpdateError, version_parts
 
 
@@ -79,12 +80,13 @@ def mounted_app(dmg):
             subprocess.run(['/usr/bin/hdiutil', 'detach', str(mount)], check=True)
 
 
-def build_one(old, new, output, full_size):
+def build_one(old, new, output, full_size, *, after_inventory=None, new_verified=False):
     base, target = app_version(old), app_version(new)
     name = f'ElectricityToolbox-{base}-to-{target}-apple-silicon.patch.tar.xz'
     installer = ROOT / 'packaging/macos/install_user_app.py'
     patch = output / name
-    edge = create_patch(old, new, installer, patch)
+    edge = create_patch(old, new, installer, patch,
+                        after_inventory=after_inventory, new_verified=new_verified)
     if edge['size'] >= full_size:
         patch.unlink()
         return None
@@ -131,16 +133,25 @@ def build(app, output, full_only=False, base_apps=(), fetch_history=True, limit=
                 if missing:
                     print(f'已跳过 {missing} 条缺少公开附件的历史补丁记录', file=sys.stderr)
                 index['patches'].extend(available)
-            for old in base_apps:
-                if version_parts(app_version(old))[:2] == version_parts(target)[:2]:
-                    edge = build_one(old, app, assets, full.stat().st_size)
-                    if edge:
-                        index['patches'].append(edge)
-            for release in previous[:limit]:
+            compatible_bases = [
+                old for old in base_apps
+                if version_parts(app_version(old))[:2] == version_parts(target)[:2]
+            ]
+            # Major/minor series changes use the full installer by default.
+            compatible_releases = [
+                release for release in previous[:limit]
+                if version_parts(release['tag_name'].removeprefix('v'))[:2] == version_parts(target)[:2]
+            ]
+            after_inventory = inventory(app) if (compatible_bases or compatible_releases) else None
+            full_size = full.stat().st_size
+            for old in compatible_bases:
+                edge = build_one(old, app, assets, full_size,
+                                 after_inventory=after_inventory, new_verified=True)
+                if edge:
+                    index['patches'].append(edge)
+
+            def build_from_release(release):
                 base = release['tag_name'].removeprefix('v')
-                # Major/minor series changes use the full installer by default.
-                if version_parts(base)[:2] != version_parts(target)[:2]:
-                    continue
                 folder = cache / base
                 folder.mkdir()
                 old_dmg = fetch_asset(release, release_asset(release,
@@ -148,9 +159,17 @@ def build(app, output, full_only=False, base_apps=(), fetch_history=True, limit=
                 with mounted_app(old_dmg) as old:
                     if app_version(old) != base:
                         raise UpdateError('历史镜像版本与标签不一致')
-                    edge = build_one(old, app, assets, full.stat().st_size)
-                    if edge:
-                        index['patches'].append(edge)
+                    return build_one(old, app, assets, full_size,
+                                     after_inventory=after_inventory, new_verified=True)
+
+            if len(compatible_releases) <= 1:
+                built_edges = [build_from_release(release) for release in compatible_releases]
+            else:
+                with ThreadPoolExecutor(max_workers=len(compatible_releases)) as executor:
+                    built_edges = list(executor.map(build_from_release, compatible_releases))
+            for edge in built_edges:
+                if edge:
+                    index['patches'].append(edge)
     # No missing intermediate edges: older referenced patches stay at their original releases.
     unique = {(e['base'], e['target']): e for e in index['patches']}
     index['patches'] = list(unique.values())

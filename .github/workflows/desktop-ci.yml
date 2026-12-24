@@ -19,6 +19,8 @@ jobs:
             target: aarch64-apple-darwin
             requirements: packaging/macos/requirements-macos.lock
     runs-on: ${{ matrix.runner }}
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -34,6 +36,8 @@ jobs:
           version: "0.13.7"
           python-version: "3.11.15"
           activate-environment: true
+          enable-cache: true
+          cache-dependency-glob: packaging/macos/requirements-*.lock
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
@@ -41,11 +45,18 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: desktop/gpui-pilot -> ../../logs/gpui-comparison/gpui-target
+          shared-key: macos-arm64-release
+          workspaces: |
+            desktop/gpui-pilot -> ../../logs/gpui-comparison/gpui-target
+            native/price-xlsx -> target
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          key: playwright-macos-arm64-${{ hashFiles('packaging/macos/requirements-macos.lock') }}
       - run: >-
           uv pip install --python python --require-hashes --no-deps --only-binary :all: -r ${{ matrix.requirements }} -r packaging/macos/requirements-build-macos.lock
       - run: python -m playwright install chromium
-      - run: python native/price-xlsx/build.py
+      - run: python native/price-xlsx/build.py --target ${{ matrix.target }}
       - name: Run all Python modules in isolated processes
         run: python tooling/run_tests.py --native --report logs/ci-tests.json
         env:

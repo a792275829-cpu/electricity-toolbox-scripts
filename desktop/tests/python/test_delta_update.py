@@ -344,5 +344,44 @@ class DeltaTests(unittest.TestCase):
                 result.unlink()
             self.assertEqual(download.call_count, 2)
 
+    def test_release_builder_builds_three_history_patches_in_parallel_reusing_target_inventory(self):
+        from build_updates import build
+        from contextlib import nullcontext
+        bases = {v: self.app(v) for v in ('1.0.1', '1.0.2', '1.0.3')}
+        new = self.app('1.0.4')
+        output = self.root / 'release'
+        output.mkdir()
+        (output / 'ElectricityToolbox-1.0.4-apple-silicon.dmg').write_bytes(b'F' * 100_000)
+        releases = [
+            dict(tag_name=f'v{v}', draft=False, prerelease=False, assets=[
+                asset(f'ElectricityToolbox-{v}-apple-silicon.dmg', v.encode(), v)])
+            for v in ('1.0.3', '1.0.2', '1.0.1')
+        ]
+        def fetch(release, row, directory):
+            path = directory / row['name']
+            path.write_text(release['tag_name'].removeprefix('v'))
+            return path
+        def mount(dmg):
+            return nullcontext(bases[dmg.read_text()])
+        seen_target_inventory = []
+        original_inventory = inventory
+        def counting_inventory(root, cancel=None):
+            if Path(root).resolve() == new.resolve():
+                seen_target_inventory.append(root)
+            return original_inventory(root, cancel)
+        with patch('build_updates.verify_app'), \
+             patch('build_updates.published_releases', return_value=releases), \
+             patch('build_updates.fetch_asset', side_effect=fetch), \
+             patch('build_updates.mounted_app', side_effect=mount), \
+             patch('build_updates.inventory', side_effect=counting_inventory), \
+             patch('delta_update.inventory', side_effect=counting_inventory):
+            folder = build(new, output)
+        index = json.loads((folder / INDEX_NAME).read_text())
+        self.assertEqual(
+            sorted((e['base'], e['target']) for e in index['patches']),
+            [('1.0.1', '1.0.4'), ('1.0.2', '1.0.4'), ('1.0.3', '1.0.4')],
+        )
+        self.assertEqual(len(seen_target_inventory), 1)
+
 
 if __name__=='__main__':unittest.main()

@@ -135,14 +135,16 @@ def verify_app(app, cancel=None):
     cancelled(cancel)
 
 
-def create_patch(old, new, installer, output):
+def create_patch(old, new, installer, output, *, after_inventory=None, new_verified=False):
     old, new, output = Path(old), Path(new), Path(output)
     base, target = app_version(old), app_version(new)
     if not delta_compatible(base, target):
         raise UpdateError('补丁必须为同主次版本内递增更新；跨版本请使用完整安装包')
     verify_app(old)
-    verify_app(new)
-    before, after = inventory(old), inventory(new)
+    if not new_verified:
+        verify_app(new)
+    before = inventory(old)
+    after = after_inventory if after_inventory is not None else inventory(new)
     changed = [name for name, entry in after.items() if before.get(name) != entry]
     manifest = dict(format=FORMAT, base=base, target=target, before=before, after=after,
                     installer_sha256=digest(installer))
