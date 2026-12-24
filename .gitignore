@@ -55,9 +55,10 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Local Codex/Superpowers workspaces
+# Local Codex/Superpowers workspaces and session handoffs
 .worktrees/
 .superpowers/
+/.state/
 
 # Local one-off archives kept out of business output directories
 /.archive/
