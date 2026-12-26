@@ -55,6 +55,50 @@ def measure(function, repeats, compare=None):
     return dict(python_ms=round(python_ms, 2), rust_ms=round(rust_ms, 2), speedup=round(python_ms / rust_ms, 2))
 
 
+def forecast_workflows(repeats):
+    import update_gdfire_data as update
+    from gd_price_forecast.calendar_features import calendar_features
+    from gd_price_forecast.data import split_labeled_prediction_dates
+
+    dates = pd.date_range("2024-01-01", periods=360)
+    rng = np.random.default_rng(730)
+    frame = pd.DataFrame({"日期": dates.repeat(96), "时刻": list(QUARTER_SLOTS) * len(dates)})
+    for column in [TARGET, "全省实时平均电价", *update.FORECAST_LOAD_COLUMNS.values(),
+                   *update.ACTUAL_LOAD_COLUMNS.values()]:
+        frame[column] = rng.normal(300, 50, len(frame))
+    frame.loc[frame["日期"] == dates[-1], TARGET] = np.nan
+    frame.loc[1000, "日前统调负荷(MW)"] = np.nan
+
+    batch = dates[:31].strftime("%Y-%m-%d").tolist()
+    def curve(field):
+        return [dict(date=day, versionNo=1, **{field: rng.normal(300, 50, 96).tolist()}) for day in batch]
+
+    items = []
+    for kind in sorted(update.FORECAST_LOAD_COLUMNS.keys() | update.ACTUAL_LOAD_COLUMNS.keys()):
+        item = dict(loadType=kind)
+        if kind in update.FORECAST_LOAD_COLUMNS:
+            item["forecastPeriodList"] = curve("loadVal")
+        if kind in update.ACTUAL_LOAD_COLUMNS:
+            item["actualPeriodList"] = curve("loadVal")
+        items.append(item)
+    loads = {"data": {"dataNetLoadDTOList": items}}
+    prices = {"data": {name: curve("avgNodePrice") for name in ("preAvgNodePriceDTOList", "rtAvgNodePriceDTOList")}}
+
+    def compare_frames(a, b):
+        assert_frame_equal(a, b, check_exact=True)
+
+    def compare_split(a, b):
+        for left, right in zip(a, b, strict=True):
+            compare_frames(left, right)
+
+    return dict(
+        increment_31d=measure(lambda: update.build_increment(batch[0], batch[-1], loads, prices), repeats, compare_frames),
+        missing_dates=measure(lambda: update.missing_dates(frame, dates[-1].date().isoformat()), repeats),
+        split_dates=measure(lambda: split_labeled_prediction_dates(frame), repeats, compare_split),
+        calendar=measure(lambda: calendar_features(frame["日期"]), repeats, compare_frames),
+    )
+
+
 def run(folder, repeats):
     rng = np.random.default_rng(20261226)
     frame = pd.DataFrame({
@@ -118,6 +162,7 @@ def run(folder, repeats):
 
     return dict(
         repeats=repeats,
+        **forecast_workflows(repeats),
         transaction_tail=measure(lambda: transaction.inspect_workbook_tail(history), repeats),
         morning=measure(morning, repeats),
         maintenance_date=measure(lambda: workbook_trade_date(prices), repeats),

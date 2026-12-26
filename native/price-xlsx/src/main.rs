@@ -9,6 +9,7 @@ mod chart;
 mod columns;
 mod compute;
 mod features;
+mod forecast;
 mod frame;
 mod market;
 mod nodes;
@@ -61,7 +62,7 @@ fn execute(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
             "stream": true,
             "operations": [
                 "read_columns", "node_prices", "chart_scan", "chart_bars", "section_gaps", "forecast_history",
-                "unmix", "sheet_data", "read_frame", "write_frame", "wps_url_choices",
+                "forecast_days", "forecast_calendar", "forecast_increment", "unmix", "sheet_data", "read_frame", "write_frame", "wps_url_choices",
                 "market_manual", "read_topology", "wps_formula_caches"
             ]
         })),
@@ -72,6 +73,9 @@ fn execute(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
         "chart_scan" => chart::scan(&request.payload),
         "chart_bars" => chart::bars(&request.payload),
         "section_gaps" => sections::analyze(request.payload),
+        "forecast_increment" => forecast::increment(request.payload),
+        "forecast_days" => forecast::days(&request.payload),
+        "forecast_calendar" => forecast::calendar(request.payload),
         "forecast_history" => features::history(&request.payload),
         "unmix" => compute::unmix(&request.payload),
         "sheet_data" => compute::sheet_data(&request.payload),

@@ -29,8 +29,10 @@ from toolbox_shared.task_cancellation import cancellation_checkpoint
 from toolbox_shared.credentials import read_login_config
 from toolbox_shared.dates import normalize_date_input
 from toolbox_shared.excel_read import read_cell_snapshots
+from toolbox_shared.native_compute import forecast_days, forecast_increment
 from toolbox_shared.native_excel import read_model_frame
 from toolbox_shared.native_write import apply_table_style, read_table_layout, save_frame
+from toolbox_shared.node_prices import QUARTER_SLOTS
 
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
@@ -140,12 +142,9 @@ def save_json(path: Path, payload: dict[str, object]) -> None:
 
 def empty_time_frame(start_date: str, end_date: str) -> pd.DataFrame:
     dates = pd.date_range(start_date, end_date, freq="D")
-    times = pd.timedelta_range("00:00:00", "23:45:00", freq="15min")
     index = pd.MultiIndex.from_product([dates, range(96)], names=["日期", "时点序号"])
     frame = index.to_frame(index=False)
-    frame["时刻"] = frame["时点序号"].map(
-        lambda value: str(times[value]).split()[-1][:5]
-    )
+    frame["时刻"] = np.tile(np.asarray(QUARTER_SLOTS, dtype=object), len(dates))
     return frame
 
 
@@ -213,38 +212,45 @@ def build_increment(
     price_payload: dict[str, object],
 ) -> pd.DataFrame:
     frame = empty_time_frame(start_date, end_date)
-    load_data = load_payload["data"]
-    for item in load_data.get("dataNetLoadDTOList", []):
+    curves = []
+    for item in load_payload["data"].get("dataNetLoadDTOList", []):
         load_type = str(item.get("loadType"))
         if load_type in FORECAST_LOAD_COLUMNS:
-            apply_period_list(
-                frame,
-                item.get("forecastPeriodList") or [],
-                FORECAST_LOAD_COLUMNS[load_type],
-            )
+            curves.append((FORECAST_LOAD_COLUMNS[load_type], item.get("forecastPeriodList") or [], "loadVal"))
         if load_type in ACTUAL_LOAD_COLUMNS:
-            apply_period_list(
-                frame,
-                item.get("actualPeriodList") or [],
-                ACTUAL_LOAD_COLUMNS[load_type],
-            )
-
-    recompute_combined_capacity(frame)
+            curves.append((ACTUAL_LOAD_COLUMNS[load_type], item.get("actualPeriodList") or [], "loadVal"))
 
     price_data = price_payload["data"]
-    apply_price_list(
-        frame,
-        price_data.get("preAvgNodePriceDTOList") or [],
-        "avgNodePrice",
-        "全省日前平均电价",
-    )
-    apply_price_list(
-        frame,
-        price_data.get("rtAvgNodePriceDTOList") or [],
-        "avgNodePrice",
-        "全省实时平均电价",
-    )
+    first_price = len(curves)
+    curves.extend([
+        ("全省日前平均电价", price_data.get("preAvgNodePriceDTOList") or [], "avgNodePrice"),
+        ("全省实时平均电价", price_data.get("rtAvgNodePriceDTOList") or [], "avgNodePrice"),
+    ])
+    days = frame["日期"].iloc[::96].dt.strftime("%Y-%m-%d").tolist()
+    plans = forecast_increment(days, curves)
+    for index, (column, records, field) in enumerate(curves):
+        if index == first_price:
+            recompute_combined_capacity(frame)
+        selected = plans[index] if plans is not None else None
+        if selected is not None and _assign_numeric_curve(frame, column, selected):
+            continue
+        if field == "loadVal":
+            apply_period_list(frame, records, column)
+        else:
+            apply_price_list(frame, records, field, column)
     return frame.drop(columns=["时点序号"])
+
+
+def _assign_numeric_curve(frame, column, selected):
+    """Write aligned numeric days together. Keep pandas assignment for mixed cell types."""
+    if not selected:
+        return True
+    if column in frame and frame[column].dtype != np.float64:
+        return False
+    values = frame[column].to_numpy(copy=True) if column in frame else np.full(len(frame), np.nan)
+    values.reshape(-1, 96)[list(selected)] = np.asarray(list(selected.values()), dtype=float)
+    frame[column] = values
+    return True
 
 
 def read_data_workbook(path: Path) -> pd.DataFrame:
@@ -353,13 +359,29 @@ def missing_dates(frame: pd.DataFrame, end_date: str) -> list[date]:
     normalized["日期"] = pd.to_datetime(normalized["日期"], errors="raise").dt.normalize()
     end = pd.Timestamp(end_date).normalize()
     start = normalized["日期"].min()
-    slots = {f"{hour:02d}:{minute:02d}" for hour in range(24) for minute in (0, 15, 30, 45)}
+    slots = set(QUARTER_SLOTS)
     # Optional curves may have no publication at all. Once a field has appeared,
     # retry holes in it as well as the mandatory DA price label. Recent dates are
     # refreshed separately so newly published optional fields can be discovered.
     known = {*FORECAST_LOAD_COLUMNS.values(), *ACTUAL_LOAD_COLUMNS.values(), "全省实时平均电价"}
     required = ["全省日前平均电价"] + [column for column in normalized.columns
         if column in known and normalized[column].notna().any()]
+
+    def usable_rows():
+        usable = np.ones(len(normalized), dtype=bool)
+        for column in required:
+            if column not in normalized:
+                return False
+            values = pd.to_numeric(normalized[column], errors="coerce")
+            usable &= np.isfinite(values.to_numpy(dtype=float, na_value=np.nan))
+        return usable
+
+    stats = forecast_days(normalized["日期"], usable_rows, normalized["时刻"]) if "时刻" in normalized else None
+    if stats is not None:
+        days, rows, valid, quarters = stats
+        complete = days[(rows == 96) & (quarters == 96) & (valid == 96)]
+        return pd.date_range(start, end, freq="D").difference(complete).date.tolist()
+
     groups = dict(tuple(normalized.groupby("日期", sort=False)))
     missing = []
     for day in pd.date_range(start, end, freq="D"):

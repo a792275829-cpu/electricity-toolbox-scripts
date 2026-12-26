@@ -1,10 +1,9 @@
 import numpy as np
 import pandas as pd
-import os
 
 from .data import TARGET
 from .calendar_features import calendar_features
-from toolbox_shared.native_compute import forecast_history
+from toolbox_shared.native_compute import feature_mode, forecast_history
 
 TARGET_LAG_DAYS = (1, 2, 3, 7, 14)
 METADATA_COLUMNS = {"日期", "时刻", TARGET, "来源文件", "来源记录数"}
@@ -35,9 +34,7 @@ def build_features(
     ordered["日期"] = pd.to_datetime(ordered["日期"]).dt.normalize()
     identity = ordered[["日期", "时刻"]].copy()
     y = pd.to_numeric(ordered[target], errors="coerce").rename(target)
-    mode = os.environ.get("TOOLBOX_FEATURE_BACKEND", "auto")
-    if mode not in {"auto", "python", "rust"}:
-        raise ValueError(f"未知特征后端: {mode}")
+    mode = feature_mode()
     optimized = mode != "python"
     history = forecast_history(mode, ordered["日期"], ordered["时刻"], y, TARGET_LAG_DAYS)
     if history is None:

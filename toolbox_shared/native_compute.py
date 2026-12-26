@@ -150,6 +150,121 @@ def optional_kernel(mode, label, run):
         return None
 
 
+def feature_mode():
+    mode = os.environ.get("TOOLBOX_FEATURE_BACKEND", "auto")
+    if mode not in {"auto", "python", "rust"}:
+        raise ValueError(f"未知特征后端: {mode}")
+    return mode
+
+
+def forecast_increment(days, curves):
+    """Send only date/version keys, leaving the 96 values of each curve in Python."""
+    mode = feature_mode()
+    if mode == "python" or (mode == "auto" and sum(len(records) for _, records, _ in curves) < 128):
+        return None
+
+    def run(binary):
+        metadata, values = [], []
+        for _, records, field in curves:
+            keys, blocks = [], []
+            for record in records:
+                block = record.get(field) or []
+                if not record.get("date") or len(block) != 96:
+                    continue
+                day = str(record["date"])
+                if field == "loadVal":
+                    keys.append((day, str(record.get("versionDate") or ""), int(record.get("versionNo") or -1)))
+                else:
+                    keys.append((day[:10], "", 0))
+                blocks.append(block)
+            metadata.append(keys)
+            values.append(blocks)
+        payload = dict(days=days, curves=metadata)
+        plans = call(binary, "forecast_increment", "", payload=payload)["plans"]
+        result = []
+        for plan, keys, blocks, (_, _, field) in zip(plans, metadata, values, curves, strict=True):
+            if plan is None:
+                result.append(None)
+                continue
+            selected = {}
+            for day, index in plan:
+                if (type(day) is not int or type(index) is not int or not 0 <= day < len(days)
+                        or not 0 <= index < len(keys) or days[day] != keys[index][0][:10] or day in selected):
+                    raise ValueError("无效的预测曲线位置")
+                selected[day] = blocks[index]
+            if {days[day] for day in selected} != {key[0][:10] for key in keys}:
+                raise ValueError("预测曲线日期不完整")
+            # Prices are assigned sequentially. Even an overwritten text price can
+            # change the pandas dtype. Load versions are filtered before assignment.
+            check = blocks if field == "avgNodePrice" else selected.values()
+            numeric = all(value is None or type(value) in (int, float) for block in check for value in block)
+            result.append(selected if numeric else None)
+        return result
+
+    return optional_kernel(mode, "预测曲线版本筛选", run)
+
+
+def forecast_days(dates, present, slots=None):
+    """Count rows, usable values and distinct standard quarters per observed date."""
+    import numpy as np
+    import pandas as pd
+    from .node_prices import QUARTER_SLOTS
+
+    mode = feature_mode()
+    # Process launch outweighs aggregation on short histories.
+    threshold = 48 if slots is not None else 150
+    if mode == "python" or (mode == "auto" and len(dates) < 96 * threshold):
+        return None
+    if dates.empty or dates.isna().any():
+        return None
+
+    def run(binary):
+        codes, days = pd.factorize(dates, sort=True)
+        records = np.empty(len(dates), dtype=[("day", "<u4"), ("slot", "u1"), ("present", "u1")])
+        records["day"] = codes
+        if slots is None:
+            records["slot"] = 96
+        else:
+            positions = pd.Index(QUARTER_SLOTS).get_indexer(slots)
+            records["slot"] = np.where(positions < 0, 96, positions)
+        records["present"] = present()
+        payload = dict(count=len(days), records=base64.b64encode(records.tobytes()).decode("ascii"))
+        response = call(binary, "forecast_days", "", payload=payload)
+        stats = np.asarray(response["stats"])
+        if stats.shape != (len(days), 3) or stats.dtype.kind not in "iu":
+            raise ValueError("无效的预测日期统计")
+        rows, valid, quarters = stats.T
+        if (rows.sum() != len(dates) or (rows <= 0).any() or (valid < 0).any() or (valid > rows).any()
+                or (quarters < 0).any() or (quarters > np.minimum(rows, 96)).any()):
+            raise ValueError("预测日期统计越界")
+        return days, rows, valid, quarters
+
+    return optional_kernel(mode, "预测日期统计", run)
+
+
+def forecast_calendar(days):
+    import numpy as np
+    from datetime import date
+    from .china_calendar import ADJUSTED_WORKDAYS, HOLIDAY_PERIODS
+
+    mode = feature_mode()
+    if mode == "auto" and len(days) < 150:
+        return None
+
+    def run(binary):
+        epoch = date(1970, 1, 1)
+        payload = dict(days=days.to_numpy(dtype="datetime64[D]").astype("int64").tolist(),
+                       periods=[(kind, (start - epoch).days, (end - epoch).days) for kind, start, end in HOLIDAY_PERIODS],
+                       adjusted=sorted((day - epoch).days for day in ADJUSTED_WORKDAYS))
+        result = call(binary, "forecast_calendar", "", payload=payload)
+        rows = np.asarray(result["rows"])
+        if rows.shape != (len(days), 10) or rows.dtype.kind not in "iu" or (rows < 0).any():
+            raise ValueError("无效的预测日历特征")
+        return rows
+
+    return optional_kernel(mode, "预测日历特征", run)
+
+
 def forecast_history(mode, dates, slots, prices, lag_days):
     import numpy as np
     import pandas as pd

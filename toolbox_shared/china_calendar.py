@@ -16,7 +16,7 @@ _HOLIDAYS = frozenset(
     for _, start, end in HOLIDAY_PERIODS
     for offset in range((end - start).days + 1)
 )
-_ADJUSTED_WORKDAYS = frozenset(
+ADJUSTED_WORKDAYS = frozenset(
     date.fromisoformat(day)
     for entry in _DATA.values()
     for day in entry["adjusted_workdays"]
@@ -24,7 +24,7 @@ _ADJUSTED_WORKDAYS = frozenset(
 
 
 def is_adjusted_workday(day: date) -> bool:
-    return day in _ADJUSTED_WORKDAYS
+    return day in ADJUSTED_WORKDAYS
 
 
 def is_workday(day: date) -> bool:

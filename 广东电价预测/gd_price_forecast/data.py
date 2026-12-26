@@ -6,6 +6,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from toolbox_shared.native_compute import forecast_days
 from toolbox_shared.native_excel import read_model_frame
 
 TARGET = "全省日前平均电价"
@@ -33,7 +34,9 @@ def _normalize(frame: pd.DataFrame) -> pd.DataFrame:
     parsed_time = pd.to_datetime(result["时刻"].astype(str), format="mixed", errors="coerce")
     if parsed_time.isna().any():
         raise ValueError("时刻字段包含无法解析的值")
-    result["时刻"] = parsed_time.dt.strftime("%H:%M")
+    # Format each distinct timestamp once even when a year repeats the same 96 times.
+    codes, times = pd.factorize(parsed_time)
+    result["时刻"] = times.strftime("%H:%M").take(codes).to_numpy()
     return result.sort_values(["日期", "时刻"]).reset_index(drop=True)
 
 
@@ -63,11 +66,19 @@ def validate_quarter_hour_grain(frame: pd.DataFrame) -> None:
 
 def split_labeled_prediction_dates(frame: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     normalized = _normalize(frame)
-    completeness = normalized.groupby("日期", observed=True)[TARGET].apply(lambda s: s.notna().all())
-    partial = normalized.groupby("日期", observed=True)[TARGET].apply(lambda s: s.notna().any() and s.isna().any())
-    if partial.any():
-        raise ValueError(f"目标存在部分缺失日期: {list(partial[partial].index)}")
-    labeled_dates = completeness[completeness].index
+    stats = forecast_days(normalized["日期"], lambda: normalized[TARGET].notna())
+    if stats is None:
+        grouped = normalized.groupby("日期", observed=True)[TARGET]
+        completeness = grouped.apply(lambda s: s.notna().all())
+        partial = grouped.apply(lambda s: s.notna().any() and s.isna().any())
+        partial_dates = partial[partial].index
+        labeled_dates = completeness[completeness].index
+    else:
+        days, rows, valid, _ = stats
+        partial_dates = days[(valid > 0) & (valid < rows)]
+        labeled_dates = days[valid == rows]
+    if len(partial_dates):
+        raise ValueError(f"目标存在部分缺失日期: {list(partial_dates)}")
     return (
         normalized[normalized["日期"].isin(labeled_dates)].copy(),
         normalized[~normalized["日期"].isin(labeled_dates)].copy(),

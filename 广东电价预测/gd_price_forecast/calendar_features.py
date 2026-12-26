@@ -3,6 +3,7 @@ from functools import lru_cache
 
 import pandas as pd
 
+from toolbox_shared.native_compute import forecast_calendar
 from toolbox_shared.china_calendar import CALENDAR_SOURCES, HOLIDAY_PERIODS, is_workday, is_adjusted_workday
 
 
@@ -12,11 +13,27 @@ def _calendar():
 
 
 def calendar_features(dates: pd.Series) -> pd.DataFrame:
+    normalized = pd.to_datetime(dates).dt.normalize()
+    days = pd.DatetimeIndex(normalized.unique())
+    if len(days) and days.tz is None and not days.hasnans:
+        values = forecast_calendar(days)
+        if values is not None:
+            lookup = pd.DataFrame(values, index=days, columns=[
+                "is_workday", "is_adjusted_workday", "holiday_kind", "holiday_length",
+                "holiday_day", "holiday_days_remaining", "is_holiday_last", "post_holiday_workday",
+                "days_until_holiday", "days_after_holiday",
+            ])
+            known = days.year.isin(CALENDAR_SOURCES)
+            lookup.insert(0, "calendar_known", known.astype(int))
+            if not known.all():
+                lookup.loc[~known, "is_workday"] = float("nan")
+            return lookup.reindex(normalized).set_axis(dates.index)
+
     periods = _calendar()
     def workday(d):
         return is_workday(d.date())
     rows = {}
-    for day in pd.to_datetime(dates).dt.normalize().unique():
+    for day in days:
         day = pd.Timestamp(day)
         known = day.year in CALENDAR_SOURCES
         row = dict(calendar_known=int(known), is_workday=int(workday(day)) if known else float('nan'),
@@ -39,4 +56,4 @@ def calendar_features(dates: pd.Series) -> pd.DataFrame:
                         row['post_holiday_workday'] = count
         rows[day] = row
     lookup = pd.DataFrame.from_dict(rows, orient='index')
-    return lookup.reindex(pd.to_datetime(dates).dt.normalize()).set_axis(dates.index)
+    return lookup.reindex(normalized).set_axis(dates.index)
