@@ -31,6 +31,7 @@ from toolbox_shared.task_cancellation import cancellation_checkpoint
 from toolbox_shared.auth_loader import load_login_module, standalone_login
 from toolbox_shared.dates import parse_date_input, select_dated_record
 from toolbox_shared.credentials import apply_credentials
+from toolbox_shared.excel_columns import read_columns
 from toolbox_shared.excel_read import read_cell_snapshots
 from toolbox_shared.native_excel import load_value_workbook
 from toolbox_shared.workbook_commit import (
@@ -331,41 +332,34 @@ def inspect_workbook_tail(path: Path) -> WorkbookTail:
         raise FileNotFoundError(f"Excel 文件不存在：{path}")
     if path.suffix.lower() != ".xlsx":
         raise ValueError(f"仅支持 .xlsx 工作簿：{path}")
-    workbook = load_value_workbook(path, data_only=True, read_only=True, native_in_auto=False)
-    try:
-        if SHEET_NAME not in workbook.sheetnames:
-            raise RuntimeError(f"工作簿中没有工作表 {SHEET_NAME}。")
-        sheet = workbook[SHEET_NAME]
-        tail = None
-        labels, right_labels = [], []
-        for row, values in enumerate(sheet.iter_rows(
-            min_row=1, max_row=sheet.max_row, min_col=3, max_col=11, values_only=True,
-        ), start=1):
-            if values[1] == "统调" and values[8] == "统调":
-                day_ahead_date = _as_date(values[0], epoch=workbook.epoch)
-                actual_date = _as_date(values[7], epoch=workbook.epoch)
-                if day_ahead_date and actual_date:
-                    tail = WorkbookTail(row, day_ahead_date, actual_date)
-                    labels, right_labels = [], []
-            if tail is not None and row < tail.start_row + len(CATEGORY_ORDER):
-                labels.append(values[1])
-                right_labels.append(values[8])
-        if tail is None:
-            raise RuntimeError(f"{SHEET_NAME} 中未找到可接续的日前/实际数据组。")
-        if tail.day_ahead_date - tail.actual_date != timedelta(days=DATE_OFFSET_DAYS):
-            raise RuntimeError(
-                f"最后一组日期不符合 D / D-{DATE_OFFSET_DAYS}："
-                f"日前 {tail.day_ahead_date} / 实际 {tail.actual_date}"
-            )
-        labels = tuple(labels + [None] * (len(CATEGORY_ORDER) - len(labels)))
-        right_labels = tuple(right_labels + [None] * (len(CATEGORY_ORDER) - len(right_labels)))
-        if labels != CATEGORY_ORDER or right_labels != CATEGORY_ORDER:
-            raise RuntimeError(
-                f"最后一组字段顺序异常：日前 {labels} / 实际 {right_labels}"
-            )
-        return tail
-    finally:
-        workbook.close()
+    epoch, sheets = read_columns(path, (3, 4, 10, 11), sheet=SHEET_NAME)
+    if SHEET_NAME not in sheets:
+        raise RuntimeError(f"工作簿中没有工作表 {SHEET_NAME}。")
+    rows = sheets[SHEET_NAME]
+    for row in reversed(rows):
+        day, left, actual, right = rows[row]
+        if left != "统调" or right != "统调":
+            continue
+        day_ahead_date = _as_date(day, epoch=epoch)
+        actual_date = _as_date(actual, epoch=epoch)
+        if day_ahead_date and actual_date:
+            tail = WorkbookTail(row, day_ahead_date, actual_date)
+            break
+    else:
+        raise RuntimeError(f"{SHEET_NAME} 中未找到可接续的日前/实际数据组。")
+    if tail.day_ahead_date - tail.actual_date != timedelta(days=DATE_OFFSET_DAYS):
+        raise RuntimeError(
+            f"最后一组日期不符合 D / D-{DATE_OFFSET_DAYS}："
+            f"日前 {tail.day_ahead_date} / 实际 {tail.actual_date}"
+        )
+    group = [rows.get(tail.start_row + i, (None,) * 4) for i in range(len(CATEGORY_ORDER))]
+    labels = tuple(values[1] for values in group)
+    right_labels = tuple(values[3] for values in group)
+    if labels != CATEGORY_ORDER or right_labels != CATEGORY_ORDER:
+        raise RuntimeError(
+            f"最后一组字段顺序异常：日前 {labels} / 实际 {right_labels}"
+        )
+    return tail
 
 
 def inspect_workbook_groups(path: Path) -> dict[date, tuple[WorkbookTail, dict[str, tuple[Any, str]]]]:

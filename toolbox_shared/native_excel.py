@@ -86,7 +86,7 @@ class _ExcelSession:
             if str(binary) != self.binary:
                 return _oneshot_call(binary, operation, path, **params)
             key = None
-            if self.enable_cache and operation in {"read", "read_cells"}:
+            if self.enable_cache and operation in {"read", "read_cells", "read_columns"}:
                 try:
                     source = Path(path).resolve()
                     stat = source.stat()

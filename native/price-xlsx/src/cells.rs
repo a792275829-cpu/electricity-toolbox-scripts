@@ -93,7 +93,7 @@ fn sheet_path(target: &str) -> Result<String, Error> {
     Ok(parts.join("/"))
 }
 
-fn scalar(cell: &Data) -> Result<Value, Error> {
+pub(crate) fn scalar(cell: &Data) -> Result<Value, Error> {
     match cell {
         Data::Int(value) => Ok(json!(value)),
         Data::Float(value) if value.is_finite() => Ok(json!(value)),

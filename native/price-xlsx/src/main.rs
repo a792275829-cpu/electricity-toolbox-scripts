@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::io::{self, BufReader, BufWriter, Write};
 mod cells;
 mod chart;
+mod columns;
 mod compute;
 mod features;
 mod frame;
@@ -59,7 +60,7 @@ fn execute(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
             "protocol": 1,
             "stream": true,
             "operations": [
-                "node_prices", "chart_scan", "chart_bars", "section_gaps", "forecast_history",
+                "read_columns", "node_prices", "chart_scan", "chart_bars", "section_gaps", "forecast_history",
                 "unmix", "sheet_data", "read_frame", "write_frame", "wps_url_choices",
                 "market_manual", "read_topology", "wps_formula_caches"
             ]
@@ -75,6 +76,7 @@ fn execute(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
         "unmix" => compute::unmix(&request.payload),
         "sheet_data" => compute::sheet_data(&request.payload),
         "write_frame" => frame::write(&request.payload),
+        "read_columns" => columns::read(&request.path, request.payload),
         "read_cells" => cells::read(&request.path, &request.selected),
         "read_frame" => cells::frame(&request.path, &request.selected),
         "read_cells_many" => {

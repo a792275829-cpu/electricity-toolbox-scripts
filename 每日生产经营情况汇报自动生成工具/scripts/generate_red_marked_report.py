@@ -25,7 +25,9 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 APP_ROOT = SCRIPT_DIR.parent if SCRIPT_DIR.name in {"scripts", "\u811a\u672c"} else SCRIPT_DIR
 if str(APP_ROOT.parent) not in sys.path:
     sys.path.insert(0, str(APP_ROOT.parent))
-from toolbox_shared.morning_prices import workbook_filename_date
+from toolbox_shared.excel_columns import read_columns
+from toolbox_shared.native_excel import excel_session
+from toolbox_shared.morning_prices import brief_texts, workbook_filename_date
 from toolbox_shared.morning_weather import fetch_guangdong_weather, weather_code_label
 from toolbox_shared.dates import normalize_date_input
 from toolbox_shared.storage import data_path
@@ -258,41 +260,26 @@ def load_plant_strategies(workbook_path: Path | None, *,
     if source is None:
         return {}
     try:
-        workbook = load_workbook(source, read_only=True, data_only=True)
+        sheets = brief_texts(source)
     except Exception as exc:
         log(f"三厂策略：打不开工作簿 {source.name}：{exc}")
         return {}
-    text: str | None = None
-    try:
-        def normalized(name: str) -> str:
-            return re.sub(r"\s+", "", name).replace("（", "(").replace("）", ")")
 
-        sheet_name = next(
-            (name for name in workbook.sheetnames if normalized(name) == "快报(日前)"), None,
-        )
-        if sheet_name is None:
-            sheet_name = next((name for name in workbook.sheetnames
-                               if "快报" in name and "日前" in name), None)
-        if sheet_name is None:
-            log(f"三厂策略：{source.name} 中没有「快报（日前）」工作表，标记待补充")
-            return {}
-        sheet = workbook[sheet_name]
-        for row in sheet.iter_rows(min_row=39, max_row=39, min_col=1, max_col=1, values_only=True):
-            value = row[0] if row else None
-            text = str(value) if isinstance(value, str) else None
-            break
-        if not text or "日前简析" not in text:
-            # 行号漂移时回退为按内容查找。
-            text = None
-            for row in sheet.iter_rows(min_row=1, max_row=80, min_col=1, max_col=1, values_only=True):
-                value = row[0] if row else None
-                if isinstance(value, str) and "日前简析" in value:
-                    text = value
-                    break
-        if not text:
-            log(f"三厂策略：{source.name}「快报（日前）」中未找到日前简析（A39），标记待补充")
-    finally:
-        workbook.close()
+    def normalized(name: str) -> str:
+        return re.sub(r"\s+", "", name).replace("（", "(").replace("）", ")")
+
+    sheet_name = next((name for name in sheets if normalized(name) == "快报(日前)"), None)
+    if sheet_name is None:
+        sheet_name = next((name for name in sheets if "快报" in name and "日前" in name), None)
+    if sheet_name is None:
+        log(f"三厂策略：{source.name} 中没有「快报（日前）」工作表，标记待补充")
+        return {}
+    texts = sheets[sheet_name]
+    text = texts.get(39)
+    if not text or "日前简析" not in text:
+        text = next((value for value in texts.values() if "日前简析" in value), None)
+    if not text:
+        log(f"三厂策略：{source.name}「快报（日前）」中未找到日前简析（A39），标记待补充")
     return extract_plant_strategies(text)
 
 
@@ -358,24 +345,11 @@ def read_workbook_run_date(workbook_path: Path | None) -> str | None:
     if not workbook_path:
         return None
     try:
-        workbook = load_workbook(workbook_path, read_only=True, data_only=True)
+        _, sheets = read_columns(workbook_path, (1,), contains="基础信息", max_row=2)
     except Exception:
         return None
-    value: Any = None
-    try:
-        sheet_name = next(
-            (name for name in workbook.sheetnames if name.strip() == "\u57fa\u7840\u4fe1\u606f"),
-            None,
-        )
-        if sheet_name is None:
-            return None
-        for row in workbook[sheet_name].iter_rows(
-            min_row=2, max_row=2, min_col=1, max_col=1, values_only=True
-        ):
-            value = row[0] if row else None
-            break
-    finally:
-        workbook.close()
+    rows = next((rows for name, rows in sheets.items() if name.strip() == "基础信息"), {})
+    value = rows.get(2, (None,))[0]
     if isinstance(value, datetime):
         return value.strftime("%Y-%m-%d")
     if isinstance(value, str):
@@ -715,25 +689,19 @@ def load_online_energy_summary(date_text: str, workbook_path: Path | None = None
     """
     if workbook_path is None:
         workbook_path = find_clearing_workbook(date_text)
-    numbers: dict[tuple[int, int], float] = {}
-    label_cells: list[tuple] = []
-    workbook = load_workbook(workbook_path, read_only=True, data_only=True)
-    try:
-        sheet_name = next((name for name in workbook.sheetnames if name.strip() == "快报"), None)
-        if sheet_name is None:
-            raise KeyError(f"{workbook_path} 中未找到快报工作表")
-        for row_number, row in enumerate(workbook[sheet_name].iter_rows(min_col=1, max_col=11, values_only=True), 1):
-            label_cells.append(row[:2])
-            for column in (10, 11):
-                cell = row[column - 1]
-                if isinstance(cell, (int, float)) and not isinstance(cell, bool):
-                    numbers[(row_number, column)] = float(cell)
-    finally:
-        workbook.close()
+    columns = (1, 2, 10, 11)
+    _, sheets = read_columns(workbook_path, columns, contains="快报")
+    sheet_name = next((name for name in sheets if name.strip() == "快报"), None)
+    if sheet_name is None:
+        raise KeyError(f"{workbook_path} 中未找到快报工作表")
+    rows = list(sheets[sheet_name].values())
+    labels = brief_row_index(rows)
 
-    labels = brief_row_index(label_cells)
     def value(row, column):
-        return numbers.get((row, column))
+        if row is None:
+            return None
+        cell = rows[row - 1][columns.index(column)]
+        return float(cell) if isinstance(cell, (int, float)) and not isinstance(cell, bool) else None
 
     def label_row(wanted: tuple[str, ...]) -> int | None:
         for name in wanted:
@@ -2005,6 +1973,7 @@ def compact_forecast_table(table, *, available_height_cm: float | None = None) -
     return count
 
 
+@excel_session()
 def generate(
     report_date: str,
     template_path: Path,

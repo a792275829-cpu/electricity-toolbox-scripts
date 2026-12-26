@@ -1,5 +1,6 @@
-"""Offline parity and median wall time for four business workflows."""
+"""Offline parity and median wall time for business workflows."""
 import argparse
+from datetime import date, timedelta
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,10 @@ from gd_pdf_tool.parser import analyze_chart_image
 from gd_price_forecast.features import TARGET, build_features
 from src.analyze_500kv_section_gaps import analyze_section_gaps
 from tests.test_daily_pdf_parser import sample_chart
+from toolbox.runtime import load_module
+from toolbox_shared.morning_prices import read_brief_prices, read_day_ahead_market_deltas
+from toolbox_shared.native_excel import excel_session
+from toolbox_shared.section_maintenance import workbook_trade_date
 from toolbox_shared.node_prices import QUARTER_SLOTS, read_node_prices
 
 
@@ -73,8 +78,49 @@ def run(folder, repeats):
     book.save(prices)
     book.close()
 
+    transaction = load_module("bench_transaction", ROOT / "交易系统信息更新/update_transaction_info.py")
+    history = folder / "history.xlsx"
+    book = Workbook(write_only=True)
+    sheet = book.create_sheet(transaction.SHEET_NAME)
+    for i in range(720):
+        day = date(2024, 1, 1) + timedelta(days=i)
+        for index, label in enumerate(transaction.CATEGORY_ORDER):
+            sheet.append([None, None, day if not index else None, label, *range(4), None,
+                          day - timedelta(days=3) if not index else None, label, *range(4)])
+        sheet.append([])
+    book.save(history)
+    book.close()
+
+    report = load_module("bench_morning", ROOT / "每日生产经营情况汇报自动生成工具/scripts/generate_red_marked_report.py")
+    clearing = [folder / f"clearing-{i}.xlsx" for i in range(3)]
+    book = Workbook()
+    book.active.title = "基础信息"
+    book.create_sheet("快报（日前）")["A41"] = "日前简析：全省日前均价为345.67元/兆瓦时"
+    sheet = book.create_sheet("快报")
+    for label in ("汕头", "海门", "东莞", "分公司", "新能源", "汕头海风", "鮀莲", "归湖"):
+        sheet.append([label, *range(1, 9), 450 if label == "分公司" else 100, 20])
+    for i in range(12):
+        book.create_sheet(f"其他工作表{i}")["A1"] = "忽略"
+    sheet["A42"] = "实时简析：全省实时均价为310元/兆瓦时"
+    for i, path in enumerate(clearing):
+        book.active["A2"] = date(2026, 11, 12) - timedelta(days=i)
+        book.save(path)
+    book.close()
+
+    @excel_session()
+    def morning():
+        return ([report.read_workbook_run_date(path) for path in clearing],
+                read_brief_prices(clearing[0], day_ahead=True),
+                read_brief_prices(clearing[1], day_ahead=True),
+                read_brief_prices(clearing[2], day_ahead=False),
+                read_day_ahead_market_deltas(clearing[2], expected_date="2026-11-10"),
+                report.load_online_energy_summary("2026-11-11", clearing[1]))
+
     return dict(
         repeats=repeats,
+        transaction_tail=measure(lambda: transaction.inspect_workbook_tail(history), repeats),
+        morning=measure(morning, repeats),
+        maintenance_date=measure(lambda: workbook_trade_date(prices), repeats),
         node_prices=measure(lambda: read_node_prices(prices), repeats),
         sections=measure(lambda: analyze_section_gaps(topology, prices, folder, export_workbook=False).data, repeats),
         features=measure(lambda: build_features(frame), repeats, compare_features),

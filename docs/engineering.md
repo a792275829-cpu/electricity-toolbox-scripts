@@ -48,12 +48,13 @@
 | `node_prices` | 电量汇总。按 96 个时刻标签排序，仅传输海风、升压站和独立全省行。日期、重复来源、异常值检查及精确求和由 Python 统一执行 |
 | `forecast_history` | 广东电价预测。按自然日期与时刻匹配 1、2、3、7、14 日滞后行，同一时刻按先前 3、7、14 条记录计算均值、中位数和样本标准差。缺日不前移，当前价格不参与滚动统计 |
 | `chart_scan` / `chart_bars` / `unmix` | 广东运行日报 PDF。批量识别颜色、网格及轴标签像素，测量柱体内部色彩覆盖，过滤噪点并补偿短网格遮挡。Python 保留坐标拟合和容量校准 |
+| `read_columns` | 流式选列，保留行号。交易系统信息核对 Sheet1 的 C/D/J/K 末组 D / D-3 和字段顺序。每日汇报复用会话读取基础信息 A2、快报简析和上网电量。检修运行日取表名及 A1:H30 电价表头前的日期 |
 | `read_cells` / `read_cells_many` | 电量汇总、市场日报复盘；批量只读值与数字格式（保留 1900/1904 日期、公式缓存、大整数文本） |
 | `read_frame` / `write_frame` | 广东电价预测总表；流式写出 `sheetData` XML，样式与压缩仍由 openpyxl 完成 |
 | `wps_url_choices` / `wps_formula_caches` | WPS 写入工具；不截断含括号标题，流式检查选区缺失公式缓存 |
 | `market_manual` / 流式局部检查 | 南方日报 36 格补录、功率收益表 A/B/C/J–N 列流式检查（复杂合并自动回退完整表） |
 
-- **环境变量开关**（除注明外均默认 `auto`）：`TOOLBOX_XLSX_BACKEND`、`TOOLBOX_500KV_BACKEND`、`TOOLBOX_COMPUTE_BACKEND`（`auto/rust/python`）、`TOOLBOX_FEATURE_BACKEND`（`auto/rust/python`）、`TOOLBOX_BENEFIT_INSPECT_BACKEND` / `TOOLBOX_BENEFIT_VERIFY_BACKEND`（`auto/full/stream`）、`TOOLBOX_FRAME_TRANSPORT`（`file/pipe`，默认 `file`）、`TOOLBOX_FORECAST_MERGE`（`incremental/full`，默认 `incremental`）、`TOOLBOX_EXCEL_SESSION`（`auto/oneshot/session`，上限 4 项 / 16 MiB）。交易系统信息尾部检查默认 `native_in_auto=False`。
-- **计算后端选择**：断面分析、节点电价、PDF 图表和预测特征依次由 `TOOLBOX_500KV_BACKEND`、`TOOLBOX_XLSX_BACKEND`、`TOOLBOX_COMPUTE_BACKEND` 和 `TOOLBOX_FEATURE_BACKEND` 控制。`auto` 在缺少原生程序或协议不兼容时使用 Python，`rust` 直接报错，`python` 可用于对照。`tooling/run_tests.py --native` 同时开启四项严格模式。
-- **验证与基准**：`cargo test --manifest-path native/price-xlsx/Cargo.toml --locked` 及 `TOOLBOX_XLSX_BACKEND=rust` 跑 `电力工具箱/tests/test_native_excel.py`；离线基准脚本位于 `native/price-xlsx/benchmark*.py`（不联网、不改输入）。
-- **合成样本对照**：`.venv/bin/python native/price-xlsx/benchmark_kernels.py --repeats 5` 在临时目录生成 260 节点工作簿、249 条线路、360 天预测数据和 51 档图表。预热后交替运行两个后端，每轮核对结果，输出包含进程启动和传输的耗时中位数。断面分析不含工作簿导出，图表识别从 RGB 图像开始计时。
+- `TOOLBOX_XLSX_BACKEND` 控制节点电价、交易表尾和每日汇报，`TOOLBOX_500KV_BACKEND` 控制断面和检修，`TOOLBOX_COMPUTE_BACKEND` 控制 PDF 图表，`TOOLBOX_FEATURE_BACKEND` 控制预测特征。默认 `auto` 缺程序或协议不兼容时回退 Python，`python` 用于对照，`rust` 严格报错。`tooling/run_tests.py --native` 同时开启四项严格模式。
+- `TOOLBOX_BENEFIT_INSPECT_BACKEND` / `TOOLBOX_BENEFIT_VERIFY_BACKEND`（auto/full/stream）、`TOOLBOX_FRAME_TRANSPORT`（file/pipe）、`TOOLBOX_FORECAST_MERGE`（incremental/full）、`TOOLBOX_EXCEL_SESSION`（auto/oneshot/session，4 项 / 16 MiB）均默认首项。
+- `cargo test --manifest-path native/price-xlsx/Cargo.toml --locked` 和 `TOOLBOX_XLSX_BACKEND=rust` 下的 `电力工具箱/tests/test_native_excel.py` 验证后端。
+- `.venv/bin/python native/price-xlsx/benchmark_kernels.py --repeats 5` 用合成样本交替核对两个后端，报告含启动和传输的中位耗时。每日汇报只测三份工作簿取数，检修只测运行日，断面不含导出，图表从 RGB 图像起算。

@@ -7,7 +7,7 @@ from math import isfinite
 from pathlib import Path
 from unicodedata import normalize
 
-from openpyxl import load_workbook
+from .excel_columns import read_columns
 
 
 NUMBER = r"[-+]?\d+(?:\.\d+)?"
@@ -25,43 +25,43 @@ def workbook_filename_date(path: Path) -> str | None:
         return None
 
 
-def _brief_sheet(book, path: Path, *, day_ahead: bool, expected_date: str | None):
+def brief_texts(path):
+    """Keep original worksheet names and A-column coordinates for source attribution."""
+    _, sheets = read_columns(path, (1,), contains="快报", max_row=80)
+    return {title: {number: value for number, (value,) in rows.items() if isinstance(value, str)}
+            for title, rows in sheets.items()}
+
+
+def _brief_sheet(path: Path, *, day_ahead: bool, expected_date: str | None):
     actual = workbook_filename_date(path)
     if expected_date is not None and actual is not None and actual != expected_date:
         raise ValueError(f"{path.name} 文件名日期与 {expected_date} 不符")
-    sheet = next((s for s in book if
-                  re.sub(r"\s+", "", s.title).replace("（", "(").replace("）", ")")
-                  == ("快报(日前)" if day_ahead else "快报")), None)
-    if sheet is None:
-        raise ValueError(f"{path.name} 未找到{'快报（日前）' if day_ahead else '快报'}工作表")
-    return sheet
+    for title, texts in brief_texts(path).items():
+        normalized = re.sub(r"\s+", "", title).replace("（", "(").replace("）", ")")
+        if normalized == ("快报(日前)" if day_ahead else "快报"):
+            return title, texts
+    raise ValueError(f"{path.name} 未找到{'快报（日前）' if day_ahead else '快报'}工作表")
 
 
 def read_brief_prices(path: Path, *, day_ahead: bool, expected_date: str | None = None,
                       a41_only: bool = False) -> dict:
     """Find the labelled paragraph in column A, including shifted A41/A42."""
-    book = load_workbook(path, read_only=True, data_only=True)
-    try:
-        sheet = _brief_sheet(book, path, day_ahead=day_ahead, expected_date=expected_date)
-        prices = {}
-        for row in sheet.iter_rows(min_row=41 if a41_only else 1,
-                                   max_row=41 if a41_only else 80, min_col=1, max_col=1):
-            cell = row[0]
-            if not isinstance(cell.value, str) or (not a41_only and "简析" not in cell.value):
-                continue
-            kind = "PRE" if day_ahead else "RT"
-            text = _normalize_brief(cell.value)
-            parsed = parse_province_price(text, realtime=not day_ahead)
-            if parsed:
-                prices[kind] = dict(parsed, workbook=str(path), sheet=sheet.title, cell=cell.coordinate)
-                if day_ahead:
-                    prices[kind].update(_startup_metrics(text))
-        if not prices:
-            location = "A41" if a41_only else "A1:A80"
-            raise ValueError(f"{path.name} {sheet.title} {location} 简析中缺少全省出清均价")
-        return prices
-    finally:
-        book.close()
+    title, texts = _brief_sheet(path, day_ahead=day_ahead, expected_date=expected_date)
+    prices = {}
+    for number, value in texts.items():
+        if (a41_only and number != 41) or (not a41_only and "简析" not in value):
+            continue
+        kind = "PRE" if day_ahead else "RT"
+        text = _normalize_brief(value)
+        parsed = parse_province_price(text, realtime=not day_ahead)
+        if parsed:
+            prices[kind] = dict(parsed, workbook=str(path), sheet=title, cell=f"A{number}")
+            if day_ahead:
+                prices[kind].update(_startup_metrics(text))
+    if not prices:
+        location = "A41" if a41_only else "A1:A80"
+        raise ValueError(f"{path.name} {title} {location} 简析中缺少全省出清均价")
+    return prices
 
 
 def valid_points(values):
@@ -181,22 +181,18 @@ def _apply_startup_metrics(section: dict, source: dict) -> None:
 
 def read_day_ahead_market_deltas(path: Path, *, expected_date: str) -> dict:
     """Read only D-2 快报(日前)!A41, never a shifted paragraph or another day."""
-    book = load_workbook(path, read_only=True, data_only=True)
-    try:
-        sheet = _brief_sheet(book, path, day_ahead=True, expected_date=expected_date)
-        text = sheet["A41"].value
-        if not isinstance(text, str):
-            raise ValueError(f"{path.name} {sheet.title}!A41 缺少日前市场文字")
-        text = _normalize_brief(text)
-        price = re.search(PRE_PRICE + UNIT, text, re.I)
-        return {
-            **_startup_metrics(text),
-            "price": float(price[1]) if price else None,
-            "priceDifference": _narrative_difference(text[price.end():], UNIT) if price else None,
-            "workbook": str(path), "sheet": sheet.title, "cell": "A41", "date": expected_date,
-        }
-    finally:
-        book.close()
+    title, texts = _brief_sheet(path, day_ahead=True, expected_date=expected_date)
+    text = texts.get(41)
+    if not isinstance(text, str):
+        raise ValueError(f"{path.name} {title}!A41 缺少日前市场文字")
+    text = _normalize_brief(text)
+    price = re.search(PRE_PRICE + UNIT, text, re.I)
+    return {
+        **_startup_metrics(text),
+        "price": float(price[1]) if price else None,
+        "priceDifference": _narrative_difference(text[price.end():], UNIT) if price else None,
+        "workbook": str(path), "sheet": title, "cell": "A41", "date": expected_date,
+    }
 
 
 def apply_day_ahead_market_deltas(payload: dict, *, workbook: Path | None, log=print) -> dict:

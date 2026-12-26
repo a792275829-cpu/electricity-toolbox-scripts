@@ -36,24 +36,22 @@ def _is_500kv(value) -> bool:
 
 def workbook_trade_date(path: Path) -> date:
     """Only sheet titles and cells before the price header establish D, never filenames."""
-    from openpyxl import load_workbook
-    book = load_workbook(path, read_only=True, data_only=True)
+    from toolbox_shared.excel_columns import read_columns
+    from toolbox_shared.native_excel import price_backend_mode
+    _, sheets = read_columns(path, range(1, 9), max_row=30, mode=price_backend_mode())
     found = set()
-    try:
-        for sheet in book.worksheets:
-            title_values = [sheet.title]
-            for row in sheet.iter_rows(max_row=30, max_col=8, values_only=True):
-                if _column_map(row):
-                    break
-                title_values.extend(v for v in row if v is not None)
-            for value in title_values:
-                if isinstance(value, (date, datetime)):
-                    found.add(value.date() if isinstance(value, datetime) else value)
-                else:
-                    for m in DATE_RE.finditer(str(value)):
-                        found.add(date(*map(int, m.groups())))
-    finally:
-        book.close()
+    for title, rows in sheets.items():
+        title_values = [title]
+        for row in rows.values():
+            if _column_map(row):
+                break
+            title_values.extend(v for v in row if v is not None)
+        for value in title_values:
+            if isinstance(value, (date, datetime)):
+                found.add(value.date() if isinstance(value, datetime) else value)
+            else:
+                for m in DATE_RE.finditer(str(value)):
+                    found.add(date(*map(int, m.groups())))
     if len(found) != 1:
         raise ValueError('Excel 标题日期必须唯一，无法确定检修运行日 D；请核对工作表标题或表头前的日期。')
     return found.pop()
