@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
-from openpyxl import Workbook, load_workbook
+from openpyxl import load_workbook
 
 # Legacy standalone scripts import src before their own workspace bootstrap.
 _workspace = str(Path(__file__).resolve().parents[2])
@@ -17,6 +17,7 @@ if _workspace not in sys.path:
 
 from toolbox_shared.native_compute import optional_kernel
 from toolbox_shared.native_excel import call, price_backend_mode, read_price_sheets
+from toolbox_shared.report_excel import save_report
 from toolbox_shared.section_schema import (
     TIME_HEADER_RE, NODE_VOLTAGE_RE, SECTION_2_RE, SECTION_NEXT_RE, TopologyEdge,
     parse_topology_edges, price_node_voltage, normalize_price_node_name, _column_map,
@@ -290,25 +291,15 @@ def summarize_groups(records: list[dict[str, object]]) -> list[dict[str, object]
 
 
 def write_analysis_workbook(path: Path, sheets: list[tuple[str, list[dict[str, object]]]]) -> None:
-    workbook = Workbook()
-    workbook.remove(workbook.active)
-
+    tables = []
     for sheet_name, rows in sheets:
-        sheet = workbook.create_sheet(sheet_name)
-        if not rows:
-            continue
-
-        headers = list(rows[0].keys())
-        sheet.append(headers)
-        for row in rows:
-            sheet.append([row.get(header, "") for header in headers])
-
-        for column_cells in sheet.columns:
-            max_length = max(len("" if cell.value is None else str(cell.value)) for cell in column_cells)
-            sheet.column_dimensions[column_cells[0].column_letter].width = min(max(max_length + 2, 10), 80)
-        sheet.freeze_panes = "A2"
-
-    workbook.save(path)
+        values = []
+        if rows:
+            headers = list(rows[0])
+            values.append(headers)
+            values.extend([row.get(header, "") for header in headers] for row in rows)
+        tables.append((sheet_name, values))
+    save_report(path, tables, mode=price_backend_mode(), min_width=10, freeze="A2")
 
 
 def _price_row_priority(raw_name: str) -> tuple[int, str]:

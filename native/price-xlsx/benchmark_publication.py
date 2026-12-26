@@ -117,7 +117,46 @@ def trial(root, folder):
     return dict(shape=list(frame.shape), times=times, outputs=outputs)
 
 
-def compare(baseline, repeats):
+def report_trial(root, folder):
+    import random
+    from openpyxl import Workbook
+
+    sys.path[:0] = [str(root / name) for name in ("", "500kV断面分析", "电力工具脚本/电力交易分析工具")]
+    import find_output_range_deviation_days as trade
+    from src.analyze_500kv_section_gaps import analyze_section_gaps
+    from toolbox_shared.native_excel import native_binary
+    from toolbox_shared.node_prices import QUARTER_SLOTS
+
+    if not native_binary() or not native_binary().resolve().is_relative_to(root):
+        raise RuntimeError("Build the Rust helper in both source trees first")
+    days = [(date(2025, 1, 1) + timedelta(days=i)).isoformat() for i in range(365)]
+    rows = [trade.HourDeviation(market, day, f"机组{unit}", f"{hour:02d}:00",
+                                310.854 + hour, 421.2, 366.11 + hour, "300-350MW",
+                                16.11 + hour, f"出清情况{day}.xlsx")
+            for day in days for market in ("日前", "实时") for unit in range(4) for hour in range(24)]
+    scores, excluded = trade.rank_plant_days_with_exclusions(rows, 10)
+    start = perf_counter()
+    output = trade.write_results(folder / "deviations.xlsx", scores, excluded, rows)
+    times = {"deviation_export": (perf_counter() - start) * 1000}
+
+    topology = folder / "topology.md"
+    topology.write_text("## 2. 线路\n### 片区\n" + "\n".join(f"节点{i}-节点{i+1}" for i in range(249)))
+    rng = random.Random(123)
+    prices = folder / "prices.xlsx"
+    book = Workbook()
+    book.active.append(["节点名称", "数据项", *QUARTER_SLOTS])
+    for i in range(250):
+        book.active.append([f"节点{i}", "电价(元/MWh)", *[rng.gauss(300, 100) for _ in range(96)]])
+    book.save(prices)
+    book.close()
+    start = perf_counter()
+    result = analyze_section_gaps(topology, prices, folder)
+    times["section_analysis_and_export"] = (perf_counter() - start) * 1000
+    return dict(shape=dict(deviation_rows=len(rows), intervals=result.flagged_intervals), times=times,
+                outputs=dict(deviation=digest(output), section=digest(result.output_path)))
+
+
+def compare(baseline, repeats, reports_only=False):
     reference = None
     timings = {}
     roots = {"before": baseline, "after": ROOT}
@@ -125,8 +164,9 @@ def compare(baseline, repeats):
         for label in (("before", "after") if i % 2 == 0 else ("after", "before")):
             # Separate module caches, shared code and binary discovery by revision.
             result = json.loads(subprocess.check_output(
-                [sys.executable, "-W", "error::RuntimeWarning", __file__, "--worker", str(roots[label])],
-                env=dict(os.environ, TOOLBOX_XLSX_BACKEND="auto"), text=True))
+                [sys.executable, "-W", "error::RuntimeWarning", __file__, "--worker", str(roots[label]),
+                 *(["--reports-only"] if reports_only else [])],
+                env=dict(os.environ, TOOLBOX_XLSX_BACKEND="auto", TOOLBOX_500KV_BACKEND="auto"), text=True))
             if reference is None:
                 reference = result["outputs"]
             if reference != result["outputs"]:
@@ -138,7 +178,8 @@ def compare(baseline, repeats):
     for stage, values in timings.items():
         before, after = (median(values[label]) for label in ("before", "after"))
         report[stage] = dict(before_ms=round(before, 2), after_ms=round(after, 2), speedup=round(before / after, 2))
-    return dict(repeats=repeats, forecast_shape=result["shape"], other_days=720, stages=report,
+    sizes = result["shape"] if reports_only else dict(forecast_shape=result["shape"], other_days=720)
+    return dict(repeats=repeats, **sizes, stages=report,
                 parity="worksheet, styles and workbook XML identical")
 
 
@@ -148,11 +189,13 @@ if __name__ == "__main__":
     paths.add_argument("--baseline-dir", type=Path)
     paths.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--reports-only", action="store_true", help="Compare deviation and section reports")
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be positive")
     if args.worker:
         with TemporaryDirectory(prefix="toolbox-publication-") as directory:
-            print(json.dumps(trial(args.worker.resolve(), Path(directory))))
+            run = report_trial if args.reports_only else trial
+            print(json.dumps(run(args.worker.resolve(), Path(directory))))
     else:
-        print(json.dumps(compare(args.baseline_dir.resolve(), args.repeats), indent=2))
+        print(json.dumps(compare(args.baseline_dir.resolve(), args.repeats, args.reports_only), indent=2))

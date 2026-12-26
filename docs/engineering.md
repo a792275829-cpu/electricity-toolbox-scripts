@@ -37,20 +37,21 @@
 
 ## Rust Excel 与计算后端（`native/price-xlsx/`）
 
-共享二进制 `toolbox-price-xlsx` 随发行版携带（运行端无需 Rust），源码构建：`.venv/bin/python native/price-xlsx/build.py`。
+发行版自带 `toolbox-price-xlsx`，运行端无需 Rust。构建命令见上文。
 
 | 操作 | 消费者与要点 |
 | --- | --- |
 | `read` / `write` / `read_topology` | 500kV 清洗与拓扑编辑；保留起始行偏移，节点索引“精确优先、最长名优先” |
-| `section_gaps` | 500kV 断面分析。按相邻时点反向变动、严格超阈值和累计时段数筛选，输出逐时段明细、连续窗口、方向统计及片区汇总 |
+| `section_gaps` | 500kV 断面按相邻时点反向变动、严格超阈值和累计时段数筛选，输出明细、连续窗口、方向及片区汇总 |
 | `node_prices` | 电量汇总。按 96 个时刻标签排序，仅传输海风、升压站和独立全省行。日期、重复来源、异常值检查及精确求和由 Python 统一执行 |
 | `forecast_increment` / `forecast_days` / `forecast_calendar` | 负荷按版本选取，电价取末条有效曲线。查漏要求 96 个标准时刻且数值有限，训练按目标非空拆分。节假日与补班沿用共享日历 |
 | `forecast_history` | 广东电价预测。按自然日期与时刻匹配 1、2、3、7、14 日滞后行，同一时刻按先前 3、7、14 条记录计算均值、中位数和样本标准差。缺日不前移，当前价格不参与滚动统计 |
-| `chart_scan` / `chart_bars` / `unmix` | 广东运行日报 PDF。批量识别颜色、网格及轴标签像素，测量柱体内部色彩覆盖，过滤噪点并补偿短网格遮挡。Python 保留坐标拟合和容量校准 |
+| `chart_scan` / `chart_bars` / `unmix` | 广东运行日报 PDF 识别颜色、网格和轴标签，测柱体色彩覆盖，滤噪并补偿短网格遮挡。Python 拟合坐标、校准容量 |
 | `read_template` | 交易历史分组检查取 Sheet1 的 C:O，现货更新一次读取日前价格、实时价格两表。保留公式与空白样式，openpyxl 独立回读 |
 | `read_columns` | 选列保留行号。交易表尾取 Sheet1 的 C/D/J/K 核对 D / D-3 及字段顺序。每日汇报取基础信息 A2、快报及上网电量。检修取表名及 A1:H30 电价表头前日期 |
 | `read_cells` / `read_cells_many` | 电量汇总、市场日报复盘；批量只读值与数字格式（保留 1900/1904 日期、公式缓存、大整数文本） |
 | `read_frame` / `write_frame` / `write_frame_numeric` | 广东预测总表按块传输数值列，保留 16 位有效数字，混合列沿用 JSON |
+| `write_report` | 交易出力偏差、500kV 断面报表流式写入并压缩，回读后原子替换。自动模式下少于 2048 格用 Python |
 | `snapshot_rows` | 预测、交易、现货和市场表写后按行筛选 XML，保留共享公式主行，由 openpyxl 回读值和格式 |
 | `wps_url_choices` / `wps_formula_caches` | WPS 写入工具；不截断含括号标题，流式检查选区缺失公式缓存 |
 | `market_manual` / 流式局部检查 | 南方日报 36 格补录、功率收益表 A/B/C/J–N 列流式检查（复杂合并自动回退完整表） |
@@ -59,4 +60,4 @@
 - `TOOLBOX_BENEFIT_INSPECT_BACKEND` / `TOOLBOX_BENEFIT_VERIFY_BACKEND`（auto/full/stream）、`TOOLBOX_FRAME_TRANSPORT`（file/pipe）、`TOOLBOX_FORECAST_MERGE`（incremental/full）、`TOOLBOX_EXCEL_SESSION`（auto/oneshot/session，4 项 / 16 MiB）均默认首项。
 - `cargo test --manifest-path native/price-xlsx/Cargo.toml --locked` 和 `TOOLBOX_XLSX_BACKEND=rust` 下的 `电力工具箱/tests/test_native_excel.py` 验证后端。
 - `.venv/bin/python native/price-xlsx/benchmark_kernels.py --repeats 5` 交替核对合成数据。每日汇报测三表取数，检修测运行日，断面不含导出，图表从 RGB 起算。
-- 同目录 `benchmark_publication.py --baseline-dir <已构建的旧版源码目录>` 对比四项保存耗时及 XML。
+- `benchmark_publication.py --baseline-dir <已构建的旧版源码目录>` 对比四项保存耗时与 XML。加 `--reports-only` 仅测偏差报表导出和断面分析（含导出）。

@@ -8,8 +8,6 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-import openpyxl
-
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 WORKSPACE = SCRIPT_DIR.parents[1]
@@ -17,7 +15,8 @@ if str(WORKSPACE) not in sys.path:
     sys.path.insert(0, str(WORKSPACE))
 
 from toolbox_shared.trade_report import ReportBuilder, THERMAL_COMPANIES, fmt
-from toolbox_shared.native_excel import load_value_workbook
+from toolbox_shared.native_excel import backend_mode, load_value_workbook
+from toolbox_shared.report_excel import save_report
 
 
 DEFAULT_INPUT_DIR = Path.home() / "Downloads" / "haimen shouxian"
@@ -267,11 +266,11 @@ def top_per_market(scores: list[PlantDayScore], top: int) -> list[PlantDayScore]
 
 def write_results(output_path: Path, scores: list[PlantDayScore], excluded: list[tuple[str, str]], rows: list[HourDeviation], *, unit_filters: list[str] | None = None, top: int = DEFAULT_TOP) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    wb = openpyxl.Workbook()
-    wb.remove(wb.active)
+    tables = []
 
     for market_type in ("日前", "实时"):
-        ws = wb.create_sheet(f"{market_type}Top天")
+        ws = []
+        tables.append((f"{market_type}Top天", ws))
         ws.append(["排名", "日期", "全厂全天偏差绝对值加和(MW)", "机组数", "有效时点数", "来源文件"])
         for index, score in enumerate([item for item in scores if item.market_type == market_type], start=1):
             ws.append(
@@ -285,7 +284,8 @@ def write_results(output_path: Path, scores: list[PlantDayScore], excluded: list
                 ]
             )
 
-    detail = wb.create_sheet("逐小时明细")
+    detail = []
+    tables.append(("逐小时明细", detail))
     detail.append(["口径", "日期", "机组", "时点", "出清电量(MWh)", "出清价格(元/MWh)", "机端出力(MW)", "正常出力范围", "偏差绝对值(MW)", "来源文件"])
     for row in sorted(rows, key=lambda item: (item.market_type, item.date, item.unit, item.time)):
         detail.append(
@@ -303,12 +303,14 @@ def write_results(output_path: Path, scores: list[PlantDayScore], excluded: list
             ]
         )
 
-    excluded_sheet = wb.create_sheet("剔除日期")
+    excluded_sheet = []
+    tables.append(("剔除日期", excluded_sheet))
     excluded_sheet.append(["日期", "剔除原因"])
     for date_text, reason in excluded:
         excluded_sheet.append([date_text, reason])
 
-    note = wb.create_sheet("说明")
+    note = []
+    tables.append(("说明", note))
     note.append(["项目", "说明"])
     note.append(["计算口径", "机端出力=出清电量/(1-厂用电率)，正常出力范围沿用电力交易分析报告的运行补偿报价段规则。"])
     note.append(["偏差计分", "机端出力在正常范围内记0；低于下限或高于上限时，按到最近边界的绝对差计入。"])
@@ -318,13 +320,7 @@ def write_results(output_path: Path, scores: list[PlantDayScore], excluded: list
     note.append(["排序粒度", f"日前和实时分开统计；按实际统计机组逐日汇总全天偏差绝对值，各取前{top}天。"])
     note.append(["启停剔除", "任一机组在该日发生出力状态变化则剔除；全天有出力或全天无出力都不视为启停变化。"])
 
-    for sheet in wb.worksheets:
-        for column_cells in sheet.columns:
-            letter = column_cells[0].column_letter
-            width = min(max(len(str(cell.value)) if cell.value is not None else 0 for cell in column_cells) + 2, 80)
-            sheet.column_dimensions[letter].width = width
-
-    wb.save(output_path)
+    save_report(output_path, tables, mode=backend_mode())
     return output_path
 
 

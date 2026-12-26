@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 type Error = Box<dyn std::error::Error>;
 
-fn column(mut n: usize) -> String {
+pub(crate) fn column(mut n: usize) -> String {
     let mut result = Vec::new();
     while n > 0 {
         n -= 1;
@@ -16,7 +16,7 @@ fn column(mut n: usize) -> String {
 
 // openpyxl.safe_string uses %.16g. Keep the same fixed/scientific notation
 // so integral cells still read back as integers, even at rounding boundaries.
-fn excel_number(value: f64) -> String {
+pub(crate) fn excel_number(value: f64) -> String {
     if !value.is_finite() {
         return String::new();
     }
