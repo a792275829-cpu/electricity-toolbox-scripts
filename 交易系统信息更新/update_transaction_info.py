@@ -33,6 +33,7 @@ from toolbox_shared.dates import parse_date_input, select_dated_record
 from toolbox_shared.credentials import apply_credentials
 from toolbox_shared.excel_columns import read_columns
 from toolbox_shared.excel_read import read_cell_snapshots
+from toolbox_shared.excel_template import load_template
 from toolbox_shared.native_excel import load_value_workbook
 from toolbox_shared.workbook_commit import (
     FileFingerprint, assert_workbook_unchanged, commit_workbooks, workbook_fingerprint,
@@ -364,7 +365,7 @@ def inspect_workbook_tail(path: Path) -> WorkbookTail:
 
 def inspect_workbook_groups(path: Path) -> dict[date, tuple[WorkbookTail, dict[str, tuple[Any, str]]]]:
     """Keep dated template groups separate from completed input values."""
-    book = openpyxl.load_workbook(path, read_only=True, data_only=False)
+    book = load_template(path, (SHEET_NAME,), columns=(3, 15))
     groups = {}
     active = None
     try:

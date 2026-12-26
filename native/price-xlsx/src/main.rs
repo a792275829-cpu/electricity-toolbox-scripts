@@ -14,6 +14,7 @@ mod frame;
 mod market;
 mod nodes;
 mod sections;
+mod template;
 mod wps;
 mod wps_formula;
 
@@ -61,7 +62,7 @@ fn execute(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
             "protocol": 1,
             "stream": true,
             "operations": [
-                "read_columns", "node_prices", "chart_scan", "chart_bars", "section_gaps", "forecast_history",
+                "read_template", "read_columns", "node_prices", "chart_scan", "chart_bars", "section_gaps", "forecast_history",
                 "forecast_days", "forecast_calendar", "forecast_increment", "unmix", "sheet_data", "read_frame", "write_frame", "wps_url_choices",
                 "market_manual", "read_topology", "wps_formula_caches"
             ]
@@ -80,6 +81,7 @@ fn execute(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
         "unmix" => compute::unmix(&request.payload),
         "sheet_data" => compute::sheet_data(&request.payload),
         "write_frame" => frame::write(&request.payload),
+        "read_template" => template::read(&request.path, &request.selected, request.payload),
         "read_columns" => columns::read(&request.path, request.payload),
         "read_cells" => cells::read(&request.path, &request.selected),
         "read_frame" => cells::frame(&request.path, &request.selected),

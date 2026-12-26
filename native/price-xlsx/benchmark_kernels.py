@@ -135,6 +135,30 @@ def run(folder, repeats):
     book.save(history)
     book.close()
 
+    spot = load_module("bench_spot", ROOT / "现货价格更新/update_spot_prices.py")
+    template = folder / "spot.xlsx"
+    book = Workbook()
+    book.remove(book.active)
+    for name in (spot.DAY_AHEAD_SHEET, spot.REAL_TIME_SHEET):
+        sheet = book.create_sheet(name)
+        sheet.append(["日期", *range(24)])
+        for i in range(720):
+            day = date(2024, 1, 1) + timedelta(days=i)
+            sheet.append([day, *(i + j / 10 for j in range(24))])
+    book.save(template)
+    book.close()
+    target = spot.TargetSpec("测试", template, (), ())
+    points = {day: tuple(float(i) for i in range(24))}
+    update = spot.TargetPrices(target, "", "", "", points, points)
+
+    def prepare_spot():
+        # Includes patch, package preservation and independent openpyxl readback.
+        result = spot.prepare_workbook(update, overwrite=True)
+        try:
+            return result.expectations, result.updated_dates, result.skipped_dates, result.date_expectations
+        finally:
+            result.temporary.unlink()
+
     report = load_module("bench_morning", ROOT / "每日生产经营情况汇报自动生成工具/scripts/generate_red_marked_report.py")
     clearing = [folder / f"clearing-{i}.xlsx" for i in range(3)]
     book = Workbook()
@@ -163,6 +187,8 @@ def run(folder, repeats):
     return dict(
         repeats=repeats,
         **forecast_workflows(repeats),
+        transaction_groups=measure(lambda: transaction.inspect_workbook_groups(history), repeats),
+        spot_prepare=measure(prepare_spot, repeats),
         transaction_tail=measure(lambda: transaction.inspect_workbook_tail(history), repeats),
         morning=measure(morning, repeats),
         maintenance_date=measure(lambda: workbook_trade_date(prices), repeats),

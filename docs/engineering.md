@@ -1,7 +1,5 @@
 # 工程分层、公共模块与验证工具链
 
-本文件汇总跨工具 Python 业务服务层（`电力工具箱/`）、公共模块（`toolbox_shared/`）、维护与验证工具链（`tooling/`）以及共享 Rust Excel 后端（`native/price-xlsx/`）。
-
 ## Python 业务服务层与统一账号（`电力工具箱/`）
 
 - **职责与流转**：`toolbox/catalog.py` 维护 16 工具分组与 `tool_id`；`service_catalog.py` 与 `page_contracts.py` 定义桌面表单字段、默认值、动作白名单与口径提示；`service.py`（`ToolboxService`）经 `commands.py`/`adapters/` 在 `tasks/` 独立进程中执行后台任务（切换页面不中断，关闭/重启仅在有运行任务时提示）。日期经 `toolbox_shared.dates` 统一为 `YYYY-MM-DD`。
@@ -10,13 +8,13 @@
 
 ## 跨工具公共模块（`toolbox_shared/`）
 
-公共纯 Python 逻辑统一放 `toolbox_shared/`（`from toolbox_shared.<模块> import ...`，工作区根用 `toolbox_shared.storage.WORKSPACE_ROOT`），根目录不放实现模块：
+公共逻辑放 `toolbox_shared/`，工作区根用 `toolbox_shared.storage.WORKSPACE_ROOT`。
 
 | 领域 | 核心模块 | 职责 |
 | --- | --- | --- |
 | 存储与任务基础 | `storage.py`、`atomic_output.py`、`dates.py`、`china_calendar.py`、`log_console.py`、`redaction.py`、`task_cancellation.py`、`task_progress.py` | 托管/开发路径映射、macOS `renamex_np(RENAME_EXCL)` 排他发布、日期解析、2024–2027 官方节假日历、脱敏日志、协作取消与进度 |
 | 账号、登录与并发 | `credentials.py`、`account_verifier.py`、`auth_loader.py`、`auth_lock.py`、`auth_requests.py`、`browser_runtime.py`、`cli_login.py`、`qingneng_login.py` | 统一账号读写、后台校验、按工具隔离的登录态与文件锁、共享请求重试、浏览器运行时解析 |
-| Excel 与原生适配 | `excel_read.py`、`native_compute.py`、`native_excel.py`、`native_write.py`、`workbook_commit.py`、`workbook_inspection.py` | 与 `toolbox-price-xlsx` 通信、流式工作簿检查、写后回读与安全提交/回滚 |
+| Excel 与原生适配 | `excel_read.py`、`excel_template.py`、`native_compute.py`、`native_excel.py`、`native_write.py`、`workbook_commit.py`、`workbook_inspection.py` | 与 `toolbox-price-xlsx` 通信、流式工作簿检查、写后回读与安全提交/回滚 |
 | 市场、清分与日报 | `clearing_files.py`、`clearing_layout.py`、`market_contracts.py`、`morning_prices.py`、`morning_weather.py`、`node_prices.py`、`province_excel.py`、`trade_batch.py`、`trade_report.py` | 清分日期匹配与表头定位、市场表契约（快照 `tooling/fixtures/market_contract.json`）、早报抓取、省内表与交易分析 |
 | 500kV 断面与拓扑 | `section_schema.py`、`section_topology.py`、`section_basemap.py`、`section_annotation_geometry.py`、`section_prelabel.py`、`section_vision_review.py`、`section_maintenance.py`、`topology_web.py` | 拓扑契约、节点库与底图标注、预标注/视觉校对、检修采集（独占 `local_data/检修登录/`）与本地编辑服务 |
 | WPS / 金山文档 | `wps_browser.py`、`wps_config.py`、`wps_paths.py`、`wps_service.py`、`wps_urls.py`、`wps_values.py` | 专用 Chrome/CDP 生命周期、配置读写、区域数值映射、在线写入与回读校验 |
@@ -31,7 +29,7 @@
   .venv/bin/python native/price-xlsx/build.py
   .venv/bin/python tooling/run_tests.py --native --report logs/tests.json
   ```
-  针对性验证加 `--suite <套件> --pattern 'test_*.py'`，可选套件：`toolbox`、`desktop`、`section`、`trade`、`morning`、`wind`、`spot`、`group`、`transaction`、`report`、`forecast`、`maintenance`。每模块独立进程与临时数据目录（超时 180s，无用例视为失败，JSON 原子写入）。日报真实 PDF 回读：`TOOLBOX_REPORT_PDF_E2E=1 .venv/bin/python tooling/run_tests.py --native --suite toolbox --pattern test_market_report_manual.py`。
+  针对性验证加 `--suite <套件> --pattern 'test_*.py'`，套件见 `tooling/run_tests.py` 的 `SUITES`。每模块独立进程与临时数据目录（超时 180s，无用例视为失败，JSON 原子写入）。日报真实 PDF 回读：`TOOLBOX_REPORT_PDF_E2E=1 .venv/bin/python tooling/run_tests.py --native --suite toolbox --pattern test_market_report_manual.py`。
 - **工作区清理**：`.venv/bin/python tooling/clean_workspace.py`（默认干跑，确认加 `--apply`）按白名单保留最新 `--keep`（默认 2）份构建与 `dist/` 合法产物，并清 `target`/`payload/`；`--archive-logs` 将一次性报告与旧 `release-v*` 移入 `logs/release-archive/`；`--prune-logs` 按超龄（`--log-days`，默认 14 天）或超大（`--log-max-mb`，默认 100 MiB）清理 `logs/` 及归档子项，保留测试报告与最新 `--keep-release` 个发布目录。
 - **审查报告**在根 `logs/` 及其归档子目录按文件名识别，例如 `code-review.md`、`性能检查.md`、`测试验证.md`、`评估报告.md`。保留期从最后修改起算 168 小时。维护测试发现过期报告会失败。单独预览用 `.venv/bin/python tooling/clean_workspace.py --prune-reviews`，加 `--apply` 删除。常规清理也包含过期报告，`--archive-logs` 仅移动文件。发布说明、构建副本及业务数据不参与清理。
 - **安装包性能对比**：`tooling/benchmark_installer.py --before <旧.app> --after <新.app> --output <新目录> --repeats 7 --isolate-bytecode-cache`（串行交替 9 类离线场景，记录耗时、RSS 与物理内存峰值，不入发行 payload）。
@@ -49,13 +47,14 @@
 | `forecast_increment` / `forecast_days` / `forecast_calendar` | 负荷按版本选取，电价取末条有效曲线。查漏要求 96 个标准时刻且数值有限，训练按目标非空拆分。节假日与补班沿用共享日历 |
 | `forecast_history` | 广东电价预测。按自然日期与时刻匹配 1、2、3、7、14 日滞后行，同一时刻按先前 3、7、14 条记录计算均值、中位数和样本标准差。缺日不前移，当前价格不参与滚动统计 |
 | `chart_scan` / `chart_bars` / `unmix` | 广东运行日报 PDF。批量识别颜色、网格及轴标签像素，测量柱体内部色彩覆盖，过滤噪点并补偿短网格遮挡。Python 保留坐标拟合和容量校准 |
-| `read_columns` | 流式选列，保留行号。交易系统信息核对 Sheet1 的 C/D/J/K 末组 D / D-3 和字段顺序。每日汇报复用会话读取基础信息 A2、快报简析和上网电量。检修运行日取表名及 A1:H30 电价表头前的日期 |
+| `read_template` | 交易历史分组检查取 Sheet1 的 C:O，现货更新一次读取日前价格、实时价格两表。保留公式与空白样式，openpyxl 独立回读 |
+| `read_columns` | 选列保留行号。交易表尾取 Sheet1 的 C/D/J/K 核对 D / D-3 及字段顺序。每日汇报取基础信息 A2、快报及上网电量。检修取表名及 A1:H30 电价表头前日期 |
 | `read_cells` / `read_cells_many` | 电量汇总、市场日报复盘；批量只读值与数字格式（保留 1900/1904 日期、公式缓存、大整数文本） |
 | `read_frame` / `write_frame` | 广东电价预测总表；流式写出 `sheetData` XML，样式与压缩仍由 openpyxl 完成 |
 | `wps_url_choices` / `wps_formula_caches` | WPS 写入工具；不截断含括号标题，流式检查选区缺失公式缓存 |
 | `market_manual` / 流式局部检查 | 南方日报 36 格补录、功率收益表 A/B/C/J–N 列流式检查（复杂合并自动回退完整表） |
 
-- `TOOLBOX_XLSX_BACKEND` 控制节点电价、交易表尾和每日汇报，`TOOLBOX_500KV_BACKEND` 控制断面和检修，`TOOLBOX_COMPUTE_BACKEND` 控制 PDF 图表，`TOOLBOX_FEATURE_BACKEND` 控制预测更新与特征。默认 `auto` 在预测小批次、缺程序或协议不兼容时使用 Python，`python` 用于对照，`rust` 严格报错。`tooling/run_tests.py --native` 同时开启四项严格模式。
+- `TOOLBOX_XLSX_BACKEND` 控制节点电价、交易、现货和每日汇报，`TOOLBOX_500KV_BACKEND` 控制断面和检修，`TOOLBOX_COMPUTE_BACKEND` 控制 PDF 图表，`TOOLBOX_FEATURE_BACKEND` 控制预测。默认 `auto` 在预测小批次、模板 XML 小于 96 KiB 或超过 32 MiB、后端缺失或不兼容时用 Python。`python` 用于对照，`rust` 严格报错。`--native` 开启四项严格模式。
 - `TOOLBOX_BENEFIT_INSPECT_BACKEND` / `TOOLBOX_BENEFIT_VERIFY_BACKEND`（auto/full/stream）、`TOOLBOX_FRAME_TRANSPORT`（file/pipe）、`TOOLBOX_FORECAST_MERGE`（incremental/full）、`TOOLBOX_EXCEL_SESSION`（auto/oneshot/session，4 项 / 16 MiB）均默认首项。
 - `cargo test --manifest-path native/price-xlsx/Cargo.toml --locked` 和 `TOOLBOX_XLSX_BACKEND=rust` 下的 `电力工具箱/tests/test_native_excel.py` 验证后端。
-- `.venv/bin/python native/price-xlsx/benchmark_kernels.py --repeats 5` 用合成样本交替核对两个后端，报告含启动和传输的中位耗时。每日汇报只测三份工作簿取数，检修只测运行日，断面不含导出，图表从 RGB 图像起算。
+- `.venv/bin/python native/price-xlsx/benchmark_kernels.py --repeats 5` 用合成数据交替核对，取含启动和传输的中位数。交易与现货各 720 天，现货含双表临时写入和回读。每日汇报测三表取数，检修测运行日，断面不含导出，图表从 RGB 起算。

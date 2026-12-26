@@ -30,6 +30,7 @@ from toolbox_shared.auth_loader import load_login_module, standalone_login
 from toolbox_shared.dates import parse_date_input
 from toolbox_shared.credentials import apply_credentials
 from toolbox_shared.excel_read import read_cell_snapshots
+from toolbox_shared.excel_template import load_template
 from toolbox_shared.workbook_commit import (
     FileFingerprint, assert_workbook_unchanged, commit_workbooks, workbook_fingerprint,
 )
@@ -854,9 +855,7 @@ def prepare_workbook(prices: TargetPrices, *, overwrite: bool) -> PreparedWorkbo
             message="Data Validation extension is not supported and will be removed",
             category=UserWarning,
         )
-        workbook = openpyxl.load_workbook(
-            path, data_only=False, read_only=True, keep_links=True
-        )
+        workbook = load_template(path, (DAY_AHEAD_SHEET, REAL_TIME_SHEET))
     try:
         epoch = workbook.epoch
         extensions = {
