@@ -4,6 +4,7 @@ import os
 
 from .data import TARGET
 from .calendar_features import calendar_features
+from toolbox_shared.native_compute import forecast_history
 
 TARGET_LAG_DAYS = (1, 2, 3, 7, 14)
 METADATA_COLUMNS = {"日期", "时刻", TARGET, "来源文件", "来源记录数"}
@@ -35,13 +36,18 @@ def build_features(
     identity = ordered[["日期", "时刻"]].copy()
     y = pd.to_numeric(ordered[target], errors="coerce").rename(target)
     mode = os.environ.get("TOOLBOX_FEATURE_BACKEND", "auto")
-    if mode not in {"auto", "python"}:
+    if mode not in {"auto", "python", "rust"}:
         raise ValueError(f"未知特征后端: {mode}")
     optimized = mode != "python"
-    lag_index = pd.MultiIndex.from_arrays([ordered["日期"], ordered["时刻"]])
-    lag_positions = {}
+    history = forecast_history(mode, ordered["日期"], ordered["时刻"], y, TARGET_LAG_DAYS)
+    if history is None:
+        lag_index = pd.MultiIndex.from_arrays([ordered["日期"], ordered["时刻"]])
+        lag_positions = {}
+    else:
+        lag_positions, rolling_values = history
+
     def lag(values, days):
-        if not optimized or not lag_index.is_unique:
+        if not optimized or (history is None and not lag_index.is_unique):
             return _date_lag(values, ordered["日期"], ordered["时刻"], days)
         if days not in lag_positions:
             keys = pd.MultiIndex.from_arrays([ordered["日期"] - pd.Timedelta(days=days), ordered["时刻"]])
@@ -72,25 +78,30 @@ def build_features(
     X["previous_day_price_std"] = previous_dates.map(daily["std"])
     X["previous_day_price_range"] = previous_dates.map(daily["max"] - daily["min"])
 
-    same_slot = pd.DataFrame({"时刻": ordered["时刻"], "target": y})
-    shifted = same_slot.groupby("时刻", sort=False)["target"].shift(1)
-    grouped = shifted.groupby(same_slot["时刻"], sort=False)
-    for window in (3, 7, 14):
-        if optimized:
-            rolling = grouped.rolling(window, min_periods=2)
-            for metric in ("mean", "median", "std"):
-                values = getattr(rolling, metric)().reset_index(level=0, drop=True).reindex(ordered.index)
-                X[f"price_same_slot_{metric}_{window}d"] = values
-            continue
-        X[f"price_same_slot_mean_{window}d"] = grouped.transform(
-            lambda s: s.rolling(window, min_periods=2).mean()
-        )
-        X[f"price_same_slot_median_{window}d"] = grouped.transform(
-            lambda s: s.rolling(window, min_periods=2).median()
-        )
-        X[f"price_same_slot_std_{window}d"] = grouped.transform(
-            lambda s: s.rolling(window, min_periods=2).std()
-        )
+    if history is not None:
+        for i, window in enumerate((3, 7, 14)):
+            for j, metric in enumerate(("mean", "median", "std")):
+                X[f"price_same_slot_{metric}_{window}d"] = rolling_values[i * 3 + j]
+    else:
+        same_slot = pd.DataFrame({"时刻": ordered["时刻"], "target": y})
+        shifted = same_slot.groupby("时刻", sort=False)["target"].shift(1)
+        grouped = shifted.groupby(same_slot["时刻"], sort=False)
+        for window in (3, 7, 14):
+            if optimized:
+                rolling = grouped.rolling(window, min_periods=2)
+                for metric in ("mean", "median", "std"):
+                    values = getattr(rolling, metric)().reset_index(level=0, drop=True).reindex(ordered.index)
+                    X[f"price_same_slot_{metric}_{window}d"] = values
+                continue
+            X[f"price_same_slot_mean_{window}d"] = grouped.transform(
+                lambda s: s.rolling(window, min_periods=2).mean()
+            )
+            X[f"price_same_slot_median_{window}d"] = grouped.transform(
+                lambda s: s.rolling(window, min_periods=2).median()
+            )
+            X[f"price_same_slot_std_{window}d"] = grouped.transform(
+                lambda s: s.rolling(window, min_periods=2).std()
+            )
 
     if exogenous_mode not in {"legacy", "none", "lagged", "published"}:
         raise ValueError(f"未知外生数据方式: {exogenous_mode}")

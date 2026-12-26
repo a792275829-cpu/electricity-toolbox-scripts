@@ -1,14 +1,16 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Value};
 type Error = Box<dyn std::error::Error>;
-fn floats(value: &Value) -> Result<Vec<f64>, Error> {
+pub(crate) fn floats(value: &Value) -> Result<Vec<f64>, Error> {
     let bytes = STANDARD.decode(value.as_str().ok_or("missing float buffer")?)?;
     if bytes.len() % 8 != 0 {
         return Err("invalid float buffer".into());
     }
     Ok(bytes
-        .chunks_exact(8)
-        .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|&c| f64::from_le_bytes(c))
         .collect())
 }
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -69,12 +71,28 @@ pub fn unmix(p: &Value) -> Result<Value, Error> {
         }
         colors[i] = Some([f[0], f[1], f[2]]);
     }
+    let values = unmix_pixels(&pixels, &bg, w, colors, profile);
+    let bytes = values
+        .into_iter()
+        .flat_map(f64::to_le_bytes)
+        .collect::<Vec<_>>();
+    Ok(json!({"protocol":1,"coverage":STANDARD.encode(bytes)}))
+}
+
+pub(crate) fn unmix_pixels(
+    pixels: &[f64],
+    bg: &[f64],
+    w: usize,
+    colors: [Option<[f64; 3]>; 3],
+    profile: bool,
+) -> Vec<f64> {
+    let h = bg.len() / 3;
     let threshold = if colors.iter().filter(|c| c.is_some()).count() == 1 {
         0.94
     } else {
         0.98
     };
-    let mut output = Vec::with_capacity(pixels.len() * 8);
+    let mut output = Vec::with_capacity(if profile { bg.len() } else { pixels.len() });
     for y in 0..h {
         let mut row_result = Vec::new();
         let b = [bg[y * 3], bg[y * 3 + 1], bg[y * 3 + 2]];
@@ -171,9 +189,7 @@ pub fn unmix(p: &Value) -> Result<Value, Error> {
             if profile {
                 row_result.push(result);
             } else {
-                for v in result {
-                    output.extend_from_slice(&v.to_le_bytes());
-                }
+                output.extend_from_slice(&result);
             }
         }
         if profile {
@@ -189,11 +205,11 @@ pub fn unmix(p: &Value) -> Result<Value, Error> {
                         (values[w / 2 - 1] + values[w / 2]) / 2.0
                     }
                 };
-                output.extend_from_slice(&median.to_le_bytes());
+                output.push(median);
             }
         }
     }
-    Ok(json!({"protocol":1,"coverage":STANDARD.encode(output)}))
+    output
 }
 
 pub fn sheet_data(p: &Value) -> Result<Value, Error> {

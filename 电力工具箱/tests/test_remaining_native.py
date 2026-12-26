@@ -54,6 +54,51 @@ class IndexedAndFeatureTests(unittest.TestCase):
 
 @unittest.skipUnless(native_binary(), "build native/price-xlsx first")
 class RemainingNativeTests(unittest.TestCase):
+    def test_rust_history_keeps_gaps_sparse_slots_and_constant_windows(self):
+        dates = pd.date_range("2024-02-20", periods=48).delete([5, 7, 17])
+        rng = np.random.default_rng(675)
+        frame = pd.DataFrame({"日期": dates.repeat(3), "时刻": ["00:00", "06:15", "23:45"] * len(dates)})
+        frame["全省日前平均电价"] = rng.normal(40, 200, len(frame))
+        frame.loc[::5, "全省日前平均电价"] = np.nan
+        frame.loc[30:63, "全省日前平均电价"] = 39.15
+        frame.loc[78, "全省日前平均电价"] = np.inf
+        frame["日前统调负荷(MW)"] = np.arange(len(frame))
+        frame = frame.drop([1, 31, 50]).sample(frac=1, random_state=2)
+        options = dict(exogenous_mode="lagged", daily_context=True)
+        with patch.dict(os.environ, TOOLBOX_FEATURE_BACKEND="python"):
+            reference = build_features(frame, **options)
+        with patch.dict(os.environ, TOOLBOX_FEATURE_BACKEND="rust"):
+            actual = build_features(frame, **options)
+        assert_frame_equal(reference[0], actual[0], check_exact=True)
+        assert_series_equal(reference[1], actual[1], check_exact=True)
+        assert_frame_equal(reference[2], actual[2], check_exact=True)
+
+    def test_history_incompatible_response_only_falls_back_in_auto(self):
+        frame = pd.DataFrame({"日期": pd.date_range("2026-01-01", periods=8),
+                              "时刻": ["00:00"] * 8, "全省日前平均电价": range(8)})
+        with patch.object(compute, "call", return_value={"protocol": 1, "positions": "", "rolling": ""}):
+            with patch.dict(os.environ, TOOLBOX_FEATURE_BACKEND="rust"), self.assertRaises(ValueError):
+                build_features(frame)
+            with patch.dict(os.environ, TOOLBOX_FEATURE_BACKEND="auto"), self.assertWarns(RuntimeWarning):
+                result = build_features(frame)
+            self.assertEqual(result[0].iloc[-1]["price_lag_7d"], 0)
+            with patch.object(compute, "native_binary", return_value=None), patch.dict(
+                os.environ, TOOLBOX_FEATURE_BACKEND="rust"
+            ), self.assertRaisesRegex(RuntimeError, "未安装"):
+                build_features(frame)
+
+    def test_chart_scan_matches_numpy_at_color_thresholds(self):
+        from gd_pdf_tool.parser import _make_color_masks
+        pixels = np.random.default_rng(117).integers(0, 256, (128, 256, 3), dtype=np.uint8)
+        pixels[0, :4] = [[135, 135, 150], [255, 255, 255], [146, 162, 146], [90, 90, 90]]
+        with patch.dict(os.environ, TOOLBOX_COMPUTE_BACKEND="rust"):
+            native, counts = compute.chart_scan(pixels)
+        for name, mask in _make_color_masks(pixels).items():
+            np.testing.assert_array_equal(native[name], mask)
+        hi, lo = pixels.max(axis=2), pixels.min(axis=2)
+        np.testing.assert_array_equal(counts, ((hi - lo < 18) & (lo > 145) & (hi < 245)).sum(axis=1))
+        np.testing.assert_array_equal(native["dark"], (hi < 185) & (hi - lo < 35))
+
     def test_old_binary_capability_failure_falls_back_without_waiting_for_stream(self):
         with patch.object(compute,"_supports_stream",return_value=False), patch.dict(os.environ,TOOLBOX_COMPUTE_BACKEND="auto"):
             with self.assertWarns(RuntimeWarning):

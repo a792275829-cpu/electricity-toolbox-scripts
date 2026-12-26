@@ -5,9 +5,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{self, BufReader, BufWriter, Write};
 mod cells;
+mod chart;
 mod compute;
+mod features;
 mod frame;
 mod market;
+mod nodes;
+mod sections;
 mod wps;
 mod wps_formula;
 
@@ -51,12 +55,23 @@ fn execute(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
         return Err("unsupported price XLSX protocol".into());
     }
     match request.operation.as_str() {
-        "capabilities" => Ok(
-            serde_json::json!({"protocol":1,"stream":true,"operations":["unmix","sheet_data","read_frame","write_frame","wps_url_choices","market_manual","read_topology","wps_formula_caches"]}),
-        ),
+        "capabilities" => Ok(serde_json::json!({
+            "protocol": 1,
+            "stream": true,
+            "operations": [
+                "node_prices", "chart_scan", "chart_bars", "section_gaps", "forecast_history",
+                "unmix", "sheet_data", "read_frame", "write_frame", "wps_url_choices",
+                "market_manual", "read_topology", "wps_formula_caches"
+            ]
+        })),
         "market_manual" => market::execute(&request.payload).map_err(Into::into),
         "wps_url_choices" => wps::url_choices(&request.payload),
         "wps_formula_caches" => wps_formula::inspect(&request.path, &request.payload),
+        "node_prices" => nodes::project(&request.path, &request.selected),
+        "chart_scan" => chart::scan(&request.payload),
+        "chart_bars" => chart::bars(&request.payload),
+        "section_gaps" => sections::analyze(request.payload),
+        "forecast_history" => features::history(&request.payload),
         "unmix" => compute::unmix(&request.payload),
         "sheet_data" => compute::sheet_data(&request.payload),
         "write_frame" => frame::write(&request.payload),

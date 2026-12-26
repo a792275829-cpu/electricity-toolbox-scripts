@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import os
 import io
 import tempfile
 import unittest
@@ -27,6 +28,7 @@ from gd_pdf_tool.parser import (
 )
 from gd_pdf_tool.image_labels import extract_image_label_tables, merge_image_labels
 from toolbox.file_rules import default_output_for_pdf
+from toolbox_shared.native_excel import native_binary
 
 
 def sample_chart(heights, *, gray=False, grid_overlay=False):
@@ -48,7 +50,7 @@ def sample_chart(heights, *, gray=False, grid_overlay=False):
             weights[:, channel] = np.maximum(0, np.minimum(yy + 1, bottom) - np.maximum(yy, top))
             bottom = top
         active = weights.sum(axis=1) > 0
-        pixels = 255 + weights @ (colors - 255)
+        pixels = 255 + np.einsum("ij,jk->ik", weights, colors - 255)
         array[active, center - 5:center + 5] = pixels[active, None]
         # Regular label strokes exercise category fitting without font assets.
         array[575:635, center - 3:center + 3] = 40
@@ -197,6 +199,24 @@ class DailyPdfImageLabelTests(unittest.TestCase):
 
 
 class DailyPdfChartPrecisionTests(unittest.TestCase):
+    @unittest.skipUnless(native_binary(), "build native/price-xlsx first")
+    def test_rust_and_numpy_match_on_grid_gray_and_jpeg_charts(self):
+        heights = [(60, 20, 300), (5, 0, 0), (0, 0, 1.25), (0, 0, 0), (2, 1.5, 3.75), (0, 9, 0)]
+        for gray, compressed in ((False, False), (True, False), (False, True), (True, True)):
+            with self.subTest(gray=gray, compressed=compressed):
+                image = sample_chart(heights, gray=gray, grid_overlay=True)
+                if compressed:
+                    buffer = io.BytesIO()
+                    image.save(buffer, format="JPEG", quality=88)
+                    image = Image.open(io.BytesIO(buffer.getvalue())).convert("RGB")
+                with mock.patch.dict(os.environ, TOOLBOX_COMPUTE_BACKEND="python"):
+                    expected = analyze_chart_image(image, 38000)
+                with mock.patch.dict(os.environ, TOOLBOX_COMPUTE_BACKEND="rust"):
+                    actual = analyze_chart_image(image, 38000)
+                self.assertEqual(expected.pixel_counts, actual.pixel_counts)
+                self.assertEqual(expected.rows, actual.rows)
+                self.assertEqual(expected.diagnostics, actual.diagnostics)
+
     def geometry_chart(self, count, *, labels):
         heights = [(60, 20, 300)] + [(0, 0, 0)] * (count - 1)
         for index, height in ((15, 80), (16, 60), (17, 40), (18, 20), (35, 10), (36, 50)):

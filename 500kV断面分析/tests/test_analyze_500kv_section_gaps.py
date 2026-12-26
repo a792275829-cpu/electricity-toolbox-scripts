@@ -1,13 +1,43 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from openpyxl import Workbook, load_workbook
 
 from src.analyze_500kv_section_gaps import analyze_section_gaps, match_price_rows, validate_threshold, _price_row_priority
+from toolbox_shared.native_excel import native_binary
 
 
 class Analyze500kVSectionGapsTest(unittest.TestCase):
+    @unittest.skipUnless(native_binary(), "build native/price-xlsx first")
+    def test_rust_matches_python_details_sheet_order_ties_and_missing_prices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            topology, price_file = root / "topology.md", root / "prices.xlsx"
+            topology.write_text("## 2. 线路\n### 南\n甲-乙、甲-缺失\n### 北\n乙-丙、乙-甲\n")
+            book = Workbook()
+            book.active.append(["说明"])
+            sheet = book.create_sheet("电价")
+            sheet.append([None, "节点名称", *[f"{i//4:02}:{i%4*15:02}" for i in range(9)]])
+            for node, sign in (("甲", 1), ("乙", -1), ("丙", 1)):
+                sheet.append([None, node, *[sign * x if x is not None else None
+                                            for x in [0, 40, -50.125, 50.125, None, 0, 50.125, 50.125, -50.125]]])
+            book.save(price_file)
+            book.close()
+            samples = []
+            for mode in ("python", "rust"):
+                with patch.dict(os.environ, TOOLBOX_500KV_BACKEND=mode):
+                    result = analyze_section_gaps(topology, price_file, root / mode, 80)
+                self.assertEqual(result.flagged_intervals, 8)
+                wb = load_workbook(result.output_path, data_only=True)
+                try:
+                    samples.append((result.data, [(s.title, s.freeze_panes, list(s.values)) for s in wb]))
+                finally:
+                    wb.close()
+            self.assertEqual(samples[0], samples[1])
+
     def test_nonfinite_threshold_is_rejected_before_input_processing(self):
         for threshold in (float("nan"), float("inf"), float("-inf"), -1):
             with self.subTest(threshold=threshold), self.assertRaisesRegex(ValueError, "有限的非负数"):

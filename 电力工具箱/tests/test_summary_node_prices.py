@@ -2,12 +2,15 @@ from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+import os
+from unittest.mock import patch
 
 from openpyxl import Workbook, load_workbook
 
 from toolbox.runtime import ToolPaths, load_module
 from toolbox.review_classification import prepare_review_folder
 from toolbox.tasks import CancellationToken
+from toolbox_shared.native_excel import native_binary
 from toolbox_shared.node_prices import QUARTER_SLOTS, collect_node_prices, read_node_prices
 
 
@@ -39,6 +42,27 @@ class SummaryNodePriceTests(unittest.TestCase):
         book.save(path)
         book.close()
         return path
+
+    @unittest.skipUnless(native_binary(), "build native/price-xlsx first")
+    def test_native_projection_matches_python_with_reordered_headers_and_bad_cells(self):
+        from datetime import datetime
+
+        path = self.source(slots=list(reversed(QUARTER_SLOTS)))
+        for value in (1.234567890123456, True, None, "#DIV/0!", datetime(2026, 1, 1)):
+            wb = load_workbook(path)
+            wb.active["C2"] = value
+            wb.save(path)
+            wb.close()
+            results = []
+            for mode in ("python", "rust"):
+                with patch.dict(os.environ, TOOLBOX_XLSX_BACKEND=mode):
+                    if isinstance(value, float):
+                        results.append(read_node_prices(path))
+                    else:
+                        with self.assertRaisesRegex(ValueError, "23:45.*电价缺失或无效") as error:
+                            read_node_prices(path)
+                        results.append(str(error.exception))
+            self.assertEqual(results[0], results[1])
 
     def test_filter_or_once_and_average_all_96_with_zero_and_negative(self):
         path = self.source()

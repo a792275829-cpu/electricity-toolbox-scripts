@@ -65,7 +65,7 @@ def _run_module(suite, folder, module, *, timeout, native, active_procs, lock):
         str(ROOT), str(ROOT / "电力工具箱"), str(folder), env.get("PYTHONPATH", "")])
     if native:
         env.update(TOOLBOX_XLSX_BACKEND="rust", TOOLBOX_COMPUTE_BACKEND="rust",
-                   TOOLBOX_500KV_BACKEND="rust")
+                   TOOLBOX_500KV_BACKEND="rust", TOOLBOX_FEATURE_BACKEND="rust")
     data_directory = tempfile.TemporaryDirectory(prefix="toolbox-test-data-")
     env.update(TOOLBOX_DATA_ROOT=data_directory.name, TOOLBOX_CODE_ROOT=str(ROOT))
     started = time.monotonic()

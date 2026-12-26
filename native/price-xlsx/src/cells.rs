@@ -75,8 +75,8 @@ pub(crate) fn coordinate(text: &str) -> Result<(u32, u32), Error> {
 }
 
 fn sheet_path(target: &str) -> Result<String, Error> {
-    let full = if target.starts_with('/') {
-        target[1..].to_string()
+    let full = if let Some(absolute) = target.strip_prefix('/') {
+        absolute.to_string()
     } else {
         format!("xl/{target}")
     };

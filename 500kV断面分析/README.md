@@ -15,7 +15,7 @@
 - **筛选与映射**：电压 `500`/`500.0` 及对应字符串按 500kV 处理；仅标黑 `D` 日仍在检修的“相同”与“新增”线路/带线名开关（未知对比状态停止；主变/母线/串开关单列）。已核实简称：蓄荔→广蓄A/B厂—荔西站、蓄能AB联线→广蓄A—广蓄B、海胪→海门电厂—胪岗站、胪盘→胪岗站—盘龙站、陆吉→陆丰站—吉康站、盘吉→盘龙站—吉康站（未匹配记录单列，不自动关联邻边）。逻辑位于 `toolbox_shared/section_maintenance.py` 与 `src/maintenance_view.js/css`。
 
 ### Rust Excel 加速与锚点校准
-- 节点电价清洗、拓扑导入与 JSON 拓扑分析默认优先 Rust 后端（`TOOLBOX_500KV_BACKEND=auto|python|rust`），节点匹配、跨表去重与 Decimal 均值由 Python 执行；超大数据可显式选 `python`。
+- 节点电价清洗、拓扑导入、JSON 拓扑分析、断面价差筛选及汇总默认优先 Rust 后端（`TOOLBOX_500KV_BACKEND=auto|python|rust`），节点匹配、跨表去重与 Decimal 均值由 Python 执行；超大数据可显式选 `python`。
 - 节点位置校准：`校准500kV节点位置.command` 读 `接线图.png` 与 `data/500kv_node_position*.json`（日常分析无需校准；OCR 候选可用 `SPOTMAP_OCR_DATA` + `opencv-python` 重建）。
 
 ## 配置与登录态

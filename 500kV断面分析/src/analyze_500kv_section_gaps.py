@@ -15,6 +15,8 @@ _workspace = str(Path(__file__).resolve().parents[2])
 if _workspace not in sys.path:
     sys.path.insert(0, _workspace)
 
+from toolbox_shared.native_compute import optional_kernel
+from toolbox_shared.native_excel import call, price_backend_mode, read_price_sheets
 from toolbox_shared.section_schema import (
     TIME_HEADER_RE, NODE_VOLTAGE_RE, SECTION_2_RE, SECTION_NEXT_RE, TopologyEdge,
     parse_topology_edges, price_node_voltage, normalize_price_node_name, _column_map,
@@ -60,6 +62,60 @@ def analyze_section_gaps(
     matched_rows = match_price_rows(topology_nodes, price_rows)
     missing_nodes = [node for node in topology_nodes if node not in matched_rows]
 
+    results = _native_sections(edges, matched_rows, time_headers, threshold)
+    if results is None:
+        results = _python_sections(edges, matched_rows, time_headers, threshold)
+    interval_records, edge_summary, group_summary = results
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / "500kv_section_price_gap_analysis.xlsx"
+
+    if export_workbook:
+        write_analysis_workbook(
+            output_path,
+            [
+                ("断面汇总", edge_summary),
+                ("逐时段明细", interval_records),
+                ("片区汇总", group_summary),
+            ],
+        )
+
+    return AnalysisResult(
+        output_path=output_path,
+        unique_edges=len(edges),
+        skipped_duplicate_edges=skipped_duplicates,
+        matched_nodes=len(matched_rows),
+        missing_nodes=missing_nodes,
+        flagged_edges=len({record["edge"] for record in interval_records}),
+        flagged_intervals=len(interval_records),
+        data=dict(edges=edges, skipped_duplicates=skipped_duplicates,
+                  time_headers=time_headers, price_rows=price_rows,
+                  edge_summary=edge_summary, interval_details=interval_records,
+                  group_summary=group_summary),
+    )
+
+
+def _native_sections(edges, matched_rows, time_headers, threshold):
+    def run(binary):
+        payload = dict(times=time_headers, threshold=threshold, minimum=MIN_SECTION_INTERVALS,
+                       edges=[(edge.group, edge.a, edge.b) for edge in edges],
+                       prices={node: [row["prices"][t] for t in time_headers] for node, row in matched_rows.items()})
+        response = call(binary, "section_gaps", "", payload=payload)
+
+        def records(key, fields):
+            columns = fields.split()
+            return [dict(zip(columns, row, strict=True)) for row in response[key]]
+
+        return (
+            records("intervals", "group edge a b time price_a price_b move_a move_b diff_b_minus_a abs_diff low high direction"),
+            records("edges", "group edge intervals windows max_abs_diff max_time max_low max_high main_direction direction_counts"),
+            records("groups", "group flagged_edges flagged_intervals max_abs_diff"),
+        )
+
+    return optional_kernel(price_backend_mode(), "断面分析", run)
+
+
+def _python_sections(edges, matched_rows, time_headers, threshold):
     interval_records = []
     for edge in edges:
         if edge.a not in matched_rows or edge.b not in matched_rows:
@@ -118,73 +174,54 @@ def analyze_section_gaps(
 
     edge_summary = summarize_edges(interval_records, time_headers)
     group_summary = summarize_groups(interval_records)
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output_path = output_dir / "500kv_section_price_gap_analysis.xlsx"
-
-    if export_workbook:
-        write_analysis_workbook(
-            output_path,
-            [
-                ("断面汇总", edge_summary),
-                ("逐时段明细", interval_records),
-                ("片区汇总", group_summary),
-            ],
-        )
-
-    return AnalysisResult(
-        output_path=output_path,
-        unique_edges=len(edges),
-        skipped_duplicate_edges=skipped_duplicates,
-        matched_nodes=len(matched_rows),
-        missing_nodes=missing_nodes,
-        flagged_edges=len({record["edge"] for record in interval_records}),
-        flagged_intervals=len(interval_records),
-        data=dict(edges=edges, skipped_duplicates=skipped_duplicates,
-                  time_headers=time_headers, price_rows=price_rows,
-                  edge_summary=edge_summary, interval_details=interval_records,
-                  group_summary=group_summary),
-    )
+    return interval_records, edge_summary, group_summary
 
 
 def read_price_workbook(workbook_path: Path) -> tuple[list[str], list[dict[str, object]]]:
+    sheets = optional_kernel(price_backend_mode(), "断面电价读取",
+                             lambda binary: read_price_sheets(binary, workbook_path))
+    if sheets is not None:
+        return _parse_prices((iter(sheet["rows"]) for sheet in sheets), workbook_path)
     workbook = load_workbook(workbook_path, read_only=True, data_only=True)
     try:
-        for sheet in workbook.worksheets:
-            rows = sheet.iter_rows(values_only=True)
-            try:
-                header = next(rows)
-            except StopIteration:
-                continue
-
-            column_map = _column_map(header)
-            if column_map is None:
-                continue
-
-            price_rows = []
-            for row in rows:
-                node_name = _cell(row, column_map["node"])
-                if node_name is None or str(node_name).strip() == "":
-                    continue
-
-                prices = {}
-                for index, time_header in zip(column_map["time_columns"], column_map["time_headers"]):
-                    prices[time_header] = _to_float(_cell(row, index))
-
-                price_rows.append(
-                    {
-                        "raw_name": str(node_name).strip(),
-                        "normalized_name": normalize_price_node_name(node_name),
-                        "prices": prices,
-                    }
-                )
-
-            if price_rows:
-                return column_map["time_headers"], price_rows
-
-        raise ValueError(f"未找到包含“节点名称”和分时时间列的工作表: {workbook_path}")
+        return _parse_prices((sheet.iter_rows(values_only=True) for sheet in workbook.worksheets), workbook_path)
     finally:
         workbook.close()
+
+
+def _parse_prices(sheets, workbook_path):
+    for rows in sheets:
+        try:
+            header = next(rows)
+        except StopIteration:
+            continue
+
+        column_map = _column_map(header)
+        if column_map is None:
+            continue
+
+        price_rows = []
+        for row in rows:
+            node_name = _cell(row, column_map["node"])
+            if node_name is None or str(node_name).strip() == "":
+                continue
+
+            prices = {}
+            for index, time_header in zip(column_map["time_columns"], column_map["time_headers"]):
+                prices[time_header] = _to_float(_cell(row, index))
+
+            price_rows.append(
+                {
+                    "raw_name": str(node_name).strip(),
+                    "normalized_name": normalize_price_node_name(node_name),
+                    "prices": prices,
+                }
+            )
+
+        if price_rows:
+            return column_map["time_headers"], price_rows
+
+    raise ValueError(f"未找到包含“节点名称”和分时时间列的工作表: {workbook_path}")
 
 
 def match_price_rows(topology_nodes: Iterable[str], price_rows: list[dict[str, object]]) -> dict[str, dict[str, object]]:

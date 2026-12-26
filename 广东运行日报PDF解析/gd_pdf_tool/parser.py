@@ -19,7 +19,7 @@ from functools import wraps
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from toolbox_shared.native_compute import unmix as native_unmix, with_native_session
+from toolbox_shared.native_compute import chart_bars, chart_scan, unmix as native_unmix, with_native_session
 
 _pdf_inputs = ContextVar("pdf_inputs", default=None)
 
@@ -424,9 +424,7 @@ def analyze_chart_image(
     declaration_info: DeclarationInfo | None = None,
 ) -> ChartAnalysis:
     array = np.array(image.convert("RGB"))
-    masks = _make_color_masks(array)
-    top_y, baseline_y, y_spacing = _detect_plot_rows(array)
-    masks = _select_palette_masks(masks, top_y, baseline_y)
+    masks, top_y, baseline_y, y_spacing = _chart_inputs(array)
     (
         first_center,
         x_spacing,
@@ -604,6 +602,17 @@ def _scale_values_to_total(values: list[float], target_total: float) -> list[flo
     return [value / 10 for value in units]
 
 
+def _chart_inputs(array):
+    scanned = chart_scan(array)
+    if scanned is None:
+        top, baseline, spacing = _detect_plot_rows(array)
+        masks = _make_color_masks(array)
+    else:
+        masks, row_counts = scanned
+        top, baseline, spacing = _grid_geometry(*array.shape[:2], row_counts)
+    return _select_palette_masks(masks, top, baseline), top, baseline, spacing
+
+
 def _detect_plot_rows(array: np.ndarray) -> tuple[int, int, float]:
     height, width, _ = array.shape
     red = array[:, :, 0].astype(int)
@@ -613,7 +622,10 @@ def _detect_plot_rows(array: np.ndarray) -> tuple[int, int, float]:
     minimum = np.minimum(np.minimum(red, green), blue)
     # JPEG compression tints the zero line near very short coloured bars.
     gray = (maximum - minimum < 18) & (minimum > 145) & (maximum < 245)
-    row_counts = gray.sum(axis=1)
+    return _grid_geometry(height, width, gray.sum(axis=1))
+
+
+def _grid_geometry(height, width, row_counts):
     y_index = np.arange(height)
     candidates = np.where(
         (row_counts > width * 0.45)
@@ -743,7 +755,7 @@ def _detect_category_geometry(
     widths = np.array([end - start + 1 for start, end, _ in clusters], dtype=float)
 
     label_geometry = _detect_axis_label_geometry(
-        array, top_y, baseline_y, plot_left, plot_right
+        array, top_y, baseline_y, plot_left, plot_right, masks.get("dark")
     )
     if label_geometry:
         first_center, x_spacing, category_count = label_geometry
@@ -768,6 +780,7 @@ def _detect_axis_label_geometry(
     baseline_y: int,
     plot_left: int,
     plot_right: int,
+    dark_text: np.ndarray | None = None,
 ) -> tuple[float, float, int] | None:
     height = array.shape[0]
     plot_height = max(1, baseline_y - top_y)
@@ -775,12 +788,13 @@ def _detect_axis_label_geometry(
     y1 = min(height, baseline_y + max(65, int(plot_height * 0.36)))
     if y1 - y0 < 20:
         return None
-    red = array[:, :, 0].astype(int)
-    green = array[:, :, 1].astype(int)
-    blue = array[:, :, 2].astype(int)
-    maximum = np.maximum(np.maximum(red, green), blue)
-    minimum = np.minimum(np.minimum(red, green), blue)
-    dark_text = (maximum < 185) & (maximum - minimum < 35)
+    if dark_text is None:
+        red = array[:, :, 0].astype(int)
+        green = array[:, :, 1].astype(int)
+        blue = array[:, :, 2].astype(int)
+        maximum = np.maximum(np.maximum(red, green), blue)
+        minimum = np.minimum(np.minimum(red, green), blue)
+        dark_text = (maximum < 185) & (maximum - minimum < 35)
     column_counts = dark_text[y0:y1, :].sum(axis=0)
     threshold = max(3, int(round((y1 - y0) * 0.02)))
     clusters: list[tuple[int, int]] = []
@@ -991,13 +1005,20 @@ def _measure_pixel_counts(
     y1 = min(array.shape[0], baseline_y + 1)
     left = max(0, int(first_center - x_spacing / 2))
     right = min(array.shape[1], int(first_center + (category_count - 0.5) * x_spacing))
+    radius = min(half_width, max(1, int(x_spacing * 0.4)))
+    max_gap = max(3, int((baseline_y - top_y) * 0.008))
+    counts = chart_bars(
+        array[y0:y1], left=left, right=right, first=float(first_center), spacing=float(x_spacing),
+        radius=radius, count=category_count, max_gap=max_gap, gray=bool(masks.get("use_gray_renewable", False)),
+    )
+    if counts is not None:
+        return counts
     background = np.median(array[y0:y1, left:right], axis=1)
     contrast = np.max(np.abs(array[y0:y1].astype(float) - background[:, None]), axis=2)
     presence = masks["presence"][y0:y1] & (contrast > 25)
     interiors: list[tuple[int, int]] = []
     for idx in range(category_count):
         center_x = first_center + idx * x_spacing
-        radius = min(half_width, max(1, int(x_spacing * 0.4)))
         x0 = max(0, int(round(center_x - radius)))
         x1 = min(array.shape[1], int(round(center_x + radius + 1)))
         if x0 >= x1:
@@ -1044,7 +1065,6 @@ def _measure_pixel_counts(
         # Only bridge short grid occlusions surrounded by observed bar ink.
         # Never extrapolate an invisible bar or add a fixed offset to all bars.
         active = np.where(profile.sum(axis=1) > 0.08)[0]
-        max_gap = max(3, int((baseline_y - top_y) * 0.008))
         for before, after in zip(active[:-1], active[1:]):
             if 1 < after - before <= max_gap + 1:
                 gap = slice(before + 1, after)
@@ -1241,10 +1261,9 @@ def _score_quote_chart_candidate(image: Image.Image) -> float:
     if width < 400 or height < 180:
         return 0.0
     try:
-        top_y, baseline_y, _ = _detect_plot_rows(array)
+        masks, top_y, baseline_y, _ = _chart_inputs(array)
     except ParseError:
         return 0.0
-    masks = _select_palette_masks(_make_color_masks(array), top_y, baseline_y)
     plot = masks["presence"][max(0, top_y - 5) : min(height, baseline_y + 5), :]
     col_counts = plot.sum(axis=0)
     clusters = [
