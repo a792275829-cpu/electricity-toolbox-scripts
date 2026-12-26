@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import numpy as np
 import pandas as pd
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.utils import get_column_letter
@@ -28,7 +28,7 @@ if str(SCRIPT_DIR.parent) not in sys.path:
 from toolbox_shared.task_cancellation import cancellation_checkpoint
 from toolbox_shared.credentials import read_login_config
 from toolbox_shared.dates import normalize_date_input
-from toolbox_shared.excel_read import read_cell_snapshots
+from toolbox_shared.excel_read import load_snapshot_workbook, read_cell_snapshots
 from toolbox_shared.native_compute import forecast_days, forecast_increment
 from toolbox_shared.native_excel import read_model_frame
 from toolbox_shared.native_write import apply_table_style, read_table_layout, save_frame
@@ -408,14 +408,14 @@ def write_large_xlsx(frame, path, sheet_name, *, format_source=None):
     try:
         cancellation_checkpoint()
         _write_large_xlsx(frame, temporary, sheet_name, format_source=format_source)
-        book = load_workbook(temporary, read_only=True, data_only=False)
+        indexes = {0, len(frame) - 1} if len(frame) else set()
+        references = [(sheet_name, f"{get_column_letter(column + 1)}{index + 2}")
+                      for index in indexes for column in range(len(frame.columns))]
+        book = load_snapshot_workbook(temporary, [(sheet_name, "A1"), *references])
         try:
             sheet = book[sheet_name]
             if [cell.value for cell in next(sheet.iter_rows(max_row=1))] != list(frame.columns):
                 raise RuntimeError("总表保存后表头回读不一致")
-            indexes = {0, len(frame) - 1} if len(frame) else set()
-            references = [(sheet_name, f"{get_column_letter(column + 1)}{index + 2}")
-                          for index in indexes for column in range(len(frame.columns))]
             snapshots = read_cell_snapshots(book, references)
             layout = workbook_layout(format_source) if format_source and Path(format_source).is_file() else {}
             def excel_value(value):

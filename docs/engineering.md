@@ -29,7 +29,7 @@
   .venv/bin/python native/price-xlsx/build.py
   .venv/bin/python tooling/run_tests.py --native --report logs/tests.json
   ```
-  针对性验证加 `--suite <套件> --pattern 'test_*.py'`，套件见 `tooling/run_tests.py` 的 `SUITES`。每模块独立进程与临时数据目录（超时 180s，无用例视为失败，JSON 原子写入）。日报真实 PDF 回读：`TOOLBOX_REPORT_PDF_E2E=1 .venv/bin/python tooling/run_tests.py --native --suite toolbox --pattern test_market_report_manual.py`。
+  针对性验证加 `--suite <套件> --pattern 'test_*.py'`，套件见 `tooling/run_tests.py` 的 `SUITES`。每模块独立进程与临时数据目录（超时 180s，无用例视为失败，JSON 原子写入）。日报 PDF 回读：`TOOLBOX_REPORT_PDF_E2E=1 .venv/bin/python tooling/run_tests.py --native --suite toolbox --pattern test_market_report_manual.py`。
 - **工作区清理**：`.venv/bin/python tooling/clean_workspace.py`（默认干跑，确认加 `--apply`）按白名单保留最新 `--keep`（默认 2）份构建与 `dist/` 合法产物，并清 `target`/`payload/`；`--archive-logs` 将一次性报告与旧 `release-v*` 移入 `logs/release-archive/`；`--prune-logs` 按超龄（`--log-days`，默认 14 天）或超大（`--log-max-mb`，默认 100 MiB）清理 `logs/` 及归档子项，保留测试报告与最新 `--keep-release` 个发布目录。
 - **审查报告**在根 `logs/` 及其归档子目录按文件名识别，例如 `code-review.md`、`性能检查.md`、`测试验证.md`、`评估报告.md`。保留期从最后修改起算 168 小时。维护测试发现过期报告会失败。单独预览用 `.venv/bin/python tooling/clean_workspace.py --prune-reviews`，加 `--apply` 删除。常规清理也包含过期报告，`--archive-logs` 仅移动文件。发布说明、构建副本及业务数据不参与清理。
 - **安装包性能对比**：`tooling/benchmark_installer.py --before <旧.app> --after <新.app> --output <新目录> --repeats 7 --isolate-bytecode-cache`（串行交替 9 类离线场景，记录耗时、RSS 与物理内存峰值，不入发行 payload）。
@@ -50,11 +50,13 @@
 | `read_template` | 交易历史分组检查取 Sheet1 的 C:O，现货更新一次读取日前价格、实时价格两表。保留公式与空白样式，openpyxl 独立回读 |
 | `read_columns` | 选列保留行号。交易表尾取 Sheet1 的 C/D/J/K 核对 D / D-3 及字段顺序。每日汇报取基础信息 A2、快报及上网电量。检修取表名及 A1:H30 电价表头前日期 |
 | `read_cells` / `read_cells_many` | 电量汇总、市场日报复盘；批量只读值与数字格式（保留 1900/1904 日期、公式缓存、大整数文本） |
-| `read_frame` / `write_frame` | 广东电价预测总表；流式写出 `sheetData` XML，样式与压缩仍由 openpyxl 完成 |
+| `read_frame` / `write_frame` / `write_frame_numeric` | 广东预测总表按块传输数值列，保留 16 位有效数字，混合列沿用 JSON |
+| `snapshot_rows` | 预测、交易、现货和市场表写后按行筛选 XML，保留共享公式主行，由 openpyxl 回读值和格式 |
 | `wps_url_choices` / `wps_formula_caches` | WPS 写入工具；不截断含括号标题，流式检查选区缺失公式缓存 |
 | `market_manual` / 流式局部检查 | 南方日报 36 格补录、功率收益表 A/B/C/J–N 列流式检查（复杂合并自动回退完整表） |
 
-- `TOOLBOX_XLSX_BACKEND` 控制节点电价、交易、现货和每日汇报，`TOOLBOX_500KV_BACKEND` 控制断面和检修，`TOOLBOX_COMPUTE_BACKEND` 控制 PDF 图表，`TOOLBOX_FEATURE_BACKEND` 控制预测。默认 `auto` 在预测小批次、模板 XML 小于 96 KiB 或超过 32 MiB、后端缺失或不兼容时用 Python。`python` 用于对照，`rust` 严格报错。`--native` 开启四项严格模式。
+- `TOOLBOX_XLSX_BACKEND` 控制 Excel 读写，`TOOLBOX_500KV_BACKEND` 控制断面和检修，`TOOLBOX_COMPUTE_BACKEND` 控制 PDF 图表，`TOOLBOX_FEATURE_BACKEND` 控制预测。默认 `auto` 在预测小批次、模板或回读 XML 小于 96 KiB、模板超过 32 MiB、后端不可用时用 Python。`python` 用于对照，`rust` 严格报错。`--native` 开启四项严格模式。
 - `TOOLBOX_BENEFIT_INSPECT_BACKEND` / `TOOLBOX_BENEFIT_VERIFY_BACKEND`（auto/full/stream）、`TOOLBOX_FRAME_TRANSPORT`（file/pipe）、`TOOLBOX_FORECAST_MERGE`（incremental/full）、`TOOLBOX_EXCEL_SESSION`（auto/oneshot/session，4 项 / 16 MiB）均默认首项。
 - `cargo test --manifest-path native/price-xlsx/Cargo.toml --locked` 和 `TOOLBOX_XLSX_BACKEND=rust` 下的 `电力工具箱/tests/test_native_excel.py` 验证后端。
-- `.venv/bin/python native/price-xlsx/benchmark_kernels.py --repeats 5` 用合成数据交替核对，取含启动和传输的中位数。交易与现货各 720 天，现货含双表临时写入和回读。每日汇报测三表取数，检修测运行日，断面不含导出，图表从 RGB 起算。
+- `.venv/bin/python native/price-xlsx/benchmark_kernels.py --repeats 5` 交替核对合成数据。每日汇报测三表取数，检修测运行日，断面不含导出，图表从 RGB 起算。
+- 同目录 `benchmark_publication.py --baseline-dir <已构建的旧版源码目录>` 对比四项保存耗时及 XML。

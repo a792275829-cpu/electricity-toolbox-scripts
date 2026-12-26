@@ -32,9 +32,8 @@ from toolbox_shared.auth_loader import load_login_module, standalone_login
 from toolbox_shared.dates import parse_date_input, select_dated_record
 from toolbox_shared.credentials import apply_credentials
 from toolbox_shared.excel_columns import read_columns
-from toolbox_shared.excel_read import read_cell_snapshots
+from toolbox_shared.excel_read import load_snapshot_workbook, read_cell_snapshots
 from toolbox_shared.excel_template import load_template
-from toolbox_shared.native_excel import load_value_workbook
 from toolbox_shared.workbook_commit import (
     FileFingerprint, assert_workbook_unchanged, commit_workbooks, workbook_fingerprint,
 )
@@ -727,16 +726,16 @@ def _values_equal(actual: Any, expected: int | float) -> bool:
 
 
 def verify_workbook(path: Path, prepared: PreparedWorkbook) -> None:
-    workbook = load_value_workbook(path, data_only=True, read_only=True, native_in_auto=False)
+    columns = (3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15)
+    keys = [
+        (SHEET_NAME, f"{get_column_letter(column)}{row}")
+        for start in (prepared.group_rows or tuple(prepared.first_row + index * GROUP_HEIGHT for index in range(len(prepared.pairs))))
+        for row in range(start, start + len(CATEGORY_ORDER))
+        for column in columns
+    ]
+    keys.extend((SHEET_NAME, coordinate) for coordinate in prepared.appended_formulas)
+    workbook = load_snapshot_workbook(path, keys, data_only=True)
     try:
-        columns = (3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15)
-        keys = [
-            (SHEET_NAME, f"{get_column_letter(column)}{row}")
-            for start in (prepared.group_rows or tuple(prepared.first_row + index * GROUP_HEIGHT for index in range(len(prepared.pairs))))
-            for row in range(start, start + len(CATEGORY_ORDER))
-            for column in columns
-        ]
-        keys.extend((SHEET_NAME, coordinate) for coordinate in prepared.appended_formulas)
         snapshots = read_cell_snapshots(workbook, keys)
         for coordinate in prepared.appended_formulas:
             if snapshots[(SHEET_NAME, coordinate)][0] is not None:
@@ -778,10 +777,11 @@ def verify_workbook(path: Path, prepared: PreparedWorkbook) -> None:
     finally:
         workbook.close()
     if prepared.preserved_cells or prepared.appended_formulas:
-        raw = openpyxl.load_workbook(path, data_only=False, read_only=True)
+        coordinates = prepared.preserved_cells.keys() | prepared.appended_formulas.keys()
+        references = [(SHEET_NAME, coordinate) for coordinate in coordinates]
+        raw = load_snapshot_workbook(path, references)
         try:
-            coordinates = prepared.preserved_cells.keys() | prepared.appended_formulas.keys()
-            actual = read_cell_snapshots(raw, ((SHEET_NAME, coordinate) for coordinate in coordinates))
+            actual = read_cell_snapshots(raw, references)
             for coordinate, expected in prepared.preserved_cells.items():
                 if actual[(SHEET_NAME, coordinate)] != expected:
                     raise RuntimeError(f"已有单元格回读失败：{coordinate}")

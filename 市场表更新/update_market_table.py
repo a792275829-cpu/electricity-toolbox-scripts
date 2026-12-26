@@ -31,7 +31,7 @@ from toolbox_shared.task_progress import report_progress
 from toolbox_shared.task_cancellation import cancellation_checkpoint
 from toolbox_shared.dates import select_dated_record
 from toolbox_shared.auth_loader import load_login_module
-from toolbox_shared.excel_read import read_cell_snapshots
+from toolbox_shared.excel_read import load_snapshot_workbook, read_cell_snapshots
 from toolbox_shared.workbook_commit import assert_workbook_unchanged, workbook_commit_lock, workbook_fingerprint
 
 ONLINE_SCRIPTS_DIR = WORKSPACE / "上网电量抓取"
@@ -234,7 +234,7 @@ class WorkbookWriteSession:
                 temporary_path = Path(temporary_file.name)
             self.workbook.save(temporary_path)
             os.chmod(temporary_path, stat.S_IMODE(self.path.stat().st_mode))
-            saved = load_workbook_checked(temporary_path, read_only=True, data_only=False)
+            saved = load_snapshot_workbook(temporary_path, self.expected_cells)
             try:
                 actual_cells = read_cell_snapshots(saved, self.expected_cells)
                 for (sheet_name, coordinate), expected in self.expected_cells.items():

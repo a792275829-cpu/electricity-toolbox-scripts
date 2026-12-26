@@ -29,7 +29,7 @@ from toolbox_shared.task_cancellation import cancellation_checkpoint
 from toolbox_shared.auth_loader import load_login_module, standalone_login
 from toolbox_shared.dates import parse_date_input
 from toolbox_shared.credentials import apply_credentials
-from toolbox_shared.excel_read import read_cell_snapshots
+from toolbox_shared.excel_read import load_snapshot_workbook, read_cell_snapshots
 from toolbox_shared.excel_template import load_template
 from toolbox_shared.workbook_commit import (
     FileFingerprint, assert_workbook_unchanged, commit_workbooks, workbook_fingerprint,
@@ -809,15 +809,13 @@ def verify_workbook(
             message="Data Validation extension is not supported and will be removed",
             category=UserWarning,
         )
-        workbook = openpyxl.load_workbook(
-            path, data_only=False, read_only=True, keep_links=True
-        )
-    try:
         references = [
             (item.sheet_name, f"{_column_name(column)}{item.row}")
             for item in expectations for column in range(2, 26)
         ]
         references.extend((item.sheet_name, f"A{item.row}") for item in date_expectations)
+        workbook = load_snapshot_workbook(path, references)
+    try:
         snapshots = read_cell_snapshots(workbook, references)
         for item in date_expectations:
             value, number_format = snapshots[(item.sheet_name, f"A{item.row}")]

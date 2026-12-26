@@ -149,13 +149,50 @@ def apply_table_style(cell, style):
         setattr(cell, name, value)
 
 
+def _write_frame_rows(frame, folder, encode, operations):
+    """Keep mixed cells in the original JSON stream and bulk-transfer numeric columns."""
+    import json
+    from itertools import repeat
+    import numpy as np
+
+    numeric = []
+    if "write_frame_numeric" in operations and len(frame):
+        numeric = [i for i, dtype in enumerate(frame.dtypes)
+                   if isinstance(dtype, np.dtype) and dtype.kind in "iuf" and dtype.itemsize <= 8]
+    rows_path = folder / "rows.jsonl"
+    payload = dict(rows_path=str(rows_path))
+    with rows_path.open("w", encoding="utf-8") as rows_file:
+        header = [encode(column, i, True) for i, column in enumerate(frame.columns)]
+        rows_file.write(json.dumps(header, ensure_ascii=False) + "\n")
+        mixed = list(range(len(header)))
+        remaining = frame
+        if numeric:
+            # Register styles in the same order as the original row-wise encoder.
+            first = [encode(value, i) for i, value in enumerate(next(frame.itertuples(index=False, name=None)))]
+            styles = [None] * len(header)
+            for i in numeric:
+                styles[i] = first[i][2] if first[i] is not None else 0
+            mixed = [i for i, style in enumerate(styles) if style is None]
+            remaining = frame.iloc[:, mixed]
+            path = folder / "numbers.f64"
+            with path.open("wb") as stream:
+                for offset in range(0, len(frame), 4096):
+                    block = frame.iloc[offset:offset + 4096, numeric].to_numpy(dtype="<f8")
+                    np.ascontiguousarray(block).tofile(stream)
+            payload.update(numeric_styles=styles, numeric_path=str(path))
+        rows = remaining.itertuples(index=False, name=None) if mixed else repeat((), len(frame))
+        for row in rows:
+            cells = [encode(value, i) for i, value in zip(mixed, row, strict=True)]
+            rows_file.write(json.dumps(cells, ensure_ascii=False) + "\n")
+    return ("write_frame_numeric" if numeric else "write_frame"), payload
+
+
 def save_frame(frame, path, sheet_name, layout):
     """Write a fresh dataframe table through a bounded-memory native XML stream.
 
     Returns False for Python mode or optional-helper failure; the caller retains
     its original streaming writer and atomic replacement policy.
     """
-    import json
     import tempfile
     from datetime import date, datetime, time, timedelta
     from pathlib import Path
@@ -173,7 +210,8 @@ def save_frame(frame, path, sheet_name, layout):
         return False
     writers = []
     try:
-        if "write_frame" not in call(binary, "capabilities", "").get("operations", []):
+        operations = call(binary, "capabilities", "").get("operations", [])
+        if "write_frame" not in operations:
             raise ValueError("Rust 后端不支持流式表格写入")
         book = Workbook()
         sheet = book.active
@@ -214,11 +252,7 @@ def save_frame(frame, path, sheet_name, layout):
                 return ["e" if value in ERROR_CODES else "inlineStr", value, style_id]
             return ["b" if kind == "bool" else "n", safe_string(value), style_id]
         with tempfile.TemporaryDirectory(prefix="toolbox-table-") as directory:
-            rows_path = Path(directory) / "rows.jsonl"
-            with rows_path.open("w", encoding="utf-8") as rows_file:
-                rows_file.write(json.dumps([encode(column, i, True) for i, column in enumerate(frame.columns)], ensure_ascii=False) + "\n")
-                for row in frame.itertuples(index=False, name=None):
-                    rows_file.write(json.dumps([encode(value, i) for i, value in enumerate(row)], ensure_ascii=False) + "\n")
+            operation, payload = _write_frame_rows(frame, Path(directory), encode, operations)
             for i, column in enumerate(frame.columns, 1):
                 if str(column) in layout:
                     from openpyxl.utils import get_column_letter
@@ -234,7 +268,7 @@ def save_frame(frame, path, sheet_name, layout):
             xml = Path(writer.out).read_text()
             xml = xml.replace('<dimension ref="A1:A1"/>', "", 1)
             Path(writer.out).write_text(xml)
-            response = call(binary, "write_frame", "", payload=dict(path=writer.out, rows_path=str(rows_path)))
+            response = call(binary, operation, "", payload=dict(path=writer.out, **payload))
             if response.get("written") is not True or response.get("rows") != len(frame) + 1:
                 raise ValueError("Rust 流式写入行数不匹配")
             class TableWriter(ExcelWriter):
