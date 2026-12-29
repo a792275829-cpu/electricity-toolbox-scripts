@@ -46,10 +46,10 @@
 | `node_prices` | 电量汇总。按 96 时刻排序，仅传海风、升压站和全省行；校验与精确求和由 Python 执行 |
 | `forecast_increment` / `forecast_days` / `forecast_calendar` | 负荷按版本、电价取末条；96 时刻查漏与训练拆分；节假日沿用共享日历 |
 | `forecast_history` | 广东电价预测。1/2/3/7/14 日滞后与 3/7/14 滚动均值/中位数/标准差（大表走二进制文件传输） |
-| `chart_scan` / `chart_bars` / `unmix` | 运行日报 PDF 识别颜色、网格和轴标签并测柱体覆盖；Python 拟合坐标、校准容量 |
+| `chart_scan` / `chart_bars` / `chart_score` / `unmix` | 运行日报 PDF 候选图评分、颜色/网格识别与柱高测量（大图走原始 RGB 文件传输）；Python 拟合校准 |
 | `read_template` | 交易历史 Sheet1 C:O、现货日前/实时双表；保公式与空白样式，openpyxl 回读 |
 | `read_columns` | 选列保行号：交易表尾 C/D/J/K、每日汇报基础信息/快报/上网电量、检修 A1:H30 |
-| `read_cells` / `read_cells_many` | 电量汇总、市场日报、每日汇报定向读表；批量读值与格式（保日期、公式缓存、大整数） |
+| `read_cells` / `read_cells_many` | 电量汇总、市场日报、每日汇报单遍流式读表与多文件并行读（紧凑样式网格，保日期/缓存/大整数） |
 | `read_frame` / `read_frame_binary` / `write_frame` / `write_frame_numeric` | 预测总表；单遍零分配二进制读与批量行缓冲快速流式 ZIP 写，保 16 位有效数字 |
 | `write_report` | 偏差与 500kV 报表流式写入压缩，回读后原子替换（自动 `<2048` 格用 Python） |
 | `snapshot_rows` | 预测/交易/现货/市场/收益表单遍字节扫描切片 XML，保共享公式主行，openpyxl 回读 |
@@ -63,4 +63,4 @@
 - `TOOLBOX_XLSX_BACKEND`（Excel）、`TOOLBOX_500KV_BACKEND`（断面/检修）、`TOOLBOX_COMPUTE_BACKEND`（图表）、`TOOLBOX_FEATURE_BACKEND`（预测）默认 `auto`（小批次、`<96 KiB`、`>32 MiB` 模板或后端缺失用 Python）；`python` 对照，`rust` 报错，`--native` 全开严格模式。
 - `TOOLBOX_BENEFIT_INSPECT_BACKEND` / `TOOLBOX_BENEFIT_VERIFY_BACKEND`（auto/full/stream）、`TOOLBOX_FRAME_TRANSPORT`（file/pipe）、`TOOLBOX_FORECAST_MERGE`（incremental/full）、`TOOLBOX_EXCEL_SESSION`（auto/oneshot/session，4 项 / 16 MiB）均默认首项。
 - 验证：`cargo test --manifest-path native/price-xlsx/Cargo.toml --locked` 与 `TOOLBOX_XLSX_BACKEND=rust` 下 `test_native_excel.py`。
-- 基准：`benchmark_kernels.py --repeats 5`、`benchmark_publication.py`、`benchmark_hotspots_round2.py`、`benchmark_hotspots_round3.py`、`benchmark_hotspots_round4.py`（加 `--baseline-dir <旧源码>`、`--real` 测本机样本）。
+- 基准：`benchmark_kernels.py --repeats 5`、`benchmark_publication.py`、`benchmark_hotspots_round2..5.py`（加 `--baseline-dir <旧源码>`、`--real` 测本机样本）。

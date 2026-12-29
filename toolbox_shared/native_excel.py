@@ -216,6 +216,11 @@ class ValueSheet:
         self._duration_formats = book.duration_formats
         self._epoch = book.epoch
         self._styles = data["styles"]
+        self._style_grid = data.get("style_grid")
+        self._style_row_offset = data.get("style_row_offset", 0)
+        self._style_col_offset = data.get("style_col_offset", 0)
+        self._raw_numbers = data["raw_numbers"]
+        self._types = data["types"]
         self._read_only = read_only
         self._merges = [range_boundaries(ref) for ref in data["merges"]] if not read_only else []
         self.max_row = data["max_row"]
@@ -223,8 +228,17 @@ class ValueSheet:
         if not read_only:
             self.max_row = max([data["actual_max_row"], *[r[3] for r in self._merges]], default=1)
             self.max_column = max([data["actual_max_column"], *[r[2] for r in self._merges]], default=1)
-        if any(index >= len(book.formats) for index in self._styles.values()):
+        if self._style_grid is not None:
+            if data.get("max_style", 0) >= len(book.formats):
+                raise ValueError("无效的 Excel 样式索引")
+        elif any(index >= len(book.formats) for index in self._styles.values()):
             raise ValueError("无效的 Excel 样式索引")
+        self._special_rows: set[int] | None = None
+        if self._style_grid is not None and book._potential_dates_cover_all:
+            special = set(data.get("special_rows", ()))
+            for _, top, _, bottom in self._merges:
+                special.update(range(top, bottom + 1))
+            self._special_rows = special
 
     def reset_dimensions(self):
         self.max_row = self._data["actual_max_row"]
@@ -234,16 +248,28 @@ class ValueSheet:
         if row < 1 or column < 1:
             raise ValueError("Row or column values must be at least 1")
         coordinate = f"{get_column_letter(column)}{row}"
-        style = self._styles.get(coordinate, 0)
-        fmt = self._formats[style]
-        if self._read_only and coordinate not in self._styles:
-            fmt = None
+        if self._style_grid is not None:
+            sr = row - 1 - self._style_row_offset
+            sc = column - 1 - self._style_col_offset
+            sg = self._style_grid
+            raw_style = sg[sr][sc] if 0 <= sr < len(sg) and 0 <= sc < len(sg[sr]) else -1
+            if raw_style < 0:
+                style = 0
+                fmt = None if self._read_only else self._formats[0]
+            else:
+                style = raw_style
+                fmt = self._formats[style]
+        else:
+            style = self._styles.get(coordinate, 0)
+            fmt = self._formats[style]
+            if self._read_only and coordinate not in self._styles:
+                fmt = None
         rr, cc = row - 1 - self._data["row_offset"], column - 1 - self._data["col_offset"]
         rows = self._data["rows"]
         value = rows[rr][cc] if 0 <= rr < len(rows) and 0 <= cc < len(rows[rr]) else None
-        if coordinate in self._data["raw_numbers"]:
-            value = _cast_number(self._data["raw_numbers"][coordinate])
-        kind = self._data["types"].get(coordinate, "n")
+        if self._raw_numbers and coordinate in self._raw_numbers:
+            value = _cast_number(self._raw_numbers[coordinate])
+        kind = self._types.get(coordinate, "n") if self._types else "n"
         if isinstance(value, dict):
             if "error" in value:
                 value, kind = value["error"], "e"
@@ -260,10 +286,11 @@ class ValueSheet:
             kind = "b"
         elif isinstance(value, str) and kind != "e":
             kind = "s"
-        for left, top, right, bottom in self._merges:
-            if left <= column <= right and top <= row <= bottom and (row, column) != (top, left):
-                value, fmt, kind = None, "General", "n"
-                break
+        if self._merges:
+            for left, top, right, bottom in self._merges:
+                if left <= column <= right and top <= row <= bottom and (row, column) != (top, left):
+                    value, fmt, kind = None, "General", "n"
+                    break
         return ValueCell(value, fmt, coordinate, kind)
 
     def __getitem__(self, coordinate):
@@ -273,6 +300,81 @@ class ValueSheet:
     def iter_rows(self, min_row=1, max_row=None, min_col=1, max_col=None, values_only=False):
         max_row = self.max_row if max_row is None else max_row
         max_col = self.max_column if max_col is None else max_col
+        if values_only and self._special_rows is not None:
+            if min_row > max_row or min_col > max_col:
+                return
+            if min_row < 1 or min_col < 1:
+                raise ValueError("Row or column values must be at least 1")
+            rows = self._data["rows"]
+            row_offset = self._data["row_offset"]
+            col_offset = self._data["col_offset"]
+            nrows = len(rows)
+            ncols = max_col - min_col + 1
+            empty_row = (None,) * ncols
+            c0 = min_col - 1 - col_offset
+            c1 = max_col - col_offset
+            special = self._special_rows
+            no_merges_no_raw = not self._merges and not self._raw_numbers
+            sg = self._style_grid
+            s_row_off = self._style_row_offset
+            s_col_off = self._style_col_offset
+            date_formats = self._date_formats
+            duration_formats = self._duration_formats
+            epoch = self._epoch
+            for row in range(min_row, max_row + 1):
+                if row in special:
+                    if no_merges_no_raw:
+                        rr = row - 1 - row_offset
+                        src = rows[rr] if 0 <= rr < nrows else None
+                        slen = len(src) if src is not None else 0
+                        sr = row - 1 - s_row_off
+                        srow = sg[sr] if sg is not None and 0 <= sr < len(sg) else None
+                        srow_len = len(srow) if srow is not None else 0
+                        out = []
+                        for col in range(min_col, max_col + 1):
+                            cc = col - 1 - col_offset
+                            val = src[cc] if src is not None and 0 <= cc < slen else None
+                            if val is None:
+                                out.append(None)
+                                continue
+                            vtype = type(val)
+                            if vtype is dict:
+                                if "error" in val:
+                                    out.append(val["error"])
+                                    continue
+                                if "iso_date" in val:
+                                    out.append(from_ISO8601(val["iso_date"]))
+                                    continue
+                                if "excel_date" in val:
+                                    val = val["excel_date"]
+                                    vtype = type(val)
+                                else:
+                                    raise ValueError("不支持的 Rust Excel 单元格类型")
+                            if vtype is int or vtype is float:
+                                sc = col - 1 - s_col_off
+                                st = srow[sc] if srow is not None and 0 <= sc < srow_len else -1
+                                if st >= 0 and date_formats[st]:
+                                    val = from_excel(val, epoch=epoch, timedelta=duration_formats[st])
+                            out.append(val)
+                        yield tuple(out)
+                    else:
+                        yield tuple(self.cell(row, col).value for col in range(min_col, max_col + 1))
+                    continue
+                rr = row - 1 - row_offset
+                if 0 <= rr < nrows:
+                    src = rows[rr]
+                    slen = len(src)
+                    if c0 >= 0 and c1 <= slen:
+                        yield tuple(src[c0:c1])
+                    elif c1 <= 0 or c0 >= slen:
+                        yield empty_row
+                    else:
+                        left_pad = (None,) * (-c0) if c0 < 0 else ()
+                        right_pad = (None,) * (c1 - slen) if c1 > slen else ()
+                        yield left_pad + tuple(src[max(0, c0):min(slen, c1)]) + right_pad
+                else:
+                    yield empty_row
+            return
         for row in range(min_row, max_row + 1):
             cells = tuple(self.cell(row, col) for col in range(min_col, max_col + 1))
             yield tuple(cell.value for cell in cells) if values_only else cells
@@ -293,6 +395,12 @@ class ValueWorkbook:
             raise ValueError("缺失的 Excel 数字格式")
         self.date_formats = [is_date_format(fmt) for fmt in self.formats]
         self.duration_formats = [is_timedelta_format(fmt) for fmt in self.formats]
+        pot = response.get("potential_dates")
+        self._potential_dates_cover_all = (
+            isinstance(pot, list)
+            and len(pot) == len(self.date_formats)
+            and all(pot[i] for i, is_d in enumerate(self.date_formats) if is_d)
+        )
         self.worksheets = [ValueSheet(data, self, read_only) for data in response["sheets"]]
 
     @property

@@ -310,7 +310,9 @@ def forecast_history(mode, dates, slots, prices, lag_days):
     return optional_kernel(mode, "电价历史特征计算", run)
 
 
-def _chart_kernel(operation, pixels, decode, **params):
+def _chart_kernel(operation, pixels, decode, *, write_masks_path=False, **params):
+    import tempfile
+    from pathlib import Path
     import numpy as np
     mode = compute_mode()
     if _session.get() is False or mode == "python":
@@ -319,8 +321,19 @@ def _chart_kernel(operation, pixels, decode, **params):
     def run(binary):
         if pixels.dtype != np.uint8 or pixels.ndim != 3 or pixels.shape[2] != 3:
             raise ValueError("图表必须是 RGB 图像")
-        payload = dict(width=pixels.shape[1], height=pixels.shape[0],
-                       pixels=base64.b64encode(pixels.tobytes()).decode("ascii"), **params)
+        contiguous = np.ascontiguousarray(pixels)
+        if contiguous.nbytes >= 65536:
+            with tempfile.TemporaryDirectory(prefix="toolbox-chart-") as tmp_dir:
+                root = Path(tmp_dir)
+                rgb_path = root / "rgb.bin"
+                contiguous.tofile(rgb_path)
+                payload = dict(width=contiguous.shape[1], height=contiguous.shape[0],
+                               pixels_path=str(rgb_path), **params)
+                if write_masks_path:
+                    payload["masks_path"] = str(root / "masks.bin")
+                return decode(_request(binary, operation, payload))
+        payload = dict(width=contiguous.shape[1], height=contiguous.shape[0],
+                       pixels=base64.b64encode(contiguous.tobytes()).decode("ascii"), **params)
         return decode(_request(binary, operation, payload))
 
     return optional_kernel(mode, "报价图识别", run)
@@ -330,12 +343,31 @@ def chart_scan(pixels):
     import numpy as np
 
     def decode(response):
-        flags = np.frombuffer(base64.b64decode(response["masks"], validate=True), np.uint8).reshape(pixels.shape[:2])
-        blue, red, green, gray, grid, dark = ((flags & bit) != 0 for bit in (1, 2, 4, 8, 16, 32))
+        if "masks_path" in response:
+            flags = np.fromfile(response["masks_path"], dtype=np.uint8).reshape(pixels.shape[:2])
+        else:
+            flags = np.frombuffer(base64.b64decode(response["masks"], validate=True), np.uint8).reshape(pixels.shape[:2])
+        blue, red, green, gray, dark = ((flags & bit) != 0 for bit in (1, 2, 4, 8, 32))
+        if "grid_counts" in response:
+            grid_counts = np.asarray(response["grid_counts"], dtype=np.int64)
+        else:
+            grid_counts = ((flags & 16) != 0).sum(axis=1)
         return dict(blue=blue, red=red, green=green, green_raw=green, gray_raw=gray,
-                    presence=blue | red | green, dark=dark), grid.sum(axis=1)
+                    presence=blue | red | green, dark=dark), grid_counts
 
-    return _chart_kernel("chart_scan", pixels, decode)
+    return _chart_kernel("chart_scan", pixels, decode, write_masks_path=True)
+
+
+def chart_score(pixels):
+    import math
+
+    def decode(response):
+        value = float(response["score"])
+        if not math.isfinite(value):
+            raise ValueError("无效的报价图评分")
+        return value
+
+    return _chart_kernel("chart_score", pixels, decode)
 
 
 def chart_bars(pixels, **geometry):

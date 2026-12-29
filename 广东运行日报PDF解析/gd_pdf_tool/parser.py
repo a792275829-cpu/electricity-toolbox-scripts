@@ -19,7 +19,7 @@ from functools import wraps
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from toolbox_shared.native_compute import chart_bars, chart_scan, unmix as native_unmix, with_native_session
+from toolbox_shared.native_compute import chart_bars, chart_scan, chart_score, unmix as native_unmix, with_native_session
 
 _pdf_inputs = ContextVar("pdf_inputs", default=None)
 
@@ -122,6 +122,7 @@ def price_intervals(category_count: int) -> list[str]:
 
 
 @_reuse_pdf
+@with_native_session
 def analyze_pdf(pdf_path: str | Path) -> PdfAnalysis:
     path = Path(pdf_path).expanduser().resolve()
     if not path.is_file():
@@ -147,6 +148,7 @@ def analyze_pdf(pdf_path: str | Path) -> PdfAnalysis:
     )
 
 
+@with_native_session
 def parse_pdf(
     pdf_path: str | Path,
     baseline_capacity: float | None = None,
@@ -1260,6 +1262,9 @@ def _score_quote_chart_candidate(image: Image.Image) -> float:
     height, width, _ = array.shape
     if width < 400 or height < 180:
         return 0.0
+    native_score = chart_score(array)
+    if native_score is not None:
+        return native_score
     try:
         masks, top_y, baseline_y, _ = _chart_inputs(array)
     except ParseError:

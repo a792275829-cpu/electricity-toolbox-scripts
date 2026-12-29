@@ -19,13 +19,21 @@ impl Image {
     fn decode(p: &Value) -> Result<Self, Error> {
         let width = p["width"].as_u64().ok_or("missing width")? as usize;
         let height = p["height"].as_u64().ok_or("missing height")? as usize;
-        let rgb = STANDARD.decode(p["pixels"].as_str().ok_or("missing pixels")?)?;
+        let rgb = if let Some(path) = p["pixels_path"].as_str() {
+            std::fs::read(path)?
+        } else {
+            STANDARD.decode(p["pixels"].as_str().ok_or("missing pixels")?)?
+        };
         if rgb.is_empty()
             || width.checked_mul(height).and_then(|n| n.checked_mul(3)) != Some(rgb.len())
         {
             return Err("invalid chart dimensions".into());
         }
         Ok(Self { width, rgb })
+    }
+
+    fn height(&self) -> usize {
+        self.rgb.len() / (self.width * 3)
     }
 
     fn rows(&self) -> impl Iterator<Item = &[u8]> {
@@ -55,14 +63,257 @@ fn flags(rgb: &[u8; 3]) -> u8 {
 
 pub fn scan(p: &Value) -> Result<Value, Error> {
     let image = Image::decode(p)?;
-    let masks = image
-        .rgb
-        .as_chunks::<3>()
-        .0
+    let height = image.height();
+    let mut masks = Vec::with_capacity(image.width * height);
+    let mut grid_counts = Vec::with_capacity(height);
+    for row in image.rows() {
+        let mut grid_row = 0_u32;
+        for px in row.as_chunks::<3>().0 {
+            let f = flags(px);
+            masks.push(f);
+            if f & 16 != 0 {
+                grid_row += 1;
+            }
+        }
+        grid_counts.push(grid_row);
+    }
+    if let Some(masks_path) = p["masks_path"].as_str() {
+        std::fs::write(masks_path, &masks)?;
+        return Ok(json!({
+            "protocol": 1,
+            "masks_path": masks_path,
+            "grid_counts": grid_counts,
+        }));
+    }
+    Ok(json!({
+        "protocol": 1,
+        "masks": STANDARD.encode(&masks),
+        "grid_counts": grid_counts,
+    }))
+}
+
+fn cluster_indices(indices: &[usize]) -> Vec<(usize, usize)> {
+    if indices.is_empty() {
+        return Vec::new();
+    }
+    let mut clusters = Vec::new();
+    let mut start = indices[0];
+    let mut previous = indices[0];
+    for &current in &indices[1..] {
+        if current <= previous + 1 {
+            previous = current;
+            continue;
+        }
+        clusters.push((start, previous));
+        start = current;
+        previous = current;
+    }
+    clusters.push((start, previous));
+    clusters
+}
+
+fn median_f64(values: &[f64]) -> f64 {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(|a, b| a.total_cmp(b));
+    let n = sorted.len();
+    if n % 2 == 1 {
+        sorted[n / 2]
+    } else {
+        (sorted[n / 2 - 1] + sorted[n / 2]) * 0.5
+    }
+}
+
+fn select_regular_grid_rows(rows: &[usize]) -> Option<Vec<usize>> {
+    if rows.len() < 10 {
+        return None;
+    }
+    let mut best_eleven: Option<(Vec<usize>, f64, f64)> = None;
+    let mut best_ten: Option<(Vec<usize>, f64, f64)> = None;
+    for window_size in [11_usize, 10_usize] {
+        if rows.len() < window_size {
+            continue;
+        }
+        let mut best: Option<(Vec<usize>, f64, f64)> = None;
+        for start in 0..=rows.len() - window_size {
+            let window = &rows[start..start + window_size];
+            let mut gaps = Vec::with_capacity(window_size - 1);
+            let mut valid = true;
+            for pair in window.windows(2) {
+                let g = (pair[1] as f64) - (pair[0] as f64);
+                if !(40.0..=160.0).contains(&g) {
+                    valid = false;
+                    break;
+                }
+                gaps.push(g);
+            }
+            if !valid {
+                continue;
+            }
+            let median_gap = median_f64(&gaps);
+            let max_deviation = gaps
+                .iter()
+                .map(|&g| (g - median_gap).abs())
+                .fold(0.0_f64, f64::max);
+            if max_deviation > (4.0_f64).max(median_gap * 0.08) {
+                continue;
+            }
+            let mean = gaps.iter().sum::<f64>() / gaps.len() as f64;
+            let var = gaps.iter().map(|&g| (g - mean) * (g - mean)).sum::<f64>() / gaps.len() as f64;
+            let score = var.sqrt() + max_deviation * 0.25;
+            if best.as_ref().is_none_or(|b| score < b.1) {
+                best = Some((window.to_vec(), score, max_deviation));
+            }
+        }
+        if window_size == 11 {
+            best_eleven = best;
+        } else {
+            best_ten = best;
+        }
+    }
+    if let Some((window, _, max_dev)) = best_eleven {
+        if max_dev <= 4.0 {
+            return Some(window);
+        }
+    }
+    best_ten.map(|(window, _, _)| window)
+}
+
+pub fn score(p: &Value) -> Result<Value, Error> {
+    let image = Image::decode(p)?;
+    let width = image.width;
+    let height = image.height();
+    if width < 400 || height < 180 {
+        return Ok(json!({"protocol": 1, "score": 0.0}));
+    }
+    // Pass 1: count horizontal grid-line pixels only in valid candidate y band.
+    let y_min = 21_usize;
+    let y_max = height.saturating_sub(50);
+    let threshold = (width as f64) * 0.45;
+    let mut candidate_ys = Vec::new();
+    let row_stride = width * 3;
+    for y in y_min..y_max {
+        let row = &image.rgb[y * row_stride..(y + 1) * row_stride];
+        let mut grid_count = 0_usize;
+        for px in row.as_chunks::<3>().0 {
+            let (r, g, b) = (px[0] as i32, px[1] as i32, px[2] as i32);
+            let hi = r.max(g).max(b);
+            let lo = r.min(g).min(b);
+            if hi - lo < 18 && lo > 145 && hi < 245 {
+                grid_count += 1;
+            }
+        }
+        if (grid_count as f64) > threshold {
+            candidate_ys.push(y);
+        }
+    }
+    let rows: Vec<usize> = cluster_indices(&candidate_ys)
+        .into_iter()
+        .map(|(s, e)| (s + e) / 2)
+        .filter(|&mid| mid > 30)
+        .collect();
+    if rows.len() < 5 {
+        return Ok(json!({"protocol": 1, "score": 0.0}));
+    }
+    let (top_y, baseline_y) = if let Some(regular) = select_regular_grid_rows(&rows) {
+        (regular[0], *regular.last().unwrap())
+    } else {
+        let top_y = rows[0];
+        let limit = (rows.len() - 1).min(10);
+        let gaps: Vec<f64> = (0..limit)
+            .map(|i| (rows[i + 1] as f64) - (rows[i] as f64))
+            .collect();
+        let regular_gaps: Vec<f64> = gaps
+            .iter()
+            .copied()
+            .filter(|&g| (30.0..=160.0).contains(&g))
+            .collect();
+        let spacing = if !regular_gaps.is_empty() {
+            median_f64(&regular_gaps)
+        } else {
+            median_f64(&gaps[..gaps.len().min(5)])
+        };
+        let raw_base = ((top_y as f64) + 9.0 * spacing).round_ties_even() as isize;
+        let baseline_y = raw_base
+            .max((top_y as isize) + 10)
+            .min((height as isize) - 1) as usize;
+        (top_y, baseline_y)
+    };
+
+    // Pass 2: scan only the plot y-band for palette selection & column presence counts.
+    let y0 = top_y.saturating_sub(5);
+    let y1 = (baseline_y + 5).min(height);
+    let mut green_count = 0_usize;
+    let mut gray_count = 0_usize;
+    let mut col_nogray = vec![0_u32; width];
+    let mut col_gray = vec![0_u32; width];
+    for y in y0..y1 {
+        let row = &image.rgb[y * row_stride..(y + 1) * row_stride];
+        for (x, px) in row.as_chunks::<3>().0.iter().enumerate() {
+            let f = flags(px);
+            if f & 4 != 0 {
+                green_count += 1;
+            }
+            if f & 8 != 0 {
+                gray_count += 1;
+            }
+            if f & 7 != 0 {
+                col_nogray[x] += 1;
+                col_gray[x] += 1;
+            } else if f & 8 != 0 {
+                col_gray[x] += 1;
+            }
+        }
+    }
+    let use_gray = green_count < 300 && gray_count > 300;
+    let col_counts = if use_gray { &col_gray } else { &col_nogray };
+    let active_cols: Vec<usize> = col_counts
         .iter()
-        .map(flags)
-        .collect::<Vec<_>>();
-    Ok(json!({"protocol":1, "masks":STANDARD.encode(masks)}))
+        .enumerate()
+        .filter_map(|(x, &c)| (c > 2).then_some(x))
+        .collect();
+    let clusters: Vec<(usize, usize)> = cluster_indices(&active_cols)
+        .into_iter()
+        .filter(|&(s, e)| e - s >= 2)
+        .collect();
+    if clusters.is_empty() {
+        return Ok(json!({"protocol": 1, "score": 0.0}));
+    }
+    let centers: Vec<f64> = clusters
+        .iter()
+        .map(|&(s, e)| ((s + e) as f64) * 0.5)
+        .collect();
+    let regular_count = centers
+        .windows(2)
+        .filter(|w| {
+            let gap = w[1] - w[0];
+            (15.0..=100.0).contains(&gap)
+        })
+        .count();
+
+    // Pass 3: count active rows in the narrow slice around the first bar cluster.
+    let x0 = clusters[0].0.saturating_sub(3);
+    let x1 = (clusters[0].1 + 4).min(width);
+    let presence_bits = if use_gray { 15_u8 } else { 7_u8 };
+    let mut first_height = 0_usize;
+    for y in y0..y1 {
+        let row = &image.rgb[y * row_stride + x0 * 3..y * row_stride + x1 * 3];
+        let mut count = 0_usize;
+        for px in row.as_chunks::<3>().0 {
+            if flags(px) & presence_bits != 0 {
+                count += 1;
+                if count > 2 {
+                    first_height += 1;
+                    break;
+                }
+            }
+        }
+    }
+
+    let mut result = (regular_count * 2) as f64 + (first_height as f64 / 30.0).min(20.0);
+    if (width as f64) / (height.max(1) as f64) < 1.6 {
+        result -= 8.0;
+    }
+    Ok(json!({"protocol": 1, "score": result}))
 }
 
 // For RGB samples the exact median only needs 256 bins per channel.
@@ -336,5 +587,66 @@ mod tests {
             "geometry":{"left":0,"right":2,"spacing":10,"first":1,"radius":1,
             "count":1,"max_gap":3,"gray":false}}))
         .is_err());
+    }
+
+    #[test]
+    fn file_backed_scan_and_score_match_inline() {
+        let width = 500_usize;
+        let height = 600_usize;
+        let mut rgb = vec![255_u8; width * height * 3];
+        // Draw 10 regular horizontal grid lines at y = 60, 105, ..., 465.
+        for i in 0..10 {
+            let y = 60 + i * 45;
+            for x in 40..460 {
+                let idx = (y * width + x) * 3;
+                rgb[idx] = 200;
+                rgb[idx + 1] = 200;
+                rgb[idx + 2] = 200;
+            }
+        }
+        // Draw 5 blue bars spaced by 40px.
+        for b in 0..5 {
+            let x_start = 80 + b * 40;
+            for y in 200..465 {
+                for x in x_start..x_start + 12 {
+                    let idx = (y * width + x) * 3;
+                    rgb[idx] = 20;
+                    rgb[idx + 1] = 60;
+                    rgb[idx + 2] = 210;
+                }
+            }
+        }
+        let tmp = std::env::temp_dir().join(format!("chart_test_{}.bin", std::process::id()));
+        let masks_tmp = std::env::temp_dir().join(format!("chart_masks_{}.bin", std::process::id()));
+        std::fs::write(&tmp, &rgb).unwrap();
+        let file_scan = scan(&json!({
+            "width": width,
+            "height": height,
+            "pixels_path": tmp.to_str().unwrap(),
+            "masks_path": masks_tmp.to_str().unwrap(),
+        }))
+        .unwrap();
+        let inline_scan = scan(&json!({
+            "width": width,
+            "height": height,
+            "pixels": STANDARD.encode(&rgb),
+        }))
+        .unwrap();
+        assert_eq!(file_scan["grid_counts"], inline_scan["grid_counts"]);
+        assert_eq!(
+            std::fs::read(&masks_tmp).unwrap(),
+            STANDARD.decode(inline_scan["masks"].as_str().unwrap()).unwrap()
+        );
+        let scored = score(&json!({
+            "width": width,
+            "height": height,
+            "pixels_path": tmp.to_str().unwrap(),
+        }))
+        .unwrap();
+        let val = scored["score"].as_f64().unwrap();
+        // 4 regular gaps * 2 = 8, first_height = 265 -> 265/30 = 8.8333, width/height < 1.6 -> -8.0
+        assert!((val - (8.0 + 265.0 / 30.0 - 8.0)).abs() < 1e-9, "got {val}");
+        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(&masks_tmp);
     }
 }

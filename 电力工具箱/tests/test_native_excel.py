@@ -445,3 +445,134 @@ class NativeReadParityTests(unittest.TestCase):
             assert_frame_equal(feats["python"][0], feats["rust"][0], check_exact=True)
             assert_series_equal(feats["python"][1], feats["rust"][1], check_exact=True)
             assert_frame_equal(feats["python"][2], feats["rust"][2], check_exact=True)
+
+    def test_chart_score_and_file_backed_rgb_transport_parity(self):
+        import sys
+        import numpy as np
+        from PIL import Image
+
+        root_dir = Path(__file__).resolve().parents[2]
+        sys.path.insert(0, str(root_dir / "广东运行日报PDF解析"))
+        from gd_pdf_tool import parser
+        from toolbox_shared import native_compute as compute
+
+        def make_chart(width: int, height: int, *, gray_renewable: bool = False, grid_lines: int = 10) -> np.ndarray:
+            arr = np.full((height, width, 3), 255, dtype=np.uint8)
+            for i in range(grid_lines):
+                y = 60 + i * 50
+                if y < height - 55:
+                    arr[y, 60 : width - 60] = (200, 200, 200)
+            baseline = 60 + (grid_lines - 1) * 50
+            for b in range(8):
+                x0 = 90 + b * 45
+                if x0 + 14 >= width:
+                    break
+                top = max(65, baseline - 220 + b * 15)
+                mid = min(baseline, top + 90)
+                arr[top:mid, x0 : x0 + 14] = (25, 65, 215)  # blue
+                arr[mid:baseline, x0 : x0 + 14] = (210, 45, 50)  # red
+                if gray_renewable and b < 3:
+                    arr[max(62, top - 40) : top, x0 : x0 + 14] = (140, 140, 140)
+                elif not gray_renewable and b < 3:
+                    arr[max(62, top - 40) : top, x0 : x0 + 14] = (45, 175, 65)
+            return arr
+
+        cases = [
+            ("regular_green_wide", make_chart(900, 620, gray_renewable=False, grid_lines=10)),
+            ("regular_gray_narrow", make_chart(600, 620, gray_renewable=True, grid_lines=11)),
+            ("fallback_grid", make_chart(800, 500, gray_renewable=False, grid_lines=6)),
+            ("blank_non_chart", np.full((500, 800, 3), 250, dtype=np.uint8)),
+        ]
+        for label, arr in cases:
+            with self.subTest(case=label):
+                img = Image.fromarray(arr, mode="RGB")
+                with patch.dict(os.environ, TOOLBOX_COMPUTE_BACKEND="python"):
+                    py_score = parser._score_quote_chart_candidate(img)
+                with patch.dict(os.environ, TOOLBOX_COMPUTE_BACKEND="rust"), compute.native_session():
+                    rs_score = parser._score_quote_chart_candidate(img)
+                self.assertAlmostEqual(py_score, rs_score, places=12)
+
+        # Verify file-backed chart_scan (>= 64 KiB) matches numpy exactly
+        big = cases[0][1]
+        self.assertGreaterEqual(big.nbytes, 65536)
+        with patch.dict(os.environ, TOOLBOX_COMPUTE_BACKEND="rust"), compute.native_session():
+            native_masks, native_grid = compute.chart_scan(big)
+        py_masks = parser._make_color_masks(big)
+        for key, expected in py_masks.items():
+            np.testing.assert_array_equal(native_masks[key], expected)
+        hi, lo = big.max(axis=2), big.min(axis=2)
+        np.testing.assert_array_equal(native_grid, ((hi - lo < 18) & (lo > 145) & (hi < 245)).sum(axis=1))
+
+    def test_single_pass_cells_and_parallel_prefetch_parity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = []
+            for idx in range(4):
+                p = root / f"book_{idx}.xlsx"
+                wb = Workbook()
+                wb.save(p)
+                wb.close()
+                with zipfile.ZipFile(p) as src:
+                    parts = {n: src.read(n) for n in src.namelist()}
+                parts["xl/sharedStrings.xml"] = (
+                    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                    '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="3" uniqueCount="3">'
+                    f'<si><t>标题_{idx}&amp;&lt;ok&gt;</t></si>'
+                    '<si><r><t>rich </t></r><r><t>text</t></r><rPh sb="0" eb="1"><t>RUBY</t></rPh></si>'
+                    '<si><t>a_x005F_b</t></si>'
+                    '</sst>'
+                ).encode()
+                parts["xl/_rels/workbook.xml.rels"] = parts["xl/_rels/workbook.xml.rels"].replace(
+                    b"</Relationships>",
+                    b'<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
+                )
+                parts["[Content_Types].xml"] = parts["[Content_Types].xml"].replace(
+                    b"</Types>",
+                    b'<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>',
+                )
+                parts["xl/worksheets/sheet1.xml"] = (
+                    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                    '<dimension ref="A1:H2"/>'
+                    '<sheetData>'
+                    '<row r="1">'
+                    '<c r="A1" t="s"><v>0</v></c>'
+                    '<c r="B1" t="s"><v>1</v></c>'
+                    '<c r="C1" t="s"><v>2</v></c>'
+                    '<c r="D1" t="inlineStr"><is><r><t>hi </t></r><r><t>there</t></r><rPh sb="0" eb="1"><t>PH</t></rPh></is></c>'
+                    '<c r="E1" t="str"><f>"x"</f><v></v></c>'
+                    '<c r="F1" t="b"><v>1</v></c>'
+                    '<c r="G1" t="b"/>'
+                    '<c r="H1" t="e"><v>#N/A</v></c>'
+                    '</row>'
+                    '<row r="2">'
+                    f'<c r="A2" t="n"><v>{idx + 1}</v></c>'
+                    '<c r="B2" t="n"><v>1.0</v></c>'
+                    '<c r="C2" t="n"><v>9007199254740993</v></c>'
+                    '<c r="D2" t="d"><v>2026-10-20T01:02:03</v></c>'
+                    '<c r="E2"><f>1+1</f><v/></c>'
+                    '<c r="F2" t="inlineStr"><is><t></t></is></c>'
+                    '<c r="G2" t="inlineStr"/>'
+                    '<c r="H2" t="n"><v>-0.0</v></c>'
+                    '</row>'
+                    '</sheetData>'
+                    '</worksheet>'
+                ).encode()
+                with zipfile.ZipFile(p, "w", zipfile.ZIP_DEFLATED) as dst:
+                    for n, d in parts.items():
+                        dst.writestr(n, d)
+                paths.append(p)
+
+            with patch.dict(os.environ, TOOLBOX_XLSX_BACKEND="rust"):
+                with native.prefetch_workbooks(paths):
+                    for p in paths:
+                        for ro in (True, False):
+                            ref = load_workbook(p, data_only=True, read_only=ro)
+                            act = native.load_value_workbook(p, data_only=True, read_only=ro)
+                            try:
+                                ref_rows = [[(c.value, type(c.value).__name__, c.number_format, c.data_type) for c in row] for row in ref.active.iter_rows()]
+                                act_rows = [[(c.value, type(c.value).__name__, c.number_format, c.data_type) for c in row] for row in act.active.iter_rows()]
+                                self.assertEqual(ref_rows, act_rows)
+                            finally:
+                                ref.close()
+                                act.close()
