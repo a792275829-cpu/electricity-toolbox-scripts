@@ -90,8 +90,22 @@ impl Window {
 }
 
 pub fn history(p: &Value) -> Result<Value, Error> {
-    let keys = STANDARD.decode(p["keys"].as_str().ok_or("missing date/slot keys")?)?;
-    let prices = crate::compute::floats(&p["prices"])?;
+    let keys = if let Some(path) = p.get("keys_path").and_then(Value::as_str) {
+        std::fs::read(path)?
+    } else {
+        STANDARD.decode(p["keys"].as_str().ok_or("missing date/slot keys")?)?
+    };
+    let prices = if let Some(path) = p.get("prices_path").and_then(Value::as_str) {
+        let raw = std::fs::read(path)?;
+        if raw.len() % 8 != 0 {
+            return Err("invalid prices byte length".into());
+        }
+        raw.chunks_exact(8)
+            .map(|c| f64::from_le_bytes(c.try_into().unwrap()))
+            .collect::<Vec<f64>>()
+    } else {
+        crate::compute::floats(&p["prices"])?
+    };
     let n = prices.len();
     if keys.len() != n * 8 || n > i32::MAX as usize {
         return Err("invalid history shape".into());
@@ -133,6 +147,38 @@ pub fn history(p: &Value) -> Result<Value, Error> {
                 }
             }
         }
+    }
+    if let Some(out_dir) = p.get("output_dir").and_then(Value::as_str) {
+        use std::fs::File;
+        use std::io::{BufWriter, Write};
+        use std::path::Path;
+        let dir = Path::new(out_dir);
+        let pos_path = dir.join("positions.i32");
+        let roll_path = dir.join("rolling.f64");
+        let mut pos_file = BufWriter::with_capacity(256 * 1024, File::create(&pos_path)?);
+        let mut chunk = Vec::with_capacity(64 * 1024);
+        for block in positions.chunks(16384) {
+            chunk.clear();
+            for v in block {
+                chunk.extend_from_slice(&v.to_le_bytes());
+            }
+            pos_file.write_all(&chunk)?;
+        }
+        pos_file.flush()?;
+        let mut roll_file = BufWriter::with_capacity(256 * 1024, File::create(&roll_path)?);
+        for block in rolling.chunks(8192) {
+            chunk.clear();
+            for v in block {
+                chunk.extend_from_slice(&v.to_le_bytes());
+            }
+            roll_file.write_all(&chunk)?;
+        }
+        roll_file.flush()?;
+        return Ok(json!({
+            "protocol": 1,
+            "positions_path": pos_path.to_string_lossy(),
+            "rolling_path": roll_path.to_string_lossy(),
+        }));
     }
     Ok(json!({
         "protocol": 1,

@@ -676,6 +676,104 @@ def verify_package_preservation(original: Path, patched: Path, changed_part: str
                 raise RuntimeError(f"XLSX 非目标部件被改动：{original.name} / {name}")
 
 
+def _workbook_epoch_fast(path: Path):
+    from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900
+
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read("xl/workbook.xml"))
+    pr = root.find(f"{{{MAIN_NS}}}workbookPr")
+    if pr is not None and pr.attrib.get("date1904") in {"1", "true"}:
+        return CALENDAR_MAC_1904
+    return CALENDAR_WINDOWS_1900
+
+
+def _write_patched_workbook_native(
+    original: Path,
+    temporary: Path,
+    *,
+    template_start: int,
+    pairs: tuple[DailyLoadPair, ...],
+    group_rows: tuple[int, ...] = (),
+    preserved_cells: dict[str, tuple[Any, str]] | None = None,
+    appended_formulas: dict[str, str] | None = None,
+) -> tuple[int, int] | None:
+    import subprocess
+    from toolbox_shared import native_excel
+
+    mode = native_excel.backend_mode()
+    if mode == "python":
+        return None
+    binary = native_excel.native_binary()
+    if binary is None:
+        if mode == "rust":
+            raise RuntimeError("未安装 Rust Excel 补丁后端")
+        return None
+
+    epoch = _workbook_epoch_fast(original)
+    starts = group_rows or tuple(
+        template_start + (index + 1) * GROUP_HEIGHT for index in range(len(pairs))
+    )
+    groups_payload = []
+    for index, pair in enumerate(pairs):
+        rows_payload = []
+        for offset, category in enumerate(CATEGORY_ORDER):
+            date_values = (
+                [
+                    ["C", float(to_excel(pair.day_ahead_date, epoch))],
+                    ["J", float(to_excel(pair.actual_date, epoch))],
+                ]
+                if offset == 0
+                else []
+            )
+            numeric_values = []
+            if category != "西电":
+                for col, val in zip("EFGH", pair.day_ahead[category]):
+                    numeric_values.append([col, float(val)])
+            for col, val in zip("LMNO", pair.actual[category]):
+                numeric_values.append([col, float(val)])
+            rows_payload.append(
+                {"date_values": date_values, "numeric_values": numeric_values}
+            )
+        groups_payload.append({"target_start": int(starts[index]), "rows": rows_payload})
+
+    payload = {
+        "output_path": str(temporary),
+        "sheet_name": SHEET_NAME,
+        "template_start": int(template_start),
+        "groups": groups_payload,
+        "preserved_cells": sorted(preserved_cells.keys()) if preserved_cells else [],
+    }
+    try:
+        response = native_excel.call(binary, "patch_transaction", original, payload=payload)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        detail = (exc.stderr or "").strip() if isinstance(exc, subprocess.CalledProcessError) else str(exc)
+        if any(
+            marker in detail
+            for marker in (
+                "XLSX 包内未找到工作表",
+                "工作表 XML",
+                "已有其他内容，停止接续",
+                "含共享或特殊公式，停止接续",
+                "接续日期组与合并单元格冲突",
+            )
+        ):
+            raise RuntimeError(detail) from exc
+        if mode == "rust":
+            raise
+        return None
+    if response.get("fallback") is True:
+        return None
+    if response.get("written") is not True:
+        if mode == "rust":
+            raise RuntimeError("Rust 交易信息补丁未确认完成")
+        return None
+    if appended_formulas is not None and isinstance(response.get("appended_formulas"), dict):
+        appended_formulas.update(response["appended_formulas"])
+    sheet_part = str(response["sheet_part"])
+    verify_package_preservation(original, temporary, sheet_part)
+    return int(response["first_row"]), int(response["last_row"])
+
+
 def _write_patched_workbook(
     original: Path,
     temporary: Path,
@@ -686,6 +784,17 @@ def _write_patched_workbook(
     preserved_cells: dict[str, tuple[Any, str]] | None = None,
     appended_formulas: dict[str, str] | None = None,
 ) -> tuple[int, int]:
+    native_bounds = _write_patched_workbook_native(
+        original,
+        temporary,
+        template_start=template_start,
+        pairs=pairs,
+        group_rows=group_rows,
+        preserved_cells=preserved_cells,
+        appended_formulas=appended_formulas,
+    )
+    if native_bounds is not None:
+        return native_bounds
     sheet_part = xlsx_sheet_paths(original).get(SHEET_NAME)
     if not sheet_part:
         raise RuntimeError(f"XLSX 包内未找到工作表：{SHEET_NAME}")

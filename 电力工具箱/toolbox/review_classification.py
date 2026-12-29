@@ -39,15 +39,11 @@ def identify_station(path: Path) -> str:
     if path.suffix.lower() != ".xlsx":
         raise ValueError("暂不支持自动识别 .xls，请先另存为 .xlsx")
     # Page construction only needs folder helpers, not the Excel parser.
-    from openpyxl import load_workbook
+    from toolbox_shared.wps_service import read_excel_sheet_names
 
-    workbook = load_workbook(path, read_only=True, data_only=True)
-    try:
-        matches: set[str] = set()
-        for title in workbook.sheetnames:
-            matches.update(_station_matches(title))
-    finally:
-        workbook.close()
+    matches: set[str] = set()
+    for title in read_excel_sheet_names(path):
+        matches.update(_station_matches(title))
     if len(matches) != 1:
         detail = "工作表涉及多个单元：" + "、".join(sorted(matches)) if matches else "工作表名中无明确单元标识"
         raise ValueError(detail)

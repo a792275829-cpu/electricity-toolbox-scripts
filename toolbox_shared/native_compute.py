@@ -266,6 +266,8 @@ def forecast_calendar(days):
 
 
 def forecast_history(mode, dates, slots, prices, lag_days):
+    import tempfile
+    from pathlib import Path
     import numpy as np
     import pandas as pd
 
@@ -273,15 +275,36 @@ def forecast_history(mode, dates, slots, prices, lag_days):
         if dates.dt.tz is not None or dates.isna().any() or slots.isna().any():
             raise ValueError("历史特征需要有效的本地日期和时刻")
         days = dates.to_numpy(dtype="datetime64[D]").astype("int64")
-        keys = np.column_stack((days, pd.factorize(slots)[0])).astype("<i4")
-        payload = dict(lags=lag_days, keys=base64.b64encode(keys.tobytes()).decode("ascii"),
-                       prices=base64.b64encode(prices.to_numpy(dtype="<f8", na_value=np.nan).tobytes()).decode("ascii"))
-        result = call(binary, "forecast_history", "", payload=payload)
+        keys = np.ascontiguousarray(np.column_stack((days, pd.factorize(slots)[0])), dtype="<i4")
+        price_arr = np.ascontiguousarray(prices.to_numpy(dtype="<f8", na_value=np.nan), dtype="<f8")
         n = len(dates)
-        positions = np.frombuffer(base64.b64decode(result["positions"], validate=True), "<i4").reshape(len(lag_days), n)
+        if n >= 4096:
+            with tempfile.TemporaryDirectory(prefix="toolbox-hist-") as tmp_dir:
+                root = Path(tmp_dir)
+                keys_path = root / "keys.i32"
+                prices_path = root / "prices.f64"
+                keys.tofile(keys_path)
+                price_arr.tofile(prices_path)
+                payload = dict(
+                    lags=lag_days,
+                    keys_path=str(keys_path),
+                    prices_path=str(prices_path),
+                    output_dir=tmp_dir,
+                )
+                result = call(binary, "forecast_history", "", payload=payload)
+                positions = np.fromfile(result["positions_path"], dtype="<i4").reshape(len(lag_days), n)
+                rolling = np.fromfile(result["rolling_path"], dtype="<f8").reshape(9, n)
+        else:
+            payload = dict(
+                lags=lag_days,
+                keys=base64.b64encode(keys.tobytes()).decode("ascii"),
+                prices=base64.b64encode(price_arr.tobytes()).decode("ascii"),
+            )
+            result = call(binary, "forecast_history", "", payload=payload)
+            positions = np.frombuffer(base64.b64decode(result["positions"], validate=True), "<i4").reshape(len(lag_days), n)
+            rolling = np.frombuffer(base64.b64decode(result["rolling"], validate=True), "<f8").reshape(9, n)
         if np.any(positions < -1) or np.any(positions >= n):
             raise ValueError("历史特征行号越界")
-        rolling = np.frombuffer(base64.b64decode(result["rolling"], validate=True), "<f8").reshape(9, n)
         return dict(zip(lag_days, positions, strict=True)), rolling
 
     return optional_kernel(mode, "电价历史特征计算", run)

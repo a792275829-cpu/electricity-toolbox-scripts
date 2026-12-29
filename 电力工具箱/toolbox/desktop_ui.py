@@ -225,10 +225,8 @@ class DesktopUI:
             if not str(text).strip(): raise ValueError("请先选择工作簿或输出位置")
             return str(Path(text).expanduser().resolve().parent)
         if method == "ui.local.sheets":
-            import openpyxl
-            book = openpyxl.load_workbook(Path(params["path"]).expanduser(),read_only=True,data_only=True)
-            try: return book.sheetnames
-            finally: book.close()
+            from toolbox_shared.wps_service import read_excel_sheet_names
+            return read_excel_sheet_names(Path(params["path"]).expanduser())
         if method in {"ui.market.fields","ui.market.preview","ui.market.report_date"}:
             if method == "ui.market.report_date":
                 from .market_report_dates import report_date_from_day_report

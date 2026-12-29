@@ -48,6 +48,45 @@ pub(crate) fn write_excel_number(
         }
         return out.write_all(&buf[pos..]);
     }
+    // Exact 1..4-decimal fixed-point fast path: if (round(abs * 10000) / 10000.0) == abs
+    // and abs in [0.0001, 1e9), its %.16g representation is exact fixed decimal with <=13 digits.
+    if abs >= 0.0001 && abs < 1e9 {
+        let scaled = (abs * 10_000.0).round();
+        if scaled >= 1.0 && (scaled / 10_000.0) == abs {
+            let mut n = scaled as u64;
+            let mut frac_digits = 4_usize;
+            while frac_digits > 0 && n % 10 == 0 {
+                n /= 10;
+                frac_digits -= 1;
+            }
+            let mut buf = [0_u8; 28];
+            let mut pos = buf.len();
+            if frac_digits > 0 {
+                for _ in 0..frac_digits {
+                    pos -= 1;
+                    buf[pos] = b'0' + (n % 10) as u8;
+                    n /= 10;
+                }
+                pos -= 1;
+                buf[pos] = b'.';
+            }
+            if n == 0 {
+                pos -= 1;
+                buf[pos] = b'0';
+            } else {
+                while n > 0 {
+                    pos -= 1;
+                    buf[pos] = b'0' + (n % 10) as u8;
+                    n /= 10;
+                }
+            }
+            if value.is_sign_negative() {
+                pos -= 1;
+                buf[pos] = b'-';
+            }
+            return out.write_all(&buf[pos..]);
+        }
+    }
     scratch.clear();
     let _ = write!(scratch, "{:.15e}", abs);
     let (mantissa, exponent) = scratch.split_once('e').unwrap();
@@ -179,15 +218,35 @@ fn write_json_cell(
 
 enum ColumnSpec {
     F64 {
-        style: u32,
-        empty_style: u32,
+        prefix: Vec<u8>,
+        val_mid: Vec<u8>,
+        inf_mid: Vec<u8>,
+        empty_mid: Vec<u8>,
     },
     Str {
-        style: u32,
-        empty_style: u32,
-        escaped_vocab: Vec<String>,
+        prefix: Vec<u8>,
+        empty_mid: Vec<u8>,
+        vocab_mids: Vec<Vec<u8>>,
     },
-    Mixed,
+    Mixed {
+        label: Vec<u8>,
+    },
+}
+
+#[inline]
+fn format_row_bytes(mut row: usize, buf: &mut [u8; 20]) -> &[u8] {
+    let mut pos = buf.len();
+    if row == 0 {
+        pos -= 1;
+        buf[pos] = b'0';
+        return &buf[pos..];
+    }
+    while row > 0 {
+        pos -= 1;
+        buf[pos] = b'0' + (row % 10) as u8;
+        row /= 10;
+    }
+    &buf[pos..]
 }
 
 fn write_f64_cell(
@@ -229,48 +288,6 @@ fn write_f64_cell(
     Ok(())
 }
 
-fn write_str_cell(
-    out: &mut impl Write,
-    source: &mut BufReader<File>,
-    label: &[u8],
-    row: usize,
-    style: u32,
-    empty_style: u32,
-    escaped_vocab: &[String],
-) -> Result<(), Error> {
-    let mut bytes = [0_u8; 4];
-    source.read_exact(&mut bytes)?;
-    let idx = i32::from_le_bytes(bytes);
-    if idx < 0 {
-        if empty_style == 0 {
-            return Ok(());
-        }
-        out.write_all(b"<c r=\"")?;
-        out.write_all(label)?;
-        write_usize(out, row)?;
-        out.write_all(b"\" s=\"")?;
-        write_u32(out, empty_style)?;
-        out.write_all(b"\" t=\"n\"></c>")?;
-        return Ok(());
-    }
-    let text = escaped_vocab
-        .get(idx as usize)
-        .ok_or("string vocab index out of bounds")?;
-    out.write_all(b"<c r=\"")?;
-    out.write_all(label)?;
-    write_usize(out, row)?;
-    out.write_all(b"\" s=\"")?;
-    write_u32(out, style)?;
-    out.write_all(b"\" t=\"inlineStr\">")?;
-    if !text.is_empty() {
-        out.write_all(b"<is><t xml:space=\"preserve\">")?;
-        out.write_all(text.as_bytes())?;
-        out.write_all(b"</t></is>")?;
-    }
-    out.write_all(b"</c>")?;
-    Ok(())
-}
-
 fn stream_sheet_xml(
     out: &mut impl Write,
     head: &str,
@@ -296,51 +313,86 @@ fn stream_sheet_xml(
         if row_count + 1 > 1_048_576 {
             return Err("Excel table dimensions exceeded".into());
         }
+        let columns: Vec<Vec<u8>> = (1..=header_cells.len())
+            .map(|c| column(c).into_bytes())
+            .collect();
+
         let mut specs = Vec::with_capacity(specs_val.len());
-        let mut has_f64 = false;
-        let mut has_str = false;
+        let mut f64_count = 0_usize;
+        let mut str_count = 0_usize;
         let mut has_mixed = false;
-        for item in specs_val {
+        for (item, label) in specs_val.iter().zip(columns.iter()) {
+            let mut prefix = Vec::with_capacity(6 + label.len());
+            prefix.extend_from_slice(b"<c r=\"");
+            prefix.extend_from_slice(label);
             match item["kind"].as_str().ok_or("missing column spec kind")? {
                 "f64" => {
-                    has_f64 = true;
+                    f64_count += 1;
                     let style = item["style"].as_u64().ok_or("missing f64 style")? as u32;
                     let empty_style = item["empty_style"].as_u64().unwrap_or(style as u64) as u32;
-                    specs.push(ColumnSpec::F64 { style, empty_style });
+                    let val_mid = format!("\" s=\"{style}\" t=\"n\"><v>").into_bytes();
+                    let inf_mid = format!("\" s=\"{style}\" t=\"n\"></c>").into_bytes();
+                    let empty_mid = if empty_style == 0 {
+                        Vec::new()
+                    } else {
+                        format!("\" s=\"{empty_style}\" t=\"n\"></c>").into_bytes()
+                    };
+                    specs.push(ColumnSpec::F64 {
+                        prefix,
+                        val_mid,
+                        inf_mid,
+                        empty_mid,
+                    });
                 }
                 "str" => {
-                    has_str = true;
+                    str_count += 1;
                     let style = item["style"].as_u64().ok_or("missing str style")? as u32;
                     let empty_style = item["empty_style"].as_u64().unwrap_or(0) as u32;
+                    let empty_mid = if empty_style == 0 {
+                        Vec::new()
+                    } else {
+                        format!("\" s=\"{empty_style}\" t=\"n\"></c>").into_bytes()
+                    };
                     let vocab_arr = item["vocab"].as_array().ok_or("missing str vocab")?;
-                    let mut escaped_vocab = Vec::with_capacity(vocab_arr.len());
+                    let mut vocab_mids = Vec::with_capacity(vocab_arr.len());
                     for entry in vocab_arr {
-                        escaped_vocab.push(escape_xml_text(
+                        let escaped = escape_xml_text(
                             entry.as_str().ok_or("non-string vocab entry")?,
-                        ));
+                        );
+                        let mid = if escaped.is_empty() {
+                            format!("\" s=\"{style}\" t=\"inlineStr\"></c>").into_bytes()
+                        } else {
+                            format!(
+                                "\" s=\"{style}\" t=\"inlineStr\"><is><t xml:space=\"preserve\">{escaped}</t></is></c>"
+                            )
+                            .into_bytes()
+                        };
+                        vocab_mids.push(mid);
                     }
                     specs.push(ColumnSpec::Str {
-                        style,
-                        empty_style,
-                        escaped_vocab,
+                        prefix,
+                        empty_mid,
+                        vocab_mids,
                     });
                 }
                 "mixed" => {
                     has_mixed = true;
-                    specs.push(ColumnSpec::Mixed);
+                    specs.push(ColumnSpec::Mixed {
+                        label: label.clone(),
+                    });
                 }
                 _ => return Err("unknown column spec kind".into()),
             }
         }
-        let mut f64_reader = if has_f64 && row_count > 0 {
+        let mut f64_reader = if f64_count > 0 && row_count > 0 {
             let np = p["numeric_path"].as_str().ok_or("missing numeric_path")?;
-            Some(BufReader::with_capacity(256 * 1024, File::open(np)?))
+            Some(BufReader::with_capacity(512 * 1024, File::open(np)?))
         } else {
             None
         };
-        let mut str_reader = if has_str && row_count > 0 {
+        let mut str_reader = if str_count > 0 && row_count > 0 {
             let sp = p["string_path"].as_str().ok_or("missing string_path")?;
-            Some(BufReader::with_capacity(128 * 1024, File::open(sp)?))
+            Some(BufReader::with_capacity(256 * 1024, File::open(sp)?))
         } else {
             None
         };
@@ -351,10 +403,6 @@ fn stream_sheet_xml(
             None
         };
 
-        let columns: Vec<Vec<u8>> = (1..=header_cells.len())
-            .map(|c| column(c).into_bytes())
-            .collect();
-
         // Row 1: header
         out.write_all(b"<row r=\"1\">")?;
         for (label, cell) in columns.iter().zip(header_cells.iter()) {
@@ -363,11 +411,25 @@ fn stream_sheet_xml(
         out.write_all(b"</row>")?;
 
         // Data rows: 2 ..= row_count + 1
+        let mut f64_row_bytes = vec![0_u8; f64_count * 8];
+        let mut str_row_bytes = vec![0_u8; str_count * 4];
+        let mut row_buf = Vec::with_capacity(specs.len() * 64 + 64);
+        let mut num_buf = [0_u8; 20];
+
         for data_idx in 0..row_count {
             let row = data_idx + 2;
-            out.write_all(b"<row r=\"")?;
-            write_usize(out, row)?;
-            out.write_all(b"\">")?;
+            let row_bytes = format_row_bytes(row, &mut num_buf);
+            row_buf.clear();
+            row_buf.extend_from_slice(b"<row r=\"");
+            row_buf.extend_from_slice(row_bytes);
+            row_buf.extend_from_slice(b"\">");
+
+            if let Some(reader) = f64_reader.as_mut() {
+                reader.read_exact(&mut f64_row_bytes)?;
+            }
+            if let Some(reader) = str_reader.as_mut() {
+                reader.read_exact(&mut str_row_bytes)?;
+            }
             let mixed_row: Vec<Value> = if let Some(lines) = mixed_lines.as_mut() {
                 let line = lines.next().ok_or("short mixed rows stream")??;
                 serde_json::from_str(&line)?
@@ -375,44 +437,72 @@ fn stream_sheet_xml(
                 Vec::new()
             };
             let mut mixed_iter = mixed_row.iter();
-            for (label, spec) in columns.iter().zip(specs.iter()) {
+            let mut f64_pos = 0_usize;
+            let mut str_pos = 0_usize;
+
+            for spec in &specs {
                 match spec {
-                    ColumnSpec::F64 { style, empty_style } => {
-                        write_f64_cell(
-                            out,
-                            f64_reader.as_mut().unwrap(),
-                            label,
-                            row,
-                            *style,
-                            *empty_style,
-                            &mut scratch,
-                        )?;
+                    ColumnSpec::F64 {
+                        prefix,
+                        val_mid,
+                        inf_mid,
+                        empty_mid,
+                    } => {
+                        let bytes: [u8; 8] = f64_row_bytes[f64_pos..f64_pos + 8].try_into().unwrap();
+                        f64_pos += 8;
+                        let value = f64::from_le_bytes(bytes);
+                        if value.is_nan() {
+                            if !empty_mid.is_empty() {
+                                row_buf.extend_from_slice(prefix);
+                                row_buf.extend_from_slice(row_bytes);
+                                row_buf.extend_from_slice(empty_mid);
+                            }
+                        } else if value.is_finite() {
+                            row_buf.extend_from_slice(prefix);
+                            row_buf.extend_from_slice(row_bytes);
+                            row_buf.extend_from_slice(val_mid);
+                            write_excel_number(&mut row_buf, value, &mut scratch)?;
+                            row_buf.extend_from_slice(b"</v></c>");
+                        } else {
+                            row_buf.extend_from_slice(prefix);
+                            row_buf.extend_from_slice(row_bytes);
+                            row_buf.extend_from_slice(inf_mid);
+                        }
                     }
                     ColumnSpec::Str {
-                        style,
-                        empty_style,
-                        escaped_vocab,
+                        prefix,
+                        empty_mid,
+                        vocab_mids,
                     } => {
-                        write_str_cell(
-                            out,
-                            str_reader.as_mut().unwrap(),
-                            label,
-                            row,
-                            *style,
-                            *empty_style,
-                            escaped_vocab,
-                        )?;
+                        let bytes: [u8; 4] = str_row_bytes[str_pos..str_pos + 4].try_into().unwrap();
+                        str_pos += 4;
+                        let idx = i32::from_le_bytes(bytes);
+                        if idx < 0 {
+                            if !empty_mid.is_empty() {
+                                row_buf.extend_from_slice(prefix);
+                                row_buf.extend_from_slice(row_bytes);
+                                row_buf.extend_from_slice(empty_mid);
+                            }
+                        } else {
+                            let mid = vocab_mids
+                                .get(idx as usize)
+                                .ok_or("string vocab index out of bounds")?;
+                            row_buf.extend_from_slice(prefix);
+                            row_buf.extend_from_slice(row_bytes);
+                            row_buf.extend_from_slice(mid);
+                        }
                     }
-                    ColumnSpec::Mixed => {
+                    ColumnSpec::Mixed { label } => {
                         let cell = mixed_iter.next().ok_or("short table row")?;
-                        write_json_cell(out, label, row, cell)?;
+                        write_json_cell(&mut row_buf, label, row, cell)?;
                     }
                 }
             }
             if mixed_iter.next().is_some() {
                 return Err("long table row".into());
             }
-            out.write_all(b"</row>")?;
+            row_buf.extend_from_slice(b"</row>");
+            out.write_all(&row_buf)?;
         }
         if let Some(reader) = f64_reader.as_mut() {
             if !reader.fill_buf()?.is_empty() {
@@ -527,6 +617,7 @@ pub fn write(p: &Value, numeric: bool) -> Result<Value, Error> {
                 drop(entry);
                 let options = SimpleFileOptions::default()
                     .compression_method(CompressionMethod::Deflated)
+                    .compression_level(Some(1))
                     .large_file(true);
                 writer.start_file(sheet_entry, options)?;
                 {

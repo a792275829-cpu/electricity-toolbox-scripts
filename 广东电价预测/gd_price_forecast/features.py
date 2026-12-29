@@ -43,14 +43,28 @@ def build_features(
     else:
         lag_positions, rolling_values = history
 
+    lag_masks: dict[int, tuple[np.ndarray, np.ndarray, bool]] = {}
+
     def lag(values, days):
         if not optimized or (history is None and not lag_index.is_unique):
             return _date_lag(values, ordered["日期"], ordered["时刻"], days)
         if days not in lag_positions:
             keys = pd.MultiIndex.from_arrays([ordered["日期"] - pd.Timedelta(days=days), ordered["时刻"]])
             lag_positions[days] = lag_index.get_indexer(keys)
-        lookup = pd.Series(values.to_numpy())
-        return pd.Series(lookup.reindex(lag_positions[days]).to_numpy(), index=values.index)
+        cached = lag_masks.get(days)
+        if cached is None:
+            pos = np.asarray(lag_positions[days])
+            missing = pos < 0
+            safe_pos = np.where(missing, 0, pos)
+            cached = (safe_pos, missing, bool(missing.any()))
+            lag_masks[days] = cached
+        safe_pos, missing, has_missing = cached
+        arr = values.to_numpy(copy=False)
+        if not has_missing:
+            return pd.Series(arr[safe_pos], index=values.index)
+        out = arr[safe_pos].astype(np.float64, copy=True) if arr.dtype.kind in "iu" else np.array(arr[safe_pos], copy=True)
+        out[missing] = np.nan
+        return pd.Series(out, index=values.index)
 
     slot = ordered["时刻"].str.slice(0, 2).astype(int) * 4 + ordered["时刻"].str.slice(3, 5).astype(int) // 15
     X = pd.DataFrame(index=ordered.index)

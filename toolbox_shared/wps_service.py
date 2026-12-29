@@ -30,6 +30,8 @@ except ImportError:  # pragma: no cover - surfaced in GUI
     coordinate_from_string = None
     column_index_from_string = None
 
+_OPENPYXL_LOAD_WORKBOOK = load_workbook
+
 try:
     from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
     from playwright.sync_api import sync_playwright
@@ -234,8 +236,7 @@ def update_recent_urls(urls: list[str], url: str) -> list[str]:
 
 
 
-def load_excel_workbook(workbook_path: Path, **kwargs):
-    """Open an OOXML workbook with a useful error for partial/corrupt files."""
+def _validate_ooxml_file(workbook_path: Path) -> None:
     if workbook_path.suffix.lower() in {".xlsx", ".xlsm", ".xltx", ".xltm"}:
         try:
             is_zip = zipfile.is_zipfile(workbook_path)
@@ -258,6 +259,11 @@ def load_excel_workbook(workbook_path: Path, **kwargs):
                     "请用表格软件打开，另存为 .xlsx 文件后重试。"
                 )
             raise ValueError(f"{reason}\n\n文件：{workbook_path}")
+
+
+def load_excel_workbook(workbook_path: Path, **kwargs):
+    """Open an OOXML workbook with a useful error for partial/corrupt files."""
+    _validate_ooxml_file(workbook_path)
     try:
         return load_workbook(workbook_path, **kwargs)
     except zipfile.BadZipFile as exc:
@@ -359,6 +365,106 @@ def validate_formula_caches(workbook_path: Path, requests: list[tuple[str, str]]
                 )
 
 
+_WPS_READ_NATIVE_MIN_BYTES = 64 * 1024
+_WPS_SHEETS_NATIVE_MIN_BYTES = 32 * 1024
+
+
+def _native_read_excel_ranges(
+    workbook_path: Path, requests: list[tuple[str, str]]
+) -> list[tuple[list[list[Any]], int, int]] | None:
+    if (
+        load_workbook is not _OPENPYXL_LOAD_WORKBOOK
+        or load_excel_workbook is not _DEFAULT_LOAD_EXCEL_WORKBOOK
+        or validate_formula_caches is not _DEFAULT_VALIDATE_FORMULA_CACHES
+    ):
+        return None
+    if os.environ.get("TOOLBOX_WPS_FORMULA_BACKEND") is not None:
+        return None
+    if workbook_path.suffix.lower() not in {".xlsx", ".xlsm", ".xltx", ".xltm"}:
+        return None
+    from . import native_excel
+
+    mode = native_excel.backend_mode()
+    if mode == "python":
+        return None
+    if mode == "auto" and workbook_path.stat().st_size < _WPS_READ_NATIVE_MIN_BYTES:
+        return None
+    binary = native_excel.native_binary()
+    if binary is None:
+        if mode == "rust":
+            raise RuntimeError("未安装 Rust Excel 读取后端")
+        return None
+
+    _validate_ooxml_file(workbook_path)
+    bounds_list = [range_boundaries(source_range) for _, source_range in requests]
+    payload = {
+        "requests": [
+            {"sheet": sheet_name, "bounds": list(bounds)}
+            for (sheet_name, _), bounds in zip(requests, bounds_list, strict=True)
+        ]
+    }
+    try:
+        response = native_excel.call(binary, "wps_read_ranges", workbook_path, payload=payload)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        if mode == "rust":
+            raise
+        return None
+
+    if "missing_sheet" in response:
+        raise ValueError(f"找不到来源工作表：{response['missing_sheet']}")
+    if "missing_formula_cache" in response:
+        info = response["missing_formula_cache"]
+        raise ValueError(
+            f"来源公式缺少计算缓存，停止写入：{info['sheet']}!{info['cell']}；请用表格软件重新计算并保存。"
+        )
+    if not response.get("fast"):
+        return None
+
+    from openpyxl.styles.numbers import BUILTIN_FORMATS, is_date_format
+    from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900, from_excel
+
+    epoch = CALENDAR_MAC_1904 if response.get("epoch1904") else CALENDAR_WINDOWS_1900
+    custom_formats: dict[str, str] = response.get("custom_formats") or {}
+    fmt_is_date_cache: dict[int, bool] = {}
+
+    def _is_date_fid(fid: int) -> bool:
+        cached = fmt_is_date_cache.get(fid)
+        if cached is not None:
+            return cached
+        code = BUILTIN_FORMATS.get(fid) if fid < 164 else custom_formats.get(str(fid))
+        flag = bool(is_date_format(code))
+        fmt_is_date_cache[fid] = flag
+        return flag
+
+    raw_results = response.get("results")
+    if not isinstance(raw_results, list) or len(raw_results) != len(requests):
+        return None
+
+    out: list[tuple[list[list[Any]], int, int]] = []
+    for matrix, (min_col, min_row, max_col, max_row) in zip(raw_results, bounds_list, strict=True):
+        converted_rows: list[list[Any]] = []
+        for row in matrix:
+            converted_row: list[Any] = []
+            for cell in row:
+                if isinstance(cell, dict) and "__excel_date" in cell:
+                    num = cell["__excel_date"]
+                    fid = int(cell.get("num_fmt_id", 0))
+                    if _is_date_fid(fid):
+                        try:
+                            converted_row.append(normalize_cell_value(from_excel(num, epoch)))
+                        except (ValueError, OverflowError):
+                            return None
+                    elif cell.get("is_int"):
+                        converted_row.append(int(num))
+                    else:
+                        converted_row.append(num)
+                else:
+                    converted_row.append(cell)
+            converted_rows.append(converted_row)
+        out.append((converted_rows, max_row - min_row + 1, max_col - min_col + 1))
+    return out
+
+
 def read_excel_ranges(
     workbook_path: Path, requests: list[tuple[str, str]]
 ) -> list[tuple[list[list[Any]], int, int]]:
@@ -371,6 +477,12 @@ def read_excel_ranges(
         return []
 
     source_identity = workbook_identity(workbook_path.stat())
+    native_results = _native_read_excel_ranges(workbook_path, requests)
+    if native_results is not None:
+        if workbook_identity(workbook_path.stat()) != source_identity:
+            raise RuntimeError(f"读取期间来源工作簿已修改，停止写入：{workbook_path}")
+        return native_results
+
     wb = load_excel_workbook(workbook_path, data_only=True, read_only=True)
     try:
         validate_formula_caches(workbook_path, requests, workbook=wb)
@@ -423,11 +535,40 @@ def read_excel_sheet_names(workbook_path: Path) -> list[str]:
         raise RuntimeError("缺少表格读取组件，请运行工具箱目录中的 setup_macos.command 完成初始化。")
     if not workbook_path.exists():
         raise FileNotFoundError(f"找不到表格文件：{workbook_path}")
+    if (
+        load_workbook is _OPENPYXL_LOAD_WORKBOOK
+        and load_excel_workbook is _DEFAULT_LOAD_EXCEL_WORKBOOK
+        and workbook_path.suffix.lower() in {".xlsx", ".xlsm", ".xltx", ".xltm"}
+    ):
+        from . import native_excel
+
+        mode = native_excel.backend_mode()
+        if mode != "python" and (
+            mode == "rust" or workbook_path.stat().st_size >= _WPS_SHEETS_NATIVE_MIN_BYTES
+        ):
+            binary = native_excel.native_binary()
+            if binary is None:
+                if mode == "rust":
+                    raise RuntimeError("未安装 Rust Excel 读取后端")
+            else:
+                _validate_ooxml_file(workbook_path)
+                try:
+                    response = native_excel.call(binary, "workbook_sheets", workbook_path)
+                    names = response.get("sheets")
+                    if isinstance(names, list) and all(isinstance(n, str) for n in names):
+                        return names
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    if mode == "rust":
+                        raise
     wb = load_excel_workbook(workbook_path, read_only=True)
     try:
         return list(wb.sheetnames)
     finally:
         wb.close()
+
+
+_DEFAULT_LOAD_EXCEL_WORKBOOK = load_excel_workbook
+_DEFAULT_VALIDATE_FORMULA_CACHES = validate_formula_caches
 
 
 

@@ -41,25 +41,26 @@
 
 | 操作 | 消费者与要点 |
 | --- | --- |
-| `read` / `write` / `read_topology` / `workbook_stats` | 500kV 清洗、拓扑编辑与无共享串工作簿行数统计；保留行偏移，节点索引“精确/最长名优先” |
-| `section_gaps` | 500kV 断面按相邻时点反向变动、严格超阈值和累计时段数筛选，输出明细、连续窗口、方向及片区汇总 |
-| `node_prices` | 电量汇总。按 96 个时刻标签排序，仅传输海风、升压站和独立全省行。日期、重复来源、异常值检查及精确求和由 Python 统一执行 |
-| `forecast_increment` / `forecast_days` / `forecast_calendar` | 负荷按版本选取，电价取末条有效曲线。查漏要求 96 个标准时刻且数值有限，训练按目标非空拆分。节假日与补班沿用共享日历 |
-| `forecast_history` | 广东电价预测。按自然日期与时刻匹配 1、2、3、7、14 日滞后行，同一时刻按先前 3、7、14 条记录计算均值、中位数和样本标准差。缺日不前移，当前价格不参与滚动统计 |
-| `chart_scan` / `chart_bars` / `unmix` | 广东运行日报 PDF 识别颜色、网格和轴标签，测柱体色彩覆盖，滤噪并补偿短网格遮挡。Python 拟合坐标、校准容量 |
-| `read_template` | 交易历史检查取 Sheet1 C:O，现货一次读日前/实时两表；保留公式与空白样式，openpyxl 回读 |
-| `read_columns` | 选列保行号：交易表尾 C/D/J/K、每日汇报基础信息/快报/上网电量、检修 A1:H30 日期 |
-| `read_cells` / `read_cells_many` | 电量汇总、市场日报、每日汇报定向读表；批量只读值与格式（保留日期、公式缓存、大整数） |
-| `read_frame` / `read_frame_binary` / `write_frame` / `write_frame_numeric` | 预测总表；单遍二进制列式读与流式 ZIP 写，保留 16 位有效数字与 XML 一致 |
-| `write_report` | 偏差与 500kV 断面报表流式写入压缩，回读后原子替换（自动 `<2048` 格用 Python） |
+| `read` / `write` / `read_topology` / `workbook_stats` / `filter_500kv` | 500kV 清洗、流式过滤、拓扑编辑与行数统计；保行偏移与最长名优先 |
+| `section_gaps` | 500kV 断面按反向变动、超阈值和累计时段筛选，输出明细、窗口、方向及片区汇总 |
+| `node_prices` | 电量汇总。按 96 时刻排序，仅传海风、升压站和全省行；校验与精确求和由 Python 执行 |
+| `forecast_increment` / `forecast_days` / `forecast_calendar` | 负荷按版本、电价取末条；96 时刻查漏与训练拆分；节假日沿用共享日历 |
+| `forecast_history` | 广东电价预测。1/2/3/7/14 日滞后与 3/7/14 滚动均值/中位数/标准差（大表走二进制文件传输） |
+| `chart_scan` / `chart_bars` / `unmix` | 运行日报 PDF 识别颜色、网格和轴标签并测柱体覆盖；Python 拟合坐标、校准容量 |
+| `read_template` | 交易历史 Sheet1 C:O、现货日前/实时双表；保公式与空白样式，openpyxl 回读 |
+| `read_columns` | 选列保行号：交易表尾 C/D/J/K、每日汇报基础信息/快报/上网电量、检修 A1:H30 |
+| `read_cells` / `read_cells_many` | 电量汇总、市场日报、每日汇报定向读表；批量读值与格式（保日期、公式缓存、大整数） |
+| `read_frame` / `read_frame_binary` / `write_frame` / `write_frame_numeric` | 预测总表；单遍零分配二进制读与批量行缓冲快速流式 ZIP 写，保 16 位有效数字 |
+| `write_report` | 偏差与 500kV 报表流式写入压缩，回读后原子替换（自动 `<2048` 格用 Python） |
 | `snapshot_rows` | 预测/交易/现货/市场/收益表单遍字节扫描切片 XML，保共享公式主行，openpyxl 回读 |
 | `inspect_benefit` / `patch_benefit` | 功率收益表按月检查目标列与合并边界，稀疏补丁原样拷未改部件（共享主格回退 Python） |
-| `inspect_market` / `patch_market` | 市场表懒加载检查、日期续行与稀疏 XML 补丁，原样拷图表/外链等未改部件并回读 |
+| `inspect_market` / `patch_market` | 市场表懒加载检查、日期续行与稀疏 XML 补丁，原样拷未改部件并回读 |
+| `patch_spot` / `patch_transaction` | 现货价格与交易系统信息稀疏 XML 补丁：日期续行、公式平移、合并格校验与未改部件原样拷贝 |
 | `read_styled` | 南方日报定向读所需表值、合并格、行列尺寸与样式索引，复用 openpyxl 样式并懒加载余表 |
-| `wps_url_choices` / `wps_formula_caches` | WPS 写入；保留含括号标题，流式检查选区缺失公式缓存 |
+| `wps_url_choices` / `wps_formula_caches` / `workbook_sheets` / `wps_read_ranges` | WPS 与选表：含括号标题、零解压表名列表与单遍流式选区读（含公式缓存校验） |
 | `market_manual` | 南方日报 36 格补录 |
 
 - `TOOLBOX_XLSX_BACKEND`（Excel）、`TOOLBOX_500KV_BACKEND`（断面/检修）、`TOOLBOX_COMPUTE_BACKEND`（图表）、`TOOLBOX_FEATURE_BACKEND`（预测）默认 `auto`（小批次、`<96 KiB`、`>32 MiB` 模板或后端缺失用 Python）；`python` 对照，`rust` 报错，`--native` 全开严格模式。
 - `TOOLBOX_BENEFIT_INSPECT_BACKEND` / `TOOLBOX_BENEFIT_VERIFY_BACKEND`（auto/full/stream）、`TOOLBOX_FRAME_TRANSPORT`（file/pipe）、`TOOLBOX_FORECAST_MERGE`（incremental/full）、`TOOLBOX_EXCEL_SESSION`（auto/oneshot/session，4 项 / 16 MiB）均默认首项。
 - 验证：`cargo test --manifest-path native/price-xlsx/Cargo.toml --locked` 与 `TOOLBOX_XLSX_BACKEND=rust` 下 `test_native_excel.py`。
-- 基准：`benchmark_kernels.py --repeats 5`、`benchmark_publication.py`、`benchmark_hotspots_round2.py`、`benchmark_hotspots_round3.py`（加 `--baseline-dir <旧源码>`、`--real` 测本机样本）。
+- 基准：`benchmark_kernels.py --repeats 5`、`benchmark_publication.py`、`benchmark_hotspots_round2.py`、`benchmark_hotspots_round3.py`、`benchmark_hotspots_round4.py`（加 `--baseline-dir <旧源码>`、`--real` 测本机样本）。

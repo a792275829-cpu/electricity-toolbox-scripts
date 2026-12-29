@@ -192,3 +192,256 @@ class NativeReadParityTests(unittest.TestCase):
                     errors.append(str(caught.exception))
             self.assertEqual(errors[0], errors[1])
             self.assertIn("重复小时", errors[0])
+
+    def test_wps_sheet_names_and_ranges_parity_with_dates_and_formula_caches(self):
+        from toolbox_shared import wps_service as wps
+        from toolbox.review_classification import identify_station
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for mac_epoch in (False, True):
+                path = Path(tmp) / f"wps_{mac_epoch}.xlsx"
+                book = Workbook()
+                if mac_epoch:
+                    book.epoch = CALENDAR_MAC_1904
+                ws1 = book.active
+                ws1.title = "主表"
+                ws1.append(["日期", "时间", "整数", "小数", "自定义非日期", "布尔", "文本", "缓存公式"])
+                ws1.append([
+                    datetime(2026, 10, 20, 8, 30, 0),
+                    time(9, 15, 0),
+                    42,
+                    312.45,
+                    15,
+                    True,
+                    "广东现货",
+                    "=1+2",
+                ])
+                ws1["A2"].number_format = "yyyy-mm-dd hh:mm:ss"
+                ws1["B2"].number_format = "hh:mm:ss"
+                ws1["E2"].number_format = '0"days"'
+                ws2 = book.create_sheet("汕头机组")
+                ws2["A1"] = "空公式"
+                ws2["B1"] = "=SUM(A2:A5)"
+                book.save(path)
+
+                # Inject cached value for H2 while keeping B1 on ws2 uncached.
+                with zipfile.ZipFile(path) as src:
+                    parts = {n: src.read(n) for n in src.namelist()}
+                s1 = parts["xl/worksheets/sheet1.xml"].decode()
+                s1 = s1.replace("<f>1+2</f><v></v>", "<f>1+2</f><v>3</v>").replace("<f>1+2</f>", "<f>1+2</f><v>3</v>")
+                if "<f>1+2</f><v>3</v><v>3</v>" in s1:
+                    s1 = s1.replace("<f>1+2</f><v>3</v><v>3</v>", "<f>1+2</f><v>3</v>")
+                parts["xl/worksheets/sheet1.xml"] = s1.encode()
+                with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as dst:
+                    for n, d in parts.items():
+                        dst.writestr(n, d)
+
+                results = {}
+                for mode in ("python", "rust"):
+                    with patch.dict(os.environ, TOOLBOX_XLSX_BACKEND=mode):
+                        sheets = wps.read_excel_sheet_names(path)
+                        ranges = wps.read_excel_ranges(path, [("主表", "A1:H3")])
+                        station = identify_station(path)
+                        with self.assertRaises(ValueError) as missing_sheet_err:
+                            wps.read_excel_ranges(path, [("不存在表", "A1:B2")])
+                        with self.assertRaises(ValueError) as uncached_err:
+                            wps.read_excel_ranges(path, [("汕头机组", "A1:B2")])
+                        results[mode] = (sheets, ranges, station, str(missing_sheet_err.exception), str(uncached_err.exception))
+                self.assertEqual(results["python"], results["rust"])
+
+    def test_spot_price_patch_and_extend_dates_parity(self):
+        import sys
+        from datetime import date
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "现货价格更新"))
+        import update_spot_prices as usp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "spot.xlsx"
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "日前价格"
+            ws.append(["日期", *[f"{h}时" for h in range(1, 25)]])
+            ws.cell(2, 1, date(2026, 10, 1)).number_format = "yyyy-mm-dd"
+            for c in range(2, 26):
+                ws.cell(2, c, 200.0 + c).number_format = "0.00"
+            extra = wb.create_sheet("附表")
+            extra["A1"] = "保留不变"
+            wb.save(src)
+            epoch = wb.epoch
+            wb.close()
+
+            changes = {
+                "日前价格": {
+                    2: tuple(300.5 + i for i in range(24)),
+                    3: tuple(310.25 + i for i in range(24)),
+                    4: tuple(320.75 + i for i in range(24)),
+                }
+            }
+            exts = {"日前价格": {3: date(2026, 10, 2), 4: date(2026, 10, 3)}}
+            snaps = {}
+            for mode in ("python", "rust"):
+                out = root / f"out_{mode}.xlsx"
+                with patch.dict(os.environ, TOOLBOX_XLSX_BACKEND=mode):
+                    usp.patch_xlsx_values(src, out, changes, date_extensions=exts, epoch=epoch)
+                bk = load_workbook(out, data_only=False)
+                try:
+                    snaps[mode] = [
+                        (s.title, [[(c.value, c.number_format) for c in row] for row in s.iter_rows()])
+                        for s in bk.worksheets
+                    ]
+                finally:
+                    bk.close()
+            self.assertEqual(snaps["python"], snaps["rust"])
+
+            # Merge conflict must raise RuntimeError in both modes
+            wb = load_workbook(src)
+            wb["日前价格"].merge_cells("A3:B3")
+            wb.save(src)
+            wb.close()
+            for mode in ("python", "rust"):
+                with patch.dict(os.environ, TOOLBOX_XLSX_BACKEND=mode):
+                    with self.assertRaisesRegex(RuntimeError, "合并单元格"):
+                        usp.patch_xlsx_values(src, root / f"bad_{mode}.xlsx", changes, date_extensions=exts, epoch=epoch)
+
+    def test_transaction_info_patch_parity_with_formulas_and_merges(self):
+        import sys
+        from datetime import date
+
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "交易系统信息更新"))
+        import update_transaction_info as uti
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "tx.xlsx"
+            wb = Workbook()
+            ws = wb.active
+            ws.title = uti.SHEET_NAME
+            ws.append(["序号", "备注", "日前日期", "类别", "峰", "谷", "平", "均", "", "实际日期", "类别", "峰", "谷", "平", "均", "差"])
+            for off, cat in enumerate(uti.CATEGORY_ORDER):
+                r = 2 + off
+                if off == 0:
+                    ws.cell(r, 3, date(2026, 10, 1)).number_format = "yyyy-mm-dd"
+                    ws.cell(r, 10, date(2026, 9, 28)).number_format = "yyyy-mm-dd"
+                ws.cell(r, 4, cat)
+                ws.cell(r, 11, cat)
+                if cat != "西电":
+                    for ci in range(5, 9):
+                        ws.cell(r, ci, float(100 + off + ci))
+                for ci in range(12, 16):
+                    ws.cell(r, ci, float(200 + off + ci))
+                ws.cell(r, 16, f"=L{r}-E{r}" if cat != "西电" else f"=L{r}")
+            ws.merge_cells("C2:C11")
+            ws.merge_cells("J2:J11")
+            wb.save(src)
+            wb.close()
+
+            pair = uti.DailyLoadPair(
+                day_ahead_date=date(2026, 10, 2),
+                actual_date=date(2026, 9, 29),
+                day_ahead={c: (111.0, 222.0, 333.0, 444.0) for c in uti.CATEGORY_ORDER if c != "西电"},
+                actual={c: (555.0, 666.0, 777.0, 888.0) for c in uti.CATEGORY_ORDER},
+            )
+            outputs = {}
+            for mode in ("python", "rust"):
+                out = root / f"tx_{mode}.xlsx"
+                formulas = {}
+                with patch.dict(os.environ, TOOLBOX_XLSX_BACKEND=mode):
+                    bounds = uti._write_patched_workbook(
+                        src, out, template_start=2, pairs=(pair,),
+                        preserved_cells={"E12": (999.0, "General")},
+                        appended_formulas=formulas,
+                    )
+                bk = load_workbook(out, data_only=False)
+                try:
+                    s = bk[uti.SHEET_NAME]
+                    cells = [[(c.coordinate, c.value, c.number_format) for c in row] for row in s.iter_rows()]
+                    merges = sorted(str(m) for m in s.merged_cells.ranges)
+                    outputs[mode] = (bounds, sorted(formulas.items()), merges, cells)
+                finally:
+                    bk.close()
+            self.assertEqual(outputs["python"], outputs["rust"])
+
+    def test_500kv_deduplicate_filter_parity(self):
+        import sys
+
+        root_dir = Path(__file__).resolve().parents[2]
+        sys.path[:0] = [str(root_dir / "500kV断面分析"), str(root_dir / "500kV断面分析/src")]
+        import deduplicate_500kv_prices as d500
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            topo = root / "topo.md"
+            topo.write_text("## 1. 节点\n### 佛山片\n凤城，广南\n## 2. 线路\n### 佛山片\n凤城-广南\n", encoding="utf-8")
+            src = root / "prices.xlsx"
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "节点电价"
+            ws.append(["节点名称", "数据项", "00:00", "00:15", "00:30"])
+            ws.append(["其他凤城站500kV#1", "电价", 210.5, 220.25, 230.75])
+            ws.append(["其他凤城站500kV#2", "电价", 211.5, 221.25, 231.75])
+            ws.append(["广南变220kV", "电价", 100.0, 100.0, 100.0])
+            ws.append(["广南", "电价", 240.0, 250.0, 260.0])
+            ws.append(["无关站220kV", "电价", 300.0, 300.0, 300.0])
+            ws.append(["", "", "", "", ""])
+            wb.save(src)
+            wb.close()
+
+            for use_topo in (True, False):
+                results = {}
+                for mode in ("python", "rust"):
+                    out = root / f"dedup_{use_topo}_{mode}.xlsx"
+                    with patch.dict(os.environ, TOOLBOX_500KV_BACKEND=mode):
+                        res = d500.process_workbook(src, out, topo if use_topo else None)
+                    bk = load_workbook(out, data_only=True)
+                    try:
+                        rows = [(s.title, list(s.iter_rows(values_only=True))) for s in bk.worksheets]
+                    finally:
+                        bk.close()
+                    results[mode] = (res.kept_rows, res.removed_rows, res.processed_sheets, rows)
+                self.assertEqual(results["python"], results["rust"])
+
+    def test_forecast_fast_frame_and_features_parity(self):
+        import sys
+        import numpy as np
+        import pandas as pd
+        from pandas.testing import assert_frame_equal, assert_series_equal
+
+        root_dir = Path(__file__).resolve().parents[2]
+        sys.path.insert(0, str(root_dir / "广东电价预测"))
+        import update_gdfire_data as ug
+        from gd_price_forecast import features as gd_f
+
+        rng = np.random.default_rng(7)
+        days = pd.date_range("2026-01-01", periods=50)
+        slots = [f"{h:02d}:{m:02d}" for h in range(24) for m in (0, 15, 30, 45)]
+        n = len(days) * 96
+        df = pd.DataFrame({
+            "日期": days.repeat(96),
+            "时刻": slots * len(days),
+            "全省日前平均电价": np.round(rng.normal(320, 40, n), 4),
+            "日前统调负荷(MW)": np.round(rng.normal(90000, 5000, n), 2),
+            "日前风电出力(MW)": np.round(rng.uniform(0, 4000, n), 2),
+            "日前光伏出力(MW)": np.round(rng.uniform(0, 5000, n), 2),
+            "日前B类竞价空间(MW)": np.round(rng.normal(55000, 4000, n), 2),
+        })
+        df.loc[5, "全省日前平均电价"] = np.nan
+        df.loc[10, "日前统调负荷(MW)"] = 1e-5
+        df.loc[11, "日前统调负荷(MW)"] = 123456789012345.0
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            frames = {}
+            feats = {}
+            for mode in ("python", "rust"):
+                out = root / f"m_{mode}.xlsx"
+                with patch.dict(os.environ, TOOLBOX_XLSX_BACKEND=mode, TOOLBOX_FEATURE_BACKEND=mode):
+                    ug.write_large_xlsx(df, out, "整合数据")
+                    loaded = native.read_model_frame(out)
+                    frames[mode] = loaded
+                    feats[mode] = gd_f.build_features(loaded, exogenous_mode="lagged", supply=True, holidays=True, daily_context=True)
+            assert_frame_equal(frames["python"], frames["rust"], check_exact=True)
+            assert_frame_equal(feats["python"][0], feats["rust"][0], check_exact=True)
+            assert_series_equal(feats["python"][1], feats["rust"][1], check_exact=True)
+            assert_frame_equal(feats["python"][2], feats["rust"][2], check_exact=True)

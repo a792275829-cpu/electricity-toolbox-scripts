@@ -9,6 +9,7 @@ mod cells;
 mod chart;
 mod columns;
 mod compute;
+mod dedup500;
 mod features;
 mod forecast;
 mod frame;
@@ -19,11 +20,14 @@ mod nodes;
 mod report;
 mod sections;
 mod snapshot;
+mod spot_patch;
 mod stats;
 mod styled;
 mod template;
+mod tx_patch;
 mod wps;
 mod wps_formula;
+mod wps_read;
 
 #[derive(Deserialize)]
 struct Request {
@@ -71,9 +75,15 @@ fn execute(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
             "operations": [
                 "write_report", "snapshot_rows", "read_template", "read_columns", "node_prices", "chart_scan", "chart_bars", "section_gaps", "forecast_history",
                 "forecast_days", "forecast_calendar", "forecast_increment", "unmix", "sheet_data", "read_frame", "read_frame_binary", "write_frame", "write_frame_numeric", "wps_url_choices",
-                "market_manual", "read_topology", "wps_formula_caches", "inspect_benefit", "patch_benefit", "read_styled", "workbook_stats", "inspect_market", "patch_market"
+                "market_manual", "read_topology", "wps_formula_caches", "inspect_benefit", "patch_benefit", "read_styled", "workbook_stats", "inspect_market", "patch_market",
+                "workbook_sheets", "wps_read_ranges", "patch_spot", "patch_transaction", "filter_500kv"
             ]
         })),
+        "workbook_sheets" => wps_read::sheets(&request.path),
+        "wps_read_ranges" => wps_read::read_ranges(&request.path, request.payload),
+        "patch_spot" => spot_patch::patch(&request.path, request.payload),
+        "patch_transaction" => tx_patch::patch(&request.path, request.payload),
+        "filter_500kv" => dedup500::filter_workbook(&request.path, request.payload),
         "market_manual" => market::execute(&request.payload).map_err(Into::into),
         "inspect_benefit" => benefit::inspect(&request.path, request.payload),
         "patch_benefit" => benefit::patch(&request.path, request.payload),

@@ -769,6 +769,76 @@ def verify_package_preservation(
                 raise RuntimeError(f"XLSX 非目标部件被改动：{original.name} / {name}")
 
 
+def _patch_xlsx_values_native(
+    original: Path,
+    temporary: Path,
+    changes: dict[str, dict[int, tuple[float, ...]]],
+    *,
+    date_extensions: dict[str, dict[int, date]] | None,
+    epoch,
+) -> bool:
+    import subprocess
+    from toolbox_shared import native_excel
+
+    mode = native_excel.backend_mode()
+    if mode == "python":
+        return False
+    binary = native_excel.native_binary()
+    if binary is None:
+        if mode == "rust":
+            raise RuntimeError("未安装 Rust Excel 补丁后端")
+        return False
+    has_extensions = bool(date_extensions and any(date_extensions.values()))
+    if has_extensions and epoch is None:
+        from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900
+
+        with zipfile.ZipFile(original) as archive:
+            root = ElementTree.fromstring(archive.read("xl/workbook.xml"))
+        pr = root.find(f"{{{MAIN_NS}}}workbookPr")
+        epoch = (
+            CALENDAR_MAC_1904
+            if pr is not None and pr.attrib.get("date1904") in {"1", "true"}
+            else CALENDAR_WINDOWS_1900
+        )
+    sheets_payload: dict[str, dict[str, Any]] = {}
+    for sheet_name, rows in changes.items():
+        ext_map = (date_extensions or {}).get(sheet_name, {})
+        sheets_payload[sheet_name] = {
+            "date_extensions": [
+                [int(row), float(to_excel(day, epoch))]
+                for row, day in sorted(ext_map.items())
+            ],
+            "row_values": [
+                [int(row), [float(v) for v in vals]]
+                for row, vals in sorted(rows.items())
+            ],
+        }
+    try:
+        response = native_excel.call(
+            binary,
+            "patch_spot",
+            original,
+            payload={"output_path": str(temporary), "sheets": sheets_payload},
+        )
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        detail = (exc.stderr or "").strip() if isinstance(exc, subprocess.CalledProcessError) else str(exc)
+        if any(
+            marker in detail
+            for marker in ("XLSX 包内未找到工作表", "接续日期区域包含合并单元格", "工作表 XML")
+        ):
+            raise RuntimeError(detail) from exc
+        if mode == "rust":
+            raise
+        return False
+    if response.get("written") is not True:
+        if mode == "rust":
+            raise RuntimeError("Rust 现货补丁未确认完成")
+        return False
+    changed_parts = set(response.get("changed_parts") or ())
+    verify_package_preservation(original, temporary, changed_parts)
+    return True
+
+
 def patch_xlsx_values(
     original: Path,
     temporary: Path,
@@ -777,6 +847,14 @@ def patch_xlsx_values(
     date_extensions: dict[str, dict[int, date]] | None = None,
     epoch=None,
 ) -> None:
+    if _patch_xlsx_values_native(
+        original,
+        temporary,
+        changes,
+        date_extensions=date_extensions,
+        epoch=epoch,
+    ):
+        return
     sheet_paths = xlsx_sheet_paths(original)
     part_changes: dict[str, dict[int, tuple[float, ...]]] = {}
     part_dates = {}

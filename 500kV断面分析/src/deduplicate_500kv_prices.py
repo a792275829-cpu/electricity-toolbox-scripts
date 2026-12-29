@@ -99,6 +99,125 @@ def _indexed_topology_matcher(nodes):
     return match
 
 
+def _try_native_filter(
+    input_path: Path,
+    output_path: Path,
+    topology_nodes: list[str] | None,
+) -> ProcessResult | None:
+    import subprocess
+    from src.price_xlsx_backend import PriceWorkbook, backend_mode, native_binary
+    from toolbox_shared.native_excel import call as native_call
+
+    mode = backend_mode()
+    if mode == "python":
+        return None
+    binary = native_binary()
+    if binary is None:
+        if mode == "rust":
+            raise RuntimeError("未安装 500kV Rust Excel 后端，请先运行 native/price-xlsx/build.py")
+        return None
+    try:
+        response = native_call(
+            binary,
+            "filter_500kv",
+            input_path,
+            payload={"topology_nodes": topology_nodes},
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        if mode == "rust":
+            raise
+        return None
+    if not response.get("fast"):
+        return None
+
+    output = PriceWorkbook(binary)
+    kept_rows = 0
+    removed_rows = int(response.get("removed_rows", 0))
+    processed_sheets = 0
+    seen: set[tuple[object, ...]] = set()
+    topology_groups: dict[tuple[str, object], dict[str, object]] = {}
+    topology_sheet_title: str | None = None
+    topology_time_headers: list[str] | None = None
+
+    for sheet_data in response.get("sheets", ()):
+        processed_sheets += 1
+        title = str(sheet_data["title"])
+        time_headers = list(sheet_data["time_headers"])
+        output_rows = []
+        for row_item in sheet_data["rows"]:
+            node_name = row_item["node"]
+            data_item = row_item["data_item"]
+            price_values = tuple(row_item["prices"])
+            if topology_nodes is not None:
+                topology_node = row_item["topology_node"]
+                if topology_node is None:
+                    removed_rows += 1
+                    continue
+                if topology_time_headers is None:
+                    topology_time_headers = time_headers
+                    topology_sheet_title = title
+                elif topology_time_headers != time_headers:
+                    raise ValueError("包含拓扑节点的工作表分时时间列不一致，无法合并")
+                is_500kv = bool(row_item["is_500kv"])
+                group_key = (topology_node, _normalize_key_value(data_item))
+                group = topology_groups.get(group_key)
+                if group is None:
+                    topology_groups[group_key] = {
+                        "node": topology_node,
+                        "data_item": data_item,
+                        "price_rows": [price_values],
+                        "has_500kv": is_500kv,
+                    }
+                    kept_rows += 1
+                else:
+                    if is_500kv and not group["has_500kv"]:
+                        group["price_rows"] = [price_values]
+                        group["has_500kv"] = True
+                    elif is_500kv == group["has_500kv"]:
+                        group["price_rows"].append(price_values)
+                    removed_rows += 1
+                continue
+
+            normalized_name = normalize_node_name(node_name)
+            dedupe_key = (
+                _normalize_key_value(data_item),
+                *(_normalize_key_value(value) for value in price_values),
+            )
+            if dedupe_key in seen:
+                removed_rows += 1
+                continue
+            seen.add(dedupe_key)
+            output_rows.append([normalized_name, data_item, *price_values])
+            kept_rows += 1
+
+        if output_rows:
+            output_sheet = output.create_sheet(_safe_sheet_title(title, output.sheetnames))
+            output_sheet.append(["节点名称", "数据项", *time_headers])
+            for output_row in output_rows:
+                output_sheet.append(output_row)
+
+    if topology_groups:
+        output_sheet = output.create_sheet(
+            _safe_sheet_title(topology_sheet_title or "500kV节点电价", output.sheetnames)
+        )
+        output_sheet.append(["节点名称", "数据项", *(topology_time_headers or [])])
+        for group in topology_groups.values():
+            output_sheet.append(
+                [
+                    group["node"],
+                    group["data_item"],
+                    *_average_price_rows(group["price_rows"]),
+                ]
+            )
+
+    if kept_rows == 0:
+        raise ValueError(f"没有找到可输出的500kV节点行: {input_path}")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output.save(output_path)
+    return ProcessResult(input_path, output_path, kept_rows, removed_rows, processed_sheets)
+
+
 def process_workbook(
     input_path: Path,
     output_path: Path | None = None,
@@ -107,6 +226,9 @@ def process_workbook(
     input_path = Path(input_path)
     output_path = Path(output_path) if output_path is not None else default_output_path(input_path)
     topology_nodes = load_topology_nodes(topology_path) if topology_path is not None else None
+    native_result = _try_native_filter(input_path, output_path, topology_nodes)
+    if native_result is not None:
+        return native_result
     match_node = _indexed_topology_matcher(topology_nodes) if topology_nodes is not None else None
 
     source, output = open_price_workbooks(input_path)
