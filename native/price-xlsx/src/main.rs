@@ -11,6 +11,7 @@ mod compute;
 mod features;
 mod forecast;
 mod frame;
+mod frame_read;
 mod market;
 mod nodes;
 mod report;
@@ -65,7 +66,7 @@ fn execute(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
             "stream": true,
             "operations": [
                 "write_report", "snapshot_rows", "read_template", "read_columns", "node_prices", "chart_scan", "chart_bars", "section_gaps", "forecast_history",
-                "forecast_days", "forecast_calendar", "forecast_increment", "unmix", "sheet_data", "read_frame", "write_frame", "write_frame_numeric", "wps_url_choices",
+                "forecast_days", "forecast_calendar", "forecast_increment", "unmix", "sheet_data", "read_frame", "read_frame_binary", "write_frame", "write_frame_numeric", "wps_url_choices",
                 "market_manual", "read_topology", "wps_formula_caches"
             ]
         })),
@@ -90,6 +91,9 @@ fn execute(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
         "read_columns" => columns::read(&request.path, request.payload),
         "read_cells" => cells::read(&request.path, &request.selected),
         "read_frame" => cells::frame(&request.path, &request.selected),
+        "read_frame_binary" => {
+            frame_read::read_binary(&request.path, &request.selected, &request.payload)
+        }
         "read_cells_many" => {
             let books: Vec<Value> = request
                 .paths

@@ -313,12 +313,146 @@ class ValueWorkbook:
         pass
 
 
+def _try_read_binary_frame(binary, source, preferred):
+    """Attempt single-pass Rust columnar binary read with exact pandas parity."""
+    import numpy as np
+    import pandas as pd
+    from pandas._libs.parsers import STR_NA_VALUES
+
+    with tempfile.TemporaryDirectory(prefix="toolbox-frame-read-") as tmp_dir:
+        response = call(
+            binary,
+            "read_frame_binary",
+            source,
+            selected=[preferred],
+            payload={"output_dir": tmp_dir},
+        )
+        if not response.get("fast"):
+            return None
+        epoch1904 = bool(response["epoch1904"])
+        epoch = CALENDAR_MAC_1904 if epoch1904 else CALENDAR_WINDOWS_1900
+        custom = response["custom_formats"]
+        format_ids = response["format_ids"]
+        formats = [
+            custom.get(str(fid), BUILTIN_FORMATS.get(fid, "General"))
+            for fid in format_ids
+        ]
+        if any(fid >= 164 and str(fid) not in custom for fid in format_ids):
+            raise ValueError("缺失的 Excel 数字格式")
+        date_formats = [is_date_format(fmt) for fmt in formats]
+        duration_formats = [is_timedelta_format(fmt) for fmt in formats]
+
+        nrows = int(response["nrows"])
+        headers = response["headers"]
+        col_specs = response["columns"]
+        if len(headers) != len(col_specs):
+            return None
+
+        f64_path = Path(response["f64_path"])
+        i32_path = Path(response["i32_path"])
+        f64_all = np.fromfile(f64_path, dtype="<f8") if f64_path.stat().st_size else np.empty(0, dtype="<f8")
+        i32_all = np.fromfile(i32_path, dtype="<i4") if i32_path.stat().st_size else np.empty(0, dtype="<i4")
+
+        data = {}
+        for name, spec in zip(headers, col_specs, strict=True):
+            kind = spec["kind"]
+            if kind == "empty":
+                data[name] = np.full(nrows, np.nan, dtype=np.float64)
+            elif kind == "numeric":
+                offset = int(spec["offset"])
+                arr = f64_all[offset : offset + nrows]
+                if len(arr) != nrows:
+                    raise ValueError("Rust 二进制数值列长度不匹配")
+                style_ids = spec["style_ids"]
+                if any(sid >= len(date_formats) for sid in style_ids):
+                    raise ValueError("无效的 Excel 样式索引")
+                if any(duration_formats[sid] for sid in style_ids):
+                    return None
+                has_date = any(date_formats[sid] for sid in style_ids)
+                has_non_date = any(not date_formats[sid] for sid in style_ids)
+                if has_date and has_non_date:
+                    return None
+                if has_date:
+                    finite = arr[np.isfinite(arr)]
+                    if len(finite) == 0:
+                        data[name] = pd.Series(pd.NaT, index=range(nrows), dtype="datetime64[ns]")
+                    elif (
+                        (epoch1904 or np.all(finite >= 60.0))
+                        and np.all(np.floor(finite) == finite)
+                    ):
+                        origin = "1904-01-01" if epoch1904 else "1899-12-30"
+                        data[name] = pd.to_datetime(arr, unit="D", origin=origin)
+                    else:
+                        # Fractional times or pre-1900-03-01 serials: exact openpyxl conversion on unique values.
+                        uniq, inv = np.unique(finite, return_inverse=True)
+                        converted = np.array(
+                            [pd.Timestamp(from_excel(float(v), epoch=epoch)) for v in uniq],
+                            dtype="datetime64[ns]",
+                        )
+                        out = np.full(nrows, np.datetime64("NaT", "ns"), dtype="datetime64[ns]")
+                        out[np.isfinite(arr)] = converted[inv]
+                        data[name] = out
+                else:
+                    if spec["all_int"] and not spec["has_empty"]:
+                        data[name] = arr.astype(np.int64)
+                    else:
+                        data[name] = arr.copy()
+            elif kind == "string":
+                offset = int(spec["offset"])
+                codes = i32_all[offset : offset + nrows]
+                if len(codes) != nrows:
+                    raise ValueError("Rust 二进制文本列长度不匹配")
+                vocab = spec["vocab"]
+                mapped = []
+                non_na = 0
+                for text in vocab:
+                    if text in STR_NA_VALUES:
+                        mapped.append(np.nan)
+                        continue
+                    stripped = text.strip()
+                    if stripped.lower() in {"true", "false"}:
+                        return None
+                    try:
+                        float(stripped)
+                        return None
+                    except ValueError:
+                        pass
+                    non_na += 1
+                    mapped.append(text)
+                if non_na == 0:
+                    data[name] = np.full(nrows, np.nan, dtype=np.float64)
+                else:
+                    lookup = np.empty(len(mapped) + 1, dtype=object)
+                    lookup[0] = np.nan
+                    for idx, val in enumerate(mapped, start=1):
+                        lookup[idx] = val
+                    data[name] = lookup[codes + 1]
+            else:
+                return None
+        return pd.DataFrame(data)
+
+
 def read_model_frame(path, preferred="整合数据"):
     """Retain pandas' own Excel header/NA/dtype inference with native values."""
     import pandas as pd
     if backend_mode() == "python" or (backend_mode() == "auto" and native_binary() is None):
         with pd.ExcelFile(path) as excel:
             return pd.read_excel(excel, sheet_name=preferred if preferred in excel.sheet_names else excel.sheet_names[0])
+    binary = native_binary()
+    transport = os.environ.get("TOOLBOX_FRAME_TRANSPORT", "file")
+    if transport not in {"pipe", "file"}:
+        raise ValueError(f"未知大表传输方式: {transport}")
+    if binary is not None and transport == "file":
+        try:
+            fast = _try_read_binary_frame(binary, path, preferred)
+            if fast is not None:
+                return fast
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            if backend_mode() == "rust":
+                raise
+            fallback_warning(exc)
+            with pd.ExcelFile(path) as excel:
+                return pd.read_excel(excel, sheet_name=preferred if preferred in excel.sheet_names else excel.sheet_names[0])
     from pandas.io.excel._openpyxl import OpenpyxlReader
     from pandas.io.common import IOHandles
     class NativeReader(OpenpyxlReader):
