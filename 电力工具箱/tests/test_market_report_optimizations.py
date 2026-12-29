@@ -380,5 +380,60 @@ class PdfPairPublicationTests(unittest.TestCase):
             self.assertFalse(list(root.rglob("*.lock")))
 
 
+class StyledWorkbookReaderTests(unittest.TestCase):
+    def test_styled_reader_matches_openpyxl_styles_merges_dimensions_and_lazy_sheets(self):
+        import openpyxl
+        from openpyxl.cell.cell import MergedCell
+        from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+        from gd_power_report import clearing_table_view
+        from toolbox_shared.styled_excel import load_styled_workbook
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "multi.xlsx"
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "新"
+            ws["A1"] = "标题\r\n换行"
+            ws["A1"].font = Font(name="微软雅黑", size=14, bold=True, color="FF112233")
+            ws["A1"].fill = PatternFill("solid", fgColor="FFD9E1F2")
+            ws["A1"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            ws["A1"].border = Border(left=Side(style="thin", color="000000"), top=Side(style="medium", color="FF0000"))
+            ws["C2"].border = Border(right=Side(style="thick", color="00FF00"), bottom=Side(style="double", color="0000FF"))
+            ws.merge_cells("A1:C2")
+            ws["A3"] = date(2026, 9, 22)
+            ws["A3"].number_format = 'yyyy/m/d"分公司日前出清复盘"'
+            ws["B3"] = -12.345
+            ws["B3"].number_format = "0.00;[Red]-0.00"
+            ws["C3"] = "#DIV/0!"
+            ws.row_dimensions[2].height = 24.5
+            ws.row_dimensions[4].hidden = True
+            ws.column_dimensions["A"].width = 28.5
+            # Add extra sheets beyond eager_limit so lazy on-demand sheet loading is exercised.
+            for idx in range(10):
+                extra = wb.create_sheet(f"附表{idx}")
+                extra["B2"] = f"延迟内容{idx}"
+            wb.save(path)
+            wb.close()
+
+            with mock.patch.dict(os.environ, TOOLBOX_XLSX_BACKEND="rust"):
+                native_wb = load_styled_workbook(path, selected=("新",), prefixes=("快报",), eager_limit=4)
+            py_wb = openpyxl.load_workbook(path, data_only=True, read_only=False)
+            try:
+                self.assertEqual(native_wb.sheetnames, py_wb.sheetnames)
+                self.assertEqual(
+                    clearing_table_view._table_model(native_wb["新"], "A1:C4", clearing_table_view._theme_colors(native_wb)),
+                    clearing_table_view._table_model(py_wb["新"], "A1:C4", clearing_table_view._theme_colors(py_wb)),
+                )
+                self.assertIsInstance(native_wb["新"]["B1"], MergedCell)
+                self.assertIsNone(native_wb["新"]["B1"].value)
+                # Non-prefetched sheet loads lazily and matches exact cell value.
+                self.assertFalse(native_wb["附表7"]._loaded)
+                self.assertEqual(native_wb["附表7"]["B2"].value, "延迟内容7")
+                self.assertTrue(native_wb["附表7"]._loaded)
+            finally:
+                native_wb.close()
+                py_wb.close()
+
+
 if __name__ == "__main__":
     unittest.main()

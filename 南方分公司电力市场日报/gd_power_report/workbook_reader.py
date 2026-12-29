@@ -7,14 +7,29 @@ from pathlib import Path
 import sys
 import warnings
 
-from openpyxl import load_workbook as _load_workbook
+from openpyxl import load_workbook as _openpyxl_load_workbook
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from toolbox_shared.native_excel import load_value_workbook as _load_value_workbook
+from toolbox_shared.native_excel import excel_session, load_value_workbook as _load_value_workbook
+from toolbox_shared.styled_excel import load_styled_workbook as _load_styled_workbook
 
 _workbooks: ContextVar[dict | None] = ContextVar("report_workbooks", default=None)
+_REPORT_SELECTED_SHEETS = ("新快报", "新", "分公司", "基础信息", "日报", "日前")
+_REPORT_SHEET_PREFIXES = ("快报",)
+
+
+def _load_workbook(path, **kwargs):
+    if kwargs.get("data_only") is True and kwargs.get("read_only") is False:
+        styled = _load_styled_workbook(
+            path,
+            selected=_REPORT_SELECTED_SHEETS,
+            prefixes=_REPORT_SHEET_PREFIXES,
+        )
+        if styled is not None:
+            return styled
+    return _openpyxl_load_workbook(path, **kwargs)
 
 
 def _read_report_input(path, **kwargs):
@@ -52,7 +67,8 @@ def reuse_workbook_inputs(function):
         cache = {}
         token = _workbooks.set(cache)
         try:
-            return function(*args, **kwargs)
+            with excel_session():
+                return function(*args, **kwargs)
         finally:
             _workbooks.reset(token)
             for workbook in cache.values():
