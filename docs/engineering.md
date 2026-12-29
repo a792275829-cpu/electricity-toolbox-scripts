@@ -50,17 +50,15 @@
 | `read_template` | 交易历史分组检查取 Sheet1 的 C:O，现货更新一次读取日前价格、实时价格两表。保留公式与空白样式，openpyxl 独立回读 |
 | `read_columns` | 选列保留行号。交易表尾取 Sheet1 的 C/D/J/K 核对 D / D-3 及字段顺序。每日汇报取基础信息 A2、快报及上网电量。检修取表名及 A1:H30 电价表头前日期 |
 | `read_cells` / `read_cells_many` | 电量汇总、市场日报复盘；批量只读值与数字格式（保留 1900/1904 日期、公式缓存、大整数文本） |
-| `read_frame` / `read_frame_binary` / `write_frame` / `write_frame_numeric` | 广东预测总表；单遍二进制列式读取（`.f64` 数值/日期列 + 字典编码文本列）与流式 ZIP 写入，保留 16 位有效数字与 XML 字节一致 |
-| `write_report` | 交易出力偏差、500kV 断面报表流式写入并压缩，回读后原子替换。自动模式下少于 2048 格用 Python |
-| `snapshot_rows` | 预测、交易、现货、市场表与功率收益表写后按行筛选 XML，保留共享公式主行，由 openpyxl 独立回读值、格式与样式 |
-| `inspect_benefit` / `patch_benefit` | 功率调整收益统计表按月份流式检查目标列与合并边界，稀疏补丁写回并原样拷贝未改部件（共享公式主格回退 Python 翻译），配合 `snapshot_rows` 独立回读 |
-| `read_styled` | 南方分公司电力市场日报定向解析所需工作表的值、合并区间、行列尺寸与样式索引，复用 openpyxl 样式表/主题色并支持按需懒加载其他工作表 |
-| `wps_url_choices` / `wps_formula_caches` | WPS 写入工具；不截断含括号标题，流式检查选区缺失公式缓存 |
+| `read_frame` / `read_frame_binary` / `write_frame` / `write_frame_numeric` | 广东预测总表；单遍二进制列式读取与流式 ZIP 写入，保留 16 位有效数字与 XML 一致 |
+| `write_report` | 偏差报表与 500kV 断面报表流式写入压缩，回读后原子替换（自动模式 `<2048` 格用 Python） |
+| `snapshot_rows` | 预测、交易、现货、市场表与收益表按行切片 XML，保留共享公式主行，openpyxl 独立回读 |
+| `inspect_benefit` / `patch_benefit` | 功率收益表按月检查目标列与合并边界，稀疏补丁并原样拷贝未改部件（共享公式主格回退 Python） |
+| `read_styled` | 南方市场日报定向读所需表的值、合并格、行列尺寸与样式索引，复用 openpyxl 样式并懒加载余表 |
+| `wps_url_choices` / `wps_formula_caches` | WPS 写入工具；保留含括号标题，流式检查选区缺失公式缓存 |
 | `market_manual` | 南方日报 36 格补录 |
 
-- `TOOLBOX_XLSX_BACKEND` 控制 Excel 读写，`TOOLBOX_500KV_BACKEND` 控制断面和检修，`TOOLBOX_COMPUTE_BACKEND` 控制 PDF 图表，`TOOLBOX_FEATURE_BACKEND` 控制预测。默认 `auto` 在预测小批次、模板或回读 XML 小于 96 KiB、模板超过 32 MiB、后端不可用时用 Python。`python` 用于对照，`rust` 严格报错。`--native` 开启四项严格模式。
+- `TOOLBOX_XLSX_BACKEND`（Excel 读写）、`TOOLBOX_500KV_BACKEND`（断面/检修）、`TOOLBOX_COMPUTE_BACKEND`（PDF 图表）、`TOOLBOX_FEATURE_BACKEND`（预测）默认 `auto`（小批次、`<96 KiB`、`>32 MiB` 模板或后端缺失时用 Python）；`python` 对照，`rust` 严格报错，`--native` 开启四项严格模式。
 - `TOOLBOX_BENEFIT_INSPECT_BACKEND` / `TOOLBOX_BENEFIT_VERIFY_BACKEND`（auto/full/stream）、`TOOLBOX_FRAME_TRANSPORT`（file/pipe）、`TOOLBOX_FORECAST_MERGE`（incremental/full）、`TOOLBOX_EXCEL_SESSION`（auto/oneshot/session，4 项 / 16 MiB）均默认首项。
-- `cargo test --manifest-path native/price-xlsx/Cargo.toml --locked` 和 `TOOLBOX_XLSX_BACKEND=rust` 下的 `电力工具箱/tests/test_native_excel.py` 验证后端。
-- `.venv/bin/python native/price-xlsx/benchmark_kernels.py --repeats 5` 交替核对合成数据。每日汇报测三表取数，检修测运行日，断面不含导出，图表从 RGB 起算。
-- `benchmark_publication.py --baseline-dir <已构建的旧版源码目录>` 对比四项保存耗时与 XML。加 `--reports-only` 仅测偏差报表导出和断面分析（含导出）。
-- `benchmark_hotspots_round2.py --baseline-dir <已构建的旧版源码目录>`（加 `--real` 使用本机真实样本）对比总表二进制读写、功率收益更新和市场日报定向带样式读取。
+- 验证：`cargo test --manifest-path native/price-xlsx/Cargo.toml --locked` 与 `TOOLBOX_XLSX_BACKEND=rust` 下 `test_native_excel.py`。
+- 基准：`benchmark_kernels.py --repeats 5`、`benchmark_publication.py --baseline-dir <旧源码>`（`--reports-only` 仅测报表）、`benchmark_hotspots_round2.py --baseline-dir <旧源码>`（`--real` 用本机样本）。

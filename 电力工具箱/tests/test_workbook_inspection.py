@@ -105,11 +105,16 @@ class WorkbookInspectionTests(unittest.TestCase):
             book.active['A27'].border = Border(bottom=Side(style='thick'))
             book.save(path); book.close()
             full = self.inspect(path,'full')
-            with self.assertRaisesRegex(UnsupportedInspection,'边框'):
-                self.inspect(path,'stream')
-            with self.assertWarns(RuntimeWarning):
-                automatic = self.inspect(path,'auto')
-            self.assertEqual(asdict(full),asdict(automatic))
+            with patch.dict(os.environ, TOOLBOX_XLSX_BACKEND='python'):
+                with self.assertRaisesRegex(UnsupportedInspection,'边框'):
+                    self.inspect(path,'stream')
+                with self.assertWarns(RuntimeWarning):
+                    automatic = self.inspect(path,'auto')
+                self.assertEqual(asdict(full),asdict(automatic))
+            # Rust inspect_benefit handles non-target-column border merges directly without fallback.
+            with patch.dict(os.environ, TOOLBOX_XLSX_BACKEND='rust'):
+                self.assertEqual(asdict(full), asdict(self.inspect(path, 'stream')))
+                self.assertEqual(asdict(full), asdict(self.inspect(path, 'auto')))
 
     def test_missing_input_keeps_general_format_with_custom_style_zero(self):
         from openpyxl import load_workbook

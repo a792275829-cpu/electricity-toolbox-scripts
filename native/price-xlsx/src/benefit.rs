@@ -529,7 +529,10 @@ pub fn inspect(path: &str, payload: Value) -> Result<Value, Error> {
                         }
                         if cell_col == 1 {
                             if has_f && f_is_shared_follower && f_buf.is_empty() {
-                                return Err("A列共享公式从属单元格需完整工作簿解析".into());
+                                return Ok(json!({
+                                    "protocol": 1,
+                                    "unsupported": "A列共享公式从属单元格需完整工作簿解析",
+                                }));
                             }
                             let formula = if has_f {
                                 Some(format!("={f_buf}"))
@@ -631,7 +634,10 @@ pub fn inspect(path: &str, payload: Value) -> Result<Value, Error> {
                 && (left != right || top != bottom)
                 && spec.target_columns.iter().any(|&c| left <= c && c <= right)
             {
-                return Err("数据区合并单元格需要原样式处理".into());
+                return Ok(json!({
+                    "protocol": 1,
+                    "unsupported": "数据区合并单元格需要原样式处理",
+                }));
             }
             for r in top..=bottom {
                 for c in left..=right {

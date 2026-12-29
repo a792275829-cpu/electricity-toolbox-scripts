@@ -260,6 +260,8 @@ def _load_native_benefit_pair(
     if requested_months is not None:
         payload["requested_months"] = sorted(requested_months)
     response = native_call(binary, "inspect_benefit", path, payload=payload)
+    if response.get("unsupported"):
+        raise UnsupportedInspection(str(response["unsupported"]))
     # Load only styles.xml (~1ms) so CellTarget.style_id matches openpyxl's IndexedList semantics identically.
     reader = ExcelReader(path, read_only=True, data_only=False, keep_links=False)
     try:
