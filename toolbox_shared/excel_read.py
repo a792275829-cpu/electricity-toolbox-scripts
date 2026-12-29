@@ -30,6 +30,41 @@ def read_cell_snapshots(
     return result
 
 
+def read_cell_style_snapshots(
+    workbook, requests: Iterable[tuple[str, str]],
+) -> dict[tuple[str, str], tuple[Any, str | None, int]]:
+    from openpyxl.styles.cell_style import StyleArray
+
+    grouped = defaultdict(lambda: defaultdict(dict))
+    result: dict[tuple[str, str], tuple[Any, str | None, int]] = {}
+    for sheet_name, coordinate in requests:
+        row, column = coordinate_to_tuple(coordinate)
+        grouped[sheet_name][row][column] = coordinate
+        result[(sheet_name, coordinate)] = (None, None, 0)
+    styles = getattr(workbook, "_cell_styles", None)
+    for sheet_name, requested_rows in grouped.items():
+        columns = [column for row in requested_rows.values() for column in row]
+        first_column, last_column = min(columns), max(columns)
+        rows = workbook[sheet_name].iter_rows(
+            min_row=min(requested_rows), max_row=max(requested_rows),
+            min_col=first_column, max_col=last_column,
+        )
+        for row_number, cells in enumerate(rows, start=min(requested_rows)):
+            for column, coordinate in requested_rows.get(row_number, {}).items():
+                cell = cells[column - first_column]
+                raw_style_id = getattr(cell, "_style_id", None)
+                if raw_style_id is not None and styles is not None:
+                    style_id = styles.add(styles[raw_style_id])
+                elif hasattr(cell, "style_id"):
+                    style_id = cell.style_id
+                elif styles is not None:
+                    style_id = styles.add(StyleArray())
+                else:
+                    style_id = 0
+                result[(sheet_name, coordinate)] = (cell.value, cell.number_format, int(style_id))
+    return result
+
+
 def load_snapshot_workbook(path, requests, *, data_only=False):
     """Open just the requested rows for independent post-save checks.
 

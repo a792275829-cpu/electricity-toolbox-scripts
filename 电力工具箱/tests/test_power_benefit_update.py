@@ -369,6 +369,36 @@ class PowerBenefitTests(unittest.TestCase):
                                 self.assertEqual(actual.value, cell.value)
                     a.close(); b.close()
 
+    def test_non_target_merge_with_border_uses_rust_stream_and_matches_full(self):
+        from openpyxl.styles import Border, Side
+        import warnings
+
+        m = self.module
+        day = date(2026, 10, 16)
+        with tempfile.TemporaryDirectory() as folder:
+            path = self.haifeng_template(folder)
+            book = openpyxl.load_workbook(path)
+            ws = book["10月份"]
+            # Merge A4:A27 with a differing bottom border on A27 (real workbook pattern)
+            ws.merge_cells("A4:A27")
+            ws["A27"].border = Border(bottom=Side(style="thin", color="000000"))
+            book.save(path)
+            book.close()
+
+            with patch.dict("os.environ", TOOLBOX_BENEFIT_INSPECT_BACKEND="full", TOOLBOX_XLSX_BACKEND="python"):
+                expected_plan = m.inspect_workbook(path, start_date=day, end_date=day)
+            with warnings.catch_warnings(record=True) as caught, patch.dict(
+                "os.environ", TOOLBOX_BENEFIT_INSPECT_BACKEND="auto", TOOLBOX_BENEFIT_VERIFY_BACKEND="auto",
+                TOOLBOX_XLSX_BACKEND="rust",
+            ):
+                warnings.simplefilter("always")
+                actual_plan = m.inspect_workbook(path, start_date=day, end_date=day)
+                self.assertEqual(actual_plan, expected_plan)
+                series = {day: {col: tuple(float(i + 1.5) for i in range(24)) for col in m.FIELDS}}
+                prepared = m.prepare_workbook(actual_plan, series)
+                prepared.temporary.unlink(missing_ok=True)
+                self.assertEqual([w for w in caught if issubclass(w.category, RuntimeWarning)], [])
+
 
 
 

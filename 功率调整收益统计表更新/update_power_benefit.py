@@ -33,8 +33,10 @@ from toolbox_shared.task_cancellation import cancellation_checkpoint
 from toolbox_shared.auth_loader import load_login_module
 from toolbox_shared.credentials import read_login_config
 from toolbox_shared.dates import parse_date_input
-from toolbox_shared.excel_read import read_cell_snapshots
-from toolbox_shared.native_excel import load_value_workbook
+from toolbox_shared.excel_read import (
+    load_snapshot_workbook, read_cell_snapshots, read_cell_style_snapshots,
+)
+from toolbox_shared.native_excel import backend_mode, call as native_call, load_value_workbook, native_binary
 from toolbox_shared.workbook_inspection import load_inspection_pair, UnsupportedInspection
 from toolbox_shared.workbook_commit import (
     FileFingerprint, assert_workbook_unchanged, commit_workbooks, workbook_fingerprint,
@@ -185,6 +187,148 @@ def hour_of(value: Any) -> int | None:
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class _NativeBenefitCell:
+    value: Any
+    coordinate: str
+    number_format: str
+    _style: Any
+    _styles: Any
+
+    @property
+    def style_id(self) -> int:
+        return int(self._styles.add(self._style))
+
+
+class _NativeBenefitSheet:
+    def __init__(self, title: str, max_row: int, cells: dict[tuple[int, int], _NativeBenefitCell], styles: Any, default_style: Any):
+        self.title = title
+        self.max_row = max_row
+        self._cells = cells
+        self._styles = styles
+        self._default_style = default_style
+
+    def cell(self, row: int, column: int) -> _NativeBenefitCell:
+        item = self._cells.get((row, column))
+        if item is not None:
+            return item
+        return _NativeBenefitCell(
+            None, f"{openpyxl.utils.get_column_letter(column)}{row}", "General",
+            self._default_style, self._styles,
+        )
+
+    def __getitem__(self, coordinate: str) -> _NativeBenefitCell:
+        return self.cell(*openpyxl.utils.cell.coordinate_to_tuple(coordinate))
+
+
+class _NativeBenefitWorkbook:
+    def __init__(self, epoch, sheets: dict[str, _NativeBenefitSheet]):
+        self.epoch = epoch
+        self._sheets = sheets
+
+    def __iter__(self):
+        return iter(self._sheets.values())
+
+    def __getitem__(self, title: str) -> _NativeBenefitSheet:
+        return self._sheets[title]
+
+    def close(self) -> None:
+        pass
+
+
+def _load_native_benefit_pair(
+    path: Path, *, target_columns: tuple[int, ...], requested_months: set[int] | None,
+) -> tuple[_NativeBenefitWorkbook, _NativeBenefitWorkbook] | None:
+    xlsx_mode = backend_mode()
+    if xlsx_mode == "python":
+        return None
+    binary = native_binary()
+    if binary is None:
+        if xlsx_mode == "rust":
+            raise RuntimeError("未安装 Rust Excel 后端")
+        return None
+    from openpyxl.reader.excel import ExcelReader
+    from openpyxl.styles.cell_style import StyleArray
+    from openpyxl.styles.numbers import BUILTIN_FORMATS, is_date_format, is_timedelta_format
+    from openpyxl.styles.stylesheet import apply_stylesheet
+    from openpyxl.utils.datetime import CALENDAR_MAC_1904, CALENDAR_WINDOWS_1900, from_ISO8601
+
+    payload: dict[str, Any] = {
+        "target_columns": list(target_columns),
+        "header_max_row": 20,
+    }
+    if requested_months is not None:
+        payload["requested_months"] = sorted(requested_months)
+    response = native_call(binary, "inspect_benefit", path, payload=payload)
+    # Load only styles.xml (~1ms) so CellTarget.style_id matches openpyxl's IndexedList semantics identically.
+    reader = ExcelReader(path, read_only=True, data_only=False, keep_links=False)
+    try:
+        reader.read_manifest()
+        reader.read_workbook()
+        apply_stylesheet(reader.archive, reader.wb)
+        cell_styles = reader.wb._cell_styles
+    finally:
+        reader.archive.close()
+    default_style = StyleArray()
+
+    epoch = CALENDAR_MAC_1904 if response["epoch1904"] else CALENDAR_WINDOWS_1900
+    custom = response["custom_formats"]
+    format_ids = response["format_ids"]
+    formats = [
+        custom.get(str(fid), BUILTIN_FORMATS.get(fid, "General"))
+        for fid in format_ids
+    ]
+    date_formats = [is_date_format(fmt) for fmt in formats]
+    duration_formats = [is_timedelta_format(fmt) for fmt in formats]
+
+    def style_of(style_opt: int | None):
+        return default_style if style_opt is None else cell_styles[int(style_opt)]
+
+    def decode_val(raw: Any, style_opt: int | None) -> Any:
+        if isinstance(raw, dict) and "iso_date" in raw:
+            return from_ISO8601(raw["iso_date"])
+        if style_opt is not None and type(raw) in (int, float) and date_formats[style_opt]:
+            return from_excel(raw, epoch=epoch, timedelta=duration_formats[style_opt])
+        return raw
+
+    formula_sheets: dict[str, _NativeBenefitSheet] = {}
+    cache_sheets: dict[str, _NativeBenefitSheet] = {}
+    for item in response["sheets"]:
+        title = item["name"]
+        max_row = int(item["max_row"])
+        f_cells: dict[tuple[int, int], _NativeBenefitCell] = {}
+        c_cells: dict[tuple[int, int], _NativeBenefitCell] = {}
+        for row, formula, cached_raw, style_opt in item["col_a"]:
+            st = style_of(style_opt)
+            fmt = "General" if style_opt is None else formats[int(style_opt)]
+            coord = f"A{row}"
+            decoded_cached = decode_val(cached_raw, style_opt)
+            f_val = formula if formula is not None else decoded_cached
+            f_cells[(row, 1)] = _NativeBenefitCell(f_val, coord, fmt, st, cell_styles)
+            c_cells[(row, 1)] = _NativeBenefitCell(decoded_cached, coord, fmt, st, cell_styles)
+        for row, raw_val, style_opt in item["col_b"]:
+            st = style_of(style_opt)
+            fmt = "General" if style_opt is None else formats[int(style_opt)]
+            coord = f"B{row}"
+            f_cells[(row, 2)] = _NativeBenefitCell(decode_val(raw_val, style_opt), coord, fmt, st, cell_styles)
+        for row, col, kind_code, style_opt in item["targets"]:
+            st = style_of(style_opt)
+            fmt = "General" if style_opt is None else formats[int(style_opt)]
+            coord = f"{openpyxl.utils.get_column_letter(col)}{row}"
+            val: Any = "=" if kind_code == 2 else (1 if kind_code == 1 else None)
+            f_cells[(row, col)] = _NativeBenefitCell(val, coord, fmt, st, cell_styles)
+        for row, col, header_val in item["headers"]:
+            existing = f_cells.get((row, col))
+            coord = f"{openpyxl.utils.get_column_letter(col)}{row}"
+            if existing is not None:
+                f_cells[(row, col)] = _NativeBenefitCell(header_val, coord, existing.number_format, existing._style, cell_styles)
+            else:
+                f_cells[(row, col)] = _NativeBenefitCell(header_val, coord, "General", default_style, cell_styles)
+        formula_sheets[title] = _NativeBenefitSheet(title, max_row, f_cells, cell_styles, default_style)
+        cache_sheets[title] = _NativeBenefitSheet(title, max_row, c_cells, cell_styles, default_style)
+    return _NativeBenefitWorkbook(epoch, formula_sheets), _NativeBenefitWorkbook(epoch, cache_sheets)
+
+
 def inspect_workbook(path: Path, *, end_date: date, start_date: date | None = None,
                      overwrite: bool = False) -> WorkbookPlan:
     path = path.expanduser().resolve(strict=True)
@@ -210,13 +354,19 @@ def inspect_workbook(path: Path, *, end_date: date, start_date: date | None = No
     workbook = cached = None
     if mode != "full":
         try:
-            workbook, cached = load_inspection_pair(
-                path, columns=(1, 2, *target_columns),
-                target_columns=target_columns,
-                sheet_filter=lambda name: re.fullmatch(r"(\d{1,2})月(?:份)?", name),
+            native_pair = _load_native_benefit_pair(
+                path, target_columns=target_columns, requested_months=requested_months,
             )
-        except (UnsupportedInspection, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
-            if mode == "stream":
+            if native_pair is not None:
+                workbook, cached = native_pair
+            else:
+                workbook, cached = load_inspection_pair(
+                    path, columns=(1, 2, *target_columns),
+                    target_columns=target_columns,
+                    sheet_filter=lambda name: re.fullmatch(r"(\d{1,2})月(?:份)?", name),
+                )
+        except Exception as exc:
+            if mode == "stream" or (backend_mode() == "rust" and not isinstance(exc, UnsupportedInspection)):
                 raise
             warnings.warn(f"局部收益检查不可用，使用完整工作簿：{exc}", RuntimeWarning)
     if workbook is None:
@@ -512,8 +662,17 @@ def verify_workbook(path: Path, prepared: PreparedWorkbook) -> None:
     mode = os.environ.get("TOOLBOX_BENEFIT_VERIFY_BACKEND", "auto")
     if mode not in {"auto", "full", "stream"}:
         raise ValueError(f"未知收益回读后端：{mode}")
+    keys = tuple((cell.sheet, cell.coordinate) for cell, _ in prepared.expectations)
     workbook = None
-    if mode != "full":
+    use_snapshot = mode != "full" and backend_mode() != "python" and native_binary() is not None
+    if use_snapshot and keys:
+        try:
+            workbook = load_snapshot_workbook(path, keys, data_only=False)
+        except Exception as exc:
+            if mode == "stream" or backend_mode() == "rust":
+                raise
+            warnings.warn(f"切片收益回读不可用，尝试流式/完整工作簿：{exc}", RuntimeWarning)
+    if workbook is None and mode != "full":
         try:
             requests = {}
             for cell, _ in prepared.expectations:
@@ -531,14 +690,16 @@ def verify_workbook(path: Path, prepared: PreparedWorkbook) -> None:
     if workbook is None:
         workbook = openpyxl.load_workbook(path)
     try:
-        snapshots = read_cell_snapshots(workbook, ((cell.sheet, cell.coordinate) for cell, _ in prepared.expectations))
+        snapshots = read_cell_style_snapshots(workbook, keys)
         for cell, expected in prepared.expectations:
-            actual, number_format = snapshots[(cell.sheet, cell.coordinate)]
+            actual, number_format, actual_style_id = snapshots[(cell.sheet, cell.coordinate)]
+            if number_format is None:
+                number_format = "General"
             if isinstance(actual, bool) or not isinstance(actual, (int, float)) or not math.isclose(actual, expected, rel_tol=1e-12, abs_tol=1e-9):
                 raise RuntimeError(f"回读不符：{cell.sheet}!{cell.coordinate}，期望{expected}，实际{actual}")
             if number_format != cell.number_format:
                 raise RuntimeError(f"数字格式改变：{cell.sheet}!{cell.coordinate}")
-            if workbook[cell.sheet][cell.coordinate].style_id != cell.style_id:
+            if actual_style_id != cell.style_id:
                 raise RuntimeError(f"单元格样式改变：{cell.sheet}!{cell.coordinate}")
     finally:
         workbook.close()
@@ -565,15 +726,40 @@ def prepare_workbook(plan: WorkbookPlan, series: dict[date, dict[str, tuple[floa
     try:
         sheet_paths = shared_spot().xlsx_sheet_paths(plan.path)
         part_changes = {sheet_paths[sheet]: values for sheet, values in changes.items()}
-        with zipfile.ZipFile(plan.path) as source, zipfile.ZipFile(temporary, "w") as output:
-            output.comment = source.comment
-            for info in source.infolist():
-                data = source.read(info.filename)
-                if info.filename in part_changes:
-                    data = patch_sparse_sheet(data, part_changes[info.filename])
-                elif info.filename == "xl/workbook.xml" and expectations:
-                    data = request_recalculation(data)
-                output.writestr(info, data)
+        patched_native = False
+        xlsx_mode = backend_mode()
+        binary = native_binary() if xlsx_mode != "python" else None
+        if binary is not None and part_changes:
+            try:
+                formatted_changes = {
+                    part: {coord: format(val, ".15g") for coord, val in values.items()}
+                    for part, values in part_changes.items()
+                }
+                resp = native_call(
+                    binary,
+                    "patch_benefit",
+                    plan.path,
+                    payload=dict(
+                        output_path=str(temporary),
+                        part_changes=formatted_changes,
+                        recalculate=bool(expectations),
+                    ),
+                )
+                patched_native = resp.get("patched") is True
+            except Exception as exc:
+                if xlsx_mode == "rust":
+                    raise
+                warnings.warn(f"Rust 收益表补丁不可用，改用 Python：{exc}", RuntimeWarning)
+        if not patched_native:
+            with zipfile.ZipFile(plan.path) as source, zipfile.ZipFile(temporary, "w") as output:
+                output.comment = source.comment
+                for info in source.infolist():
+                    data = source.read(info.filename)
+                    if info.filename in part_changes:
+                        data = patch_sparse_sheet(data, part_changes[info.filename])
+                    elif info.filename == "xl/workbook.xml" and expectations:
+                        data = request_recalculation(data)
+                    output.writestr(info, data)
         changed_parts = set(part_changes) | ({"xl/workbook.xml"} if expectations else set())
         shared_spot().verify_package_preservation(plan.path, temporary, changed_parts)
         verify_workbook(temporary, prepared)

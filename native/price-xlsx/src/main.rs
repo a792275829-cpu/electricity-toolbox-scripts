@@ -4,6 +4,7 @@ use rust_xlsxwriter::Workbook;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{self, BufReader, BufWriter, Write};
+mod benefit;
 mod cells;
 mod chart;
 mod columns;
@@ -67,10 +68,12 @@ fn execute(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
             "operations": [
                 "write_report", "snapshot_rows", "read_template", "read_columns", "node_prices", "chart_scan", "chart_bars", "section_gaps", "forecast_history",
                 "forecast_days", "forecast_calendar", "forecast_increment", "unmix", "sheet_data", "read_frame", "read_frame_binary", "write_frame", "write_frame_numeric", "wps_url_choices",
-                "market_manual", "read_topology", "wps_formula_caches"
+                "market_manual", "read_topology", "wps_formula_caches", "inspect_benefit", "patch_benefit"
             ]
         })),
         "market_manual" => market::execute(&request.payload).map_err(Into::into),
+        "inspect_benefit" => benefit::inspect(&request.path, request.payload),
+        "patch_benefit" => benefit::patch(&request.path, request.payload),
         "wps_url_choices" => wps::url_choices(&request.payload),
         "wps_formula_caches" => wps_formula::inspect(&request.path, &request.payload),
         "node_prices" => nodes::project(&request.path, &request.selected),
