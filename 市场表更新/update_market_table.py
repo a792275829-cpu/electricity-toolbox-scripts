@@ -32,6 +32,10 @@ from toolbox_shared.task_cancellation import cancellation_checkpoint
 from toolbox_shared.dates import select_dated_record
 from toolbox_shared.auth_loader import load_login_module
 from toolbox_shared.excel_read import load_snapshot_workbook, read_cell_snapshots
+from toolbox_shared.market_excel import (
+    NativeMarketWorkbook,
+    open_native_market_workbook,
+)
 from toolbox_shared.workbook_commit import assert_workbook_unchanged, workbook_commit_lock, workbook_fingerprint
 
 ONLINE_SCRIPTS_DIR = WORKSPACE / "上网电量抓取"
@@ -205,9 +209,29 @@ class WorkbookWriteSession:
     def __init__(self, path: Path | str):
         self.path = Path(path).expanduser().resolve()
         self.workbook = None
+        self.native_workbook: NativeMarketWorkbook | None = None
+        self._native_mode: str = "auto"
+        self._native_disabled: bool = False
         self.source_fingerprint = None
         self.date_rows: dict[tuple[str, date], int] = {}
         self.expected_cells: dict[tuple[str, str], tuple[Any, str]] = {}
+
+    def get_native(self, preferred_sheets: tuple[str, ...] = ()) -> NativeMarketWorkbook | None:
+        if self.workbook is not None or self._native_disabled:
+            return None
+        if self.native_workbook is None:
+            try:
+                self.source_fingerprint = workbook_fingerprint(self.path)
+                mode, native = open_native_market_workbook(self.path, initial_sheets=preferred_sheets)
+                self._native_mode = mode
+                if native is None:
+                    self._native_disabled = True
+                    return None
+                assert_workbook_unchanged(self.path, self.source_fingerprint)
+                self.native_workbook = native
+            except PermissionError as exc:
+                raise workbook_permission_error(self.path) from exc
+        return self.native_workbook
 
     def get_workbook(self):
         if self.workbook is None:
@@ -223,7 +247,7 @@ class WorkbookWriteSession:
         )
 
     def commit(self) -> None:
-        if self.workbook is None or not self.expected_cells:
+        if (self.workbook is None and self.native_workbook is None) or not self.expected_cells:
             return
         temporary_path = None
         try:
@@ -232,7 +256,10 @@ class WorkbookWriteSession:
                 delete=False,
             ) as temporary_file:
                 temporary_path = Path(temporary_file.name)
-            self.workbook.save(temporary_path)
+            if self.native_workbook is not None:
+                self.native_workbook.save_patched(temporary_path)
+            else:
+                self.workbook.save(temporary_path)
             os.chmod(temporary_path, stat.S_IMODE(self.path.stat().st_mode))
             saved = load_snapshot_workbook(temporary_path, self.expected_cells)
             try:
@@ -304,6 +331,24 @@ def ensure_workbook_accessible(workbook_path: Path | str) -> None:
     workbook.close()
 
 
+def _preferred_sheets_for(target: date, sheet_name: str | None = None) -> tuple[str, ...]:
+    names = [market_sheet_name(target), cost_sheet_name(target)]
+    if sheet_name and sheet_name not in names:
+        names.append(sheet_name)
+    return tuple(names)
+
+
+def _find_native_style_source_row(sheet, run_date: date, target_row: int) -> int | None:
+    if run_date.day != 1:
+        return target_row - 1 if target_row > 1 else None
+    previous_date = run_date - timedelta(days=1)
+    try:
+        return sheet.find_date_row(previous_date, extend=False)
+    except RuntimeError:
+        log(f"{sheet.title} 未找到 {previous_date.isoformat()} 的格式来源，保留目标单元格原格式。")
+        return None
+
+
 def find_date_row_in_workbook(
     workbook_path: Path,
     target: date,
@@ -312,6 +357,18 @@ def find_date_row_in_workbook(
     sheet_name = sheet_name or market_sheet_name(target)
     session = active_session_for(workbook_path)
     if session is not None:
+        native = session.get_native(_preferred_sheets_for(target, sheet_name))
+        if native is not None:
+            key = (sheet_name, target)
+            if key not in session.date_rows:
+                sheet = native.get_sheet(sheet_name)
+                session.date_rows[key] = sheet.find_date_row(
+                    target,
+                    extend=True,
+                    expected_cells=session.expected_cells,
+                    logger=log,
+                )
+            return session.date_rows[key]
         workbook = session.get_workbook()
         if sheet_name not in workbook.sheetnames:
             raise RuntimeError(f"Excel 中未找到工作表：{sheet_name}")
@@ -1056,6 +1113,34 @@ def _market_write(function):
     return write
 
 
+def _write_native_numeric_columns(
+    session: WorkbookWriteSession,
+    sheet_name: str,
+    run_date: date,
+    row: int,
+    columns: list[int],
+    values: list[int | float],
+    *,
+    overwrite: bool,
+) -> tuple[int, int]:
+    native = session.native_workbook
+    assert native is not None
+    sheet = native.get_sheet(sheet_name)
+    style_row = _find_native_style_source_row(sheet, run_date, row)
+    written_count = 0
+    skipped_count = 0
+    for column, value in zip(columns, values, strict=True):
+        if sheet.cell_holds_formula(row, column) or (
+            sheet.cell_is_non_empty(row, column) and not overwrite
+        ):
+            skipped_count += 1
+            continue
+        style_id = sheet.resolve_numeric_style(style_row, row, column)
+        sheet.write_numeric(row, column, value, style_id, session.expected_cells)
+        written_count += 1
+    return written_count, skipped_count
+
+
 @_market_write
 def write_market_row_values(
     workbook_path: Path | str,
@@ -1073,12 +1158,33 @@ def write_market_row_values(
     path = Path(workbook_path).expanduser()
     sheet_name = market_sheet_name(run_date)
     row = find_date_row_in_workbook(path, run_date)
+    start_column_index = openpyxl.utils.column_index_from_string(start_column)
+    end_column = start_column_index + len(values) - 1
+    session = active_session_for(path)
+    if session is not None and session.native_workbook is not None:
+        written_count, skipped_count = _write_native_numeric_columns(
+            session,
+            sheet_name,
+            run_date,
+            row,
+            list(range(start_column_index, start_column_index + len(values))),
+            values,
+            overwrite=overwrite,
+        )
+        return {
+            "workbook": str(path),
+            "sheet": sheet_name,
+            "row": row,
+            "range": f"{start_column}{row}:{get_column_letter(end_column)}{row}",
+            "count": written_count,
+            "skipped": skipped_count,
+        }
+
     workbook = workbook_for_write(path)
     if sheet_name not in workbook.sheetnames:
         raise RuntimeError(f"Excel 中未找到工作表：{sheet_name}")
     sheet = workbook[sheet_name]
     style_row = find_style_source_row(sheet, run_date, row)
-    start_column_index = openpyxl.utils.column_index_from_string(start_column)
 
     written_count = 0
     skipped_count = 0
@@ -1094,7 +1200,6 @@ def write_market_row_values(
         written_count += 1
 
     save_written_workbook(path, workbook)
-    end_column = start_column_index + len(values) - 1
     return {
         "workbook": str(path),
         "sheet": sheet.title,
@@ -1119,12 +1224,33 @@ def write_unit_cost_price_values(
     path = Path(workbook_path).expanduser()
     sheet_name = cost_sheet_name(run_date)
     row = find_date_row_in_workbook(path, run_date, sheet_name)
+    start_column = openpyxl.utils.column_index_from_string(UNIT_COST_START_COLUMN)
+    end_column = start_column + len(values) - 1
+    session = active_session_for(path)
+    if session is not None and session.native_workbook is not None:
+        written_count, skipped_count = _write_native_numeric_columns(
+            session,
+            sheet_name,
+            run_date,
+            row,
+            list(range(start_column, start_column + len(values))),
+            values,
+            overwrite=overwrite,
+        )
+        return {
+            "workbook": str(path),
+            "sheet": sheet_name,
+            "row": row,
+            "range": f"{UNIT_COST_START_COLUMN}{row}:{get_column_letter(end_column)}{row}",
+            "count": written_count,
+            "skipped": skipped_count,
+        }
+
     workbook = workbook_for_write(path)
     if sheet_name not in workbook.sheetnames:
         raise RuntimeError(f"Excel 中未找到工作表：{sheet_name}")
     sheet = workbook[sheet_name]
     style_row = find_style_source_row(sheet, run_date, row)
-    start_column = openpyxl.utils.column_index_from_string(UNIT_COST_START_COLUMN)
 
     written_count = 0
     skipped_count = 0
@@ -1140,7 +1266,6 @@ def write_unit_cost_price_values(
         written_count += 1
 
     save_written_workbook(path, workbook)
-    end_column = start_column + len(values) - 1
     return {
         "workbook": str(path),
         "sheet": sheet.title,
@@ -1165,6 +1290,28 @@ def write_market_board_online_unit_values(
     path = Path(workbook_path).expanduser()
     sheet_name = cost_sheet_name(run_date)
     row = find_date_row_in_workbook(path, run_date, sheet_name)
+    columns = [openpyxl.utils.column_index_from_string(c) for c in MARKET_BOARD_ONLINE_UNIT_COLUMNS]
+    cells = [f"{col_name}{row}" for col_name in MARKET_BOARD_ONLINE_UNIT_COLUMNS]
+    session = active_session_for(path)
+    if session is not None and session.native_workbook is not None:
+        written_count, skipped_count = _write_native_numeric_columns(
+            session,
+            sheet_name,
+            run_date,
+            row,
+            columns,
+            values,
+            overwrite=overwrite,
+        )
+        return {
+            "workbook": str(path),
+            "sheet": sheet_name,
+            "row": row,
+            "range": ",".join(cells),
+            "count": written_count,
+            "skipped": skipped_count,
+        }
+
     workbook = workbook_for_write(path)
     if sheet_name not in workbook.sheetnames:
         raise RuntimeError(f"Excel 中未找到工作表：{sheet_name}")
@@ -1173,11 +1320,8 @@ def write_market_board_online_unit_values(
 
     written_count = 0
     skipped_count = 0
-    cells = []
-    for column_name, value in zip(MARKET_BOARD_ONLINE_UNIT_COLUMNS, values):
-        column = openpyxl.utils.column_index_from_string(column_name)
+    for column, value in zip(columns, values):
         cell = sheet.cell(row=row, column=column)
-        cells.append(cell.coordinate)
         if cell_holds_formula(cell) or (cell_is_non_empty(cell) and not overwrite):
             skipped_count += 1
             continue
@@ -1212,14 +1356,37 @@ def write_spot_clearing_unit_count_values(
     path = Path(workbook_path).expanduser()
     sheet_name = cost_sheet_name(run_date)
     row = find_date_row_in_workbook(path, run_date, sheet_name)
+    start_column = openpyxl.utils.column_index_from_string(
+        SPOT_CLEARING_UNIT_COUNT_START_COLUMN
+    )
+    session = active_session_for(path)
+    if session is not None and session.native_workbook is not None:
+        written_count, skipped_count = _write_native_numeric_columns(
+            session,
+            sheet_name,
+            run_date,
+            row,
+            list(range(start_column, start_column + len(values))),
+            values,
+            overwrite=overwrite,
+        )
+        return {
+            "workbook": str(path),
+            "sheet": sheet_name,
+            "row": row,
+            "range": (
+                f"{SPOT_CLEARING_UNIT_COUNT_START_COLUMN}{row}:"
+                f"{SPOT_CLEARING_UNIT_COUNT_END_COLUMN}{row}"
+            ),
+            "count": written_count,
+            "skipped": skipped_count,
+        }
+
     workbook = workbook_for_write(path)
     if sheet_name not in workbook.sheetnames:
         raise RuntimeError(f"Excel 中未找到工作表：{sheet_name}")
     sheet = workbook[sheet_name]
     style_row = find_style_source_row(sheet, run_date, row)
-    start_column = openpyxl.utils.column_index_from_string(
-        SPOT_CLEARING_UNIT_COUNT_START_COLUMN
-    )
 
     written_count = 0
     skipped_count = 0
@@ -1260,13 +1427,47 @@ def copy_previous_day_unit_operation_mode(
     sheet_name = cost_sheet_name(run_date)
     source_sheet_name = cost_sheet_name(source_date)
     target_row = find_date_row_in_workbook(path, run_date, sheet_name)
+    start_column = openpyxl.utils.column_index_from_string(OPERATION_MODE_START_COLUMN)
+    end_column = openpyxl.utils.column_index_from_string(OPERATION_MODE_END_COLUMN)
+
+    session = active_session_for(path)
+    if session is not None and session.native_workbook is not None:
+        native = session.native_workbook
+        sheet = native.get_sheet(sheet_name)
+        source_sheet = (
+            native.get_sheet(source_sheet_name)
+            if source_sheet_name in native.sheetnames
+            else sheet
+        )
+        source_row = source_sheet.find_date_row(source_date, extend=False)
+        written_count = 0
+        skipped_count = 0
+        for column in range(start_column, end_column + 1):
+            if sheet.cell_holds_formula(target_row, column) or (
+                sheet.cell_is_non_empty(target_row, column) and not overwrite
+            ):
+                skipped_count += 1
+                continue
+            sheet.copy_cell_from(
+                source_sheet, source_row, target_row, column, session.expected_cells
+            )
+            written_count += 1
+        return {
+            "workbook": str(path),
+            "sheet": sheet.title,
+            "sourceDate": source_date.isoformat(),
+            "sourceRow": source_row,
+            "row": target_row,
+            "range": operation_mode_range(target_row),
+            "count": written_count,
+            "skipped": skipped_count,
+        }
+
     workbook = workbook_for_write(path)
     sheet = workbook[sheet_name]
     # Older January sheets can include the last day of December as a carryover row.
     source_sheet = workbook[source_sheet_name] if source_sheet_name in workbook.sheetnames else sheet
     source_row = find_date_row(source_sheet, source_date)
-    start_column = openpyxl.utils.column_index_from_string(OPERATION_MODE_START_COLUMN)
-    end_column = openpyxl.utils.column_index_from_string(OPERATION_MODE_END_COLUMN)
 
     written_count = 0
     skipped_count = 0

@@ -12,6 +12,9 @@ from openpyxl import load_workbook
 
 if __package__ in (None, ""):
     sys.path.append(str(Path(__file__).resolve().parents[1]))
+_WORKSPACE_ROOT = str(Path(__file__).resolve().parents[2])
+if _WORKSPACE_ROOT not in sys.path:
+    sys.path.append(_WORKSPACE_ROOT)
 
 from src.analyze_500kv_section_gaps import (
     MIN_SECTION_INTERVALS,
@@ -331,7 +334,9 @@ def _analysis_records(records):
 
 
 def _read_sheet_dicts(path: Path, sheet_name: str) -> list[dict[str, object]]:
-    workbook = load_workbook(path, read_only=True, data_only=True)
+    from toolbox_shared.native_excel import load_value_workbook
+
+    workbook = load_value_workbook(path, data_only=True, read_only=True, selected=(sheet_name,))
     try:
         sheet = workbook[sheet_name]
         rows = sheet.iter_rows(values_only=True)
@@ -372,6 +377,22 @@ def _parse_node_regions(topology_path: Path) -> dict[str, str]:
 
 
 def _workbook_stats(path: Path) -> dict[str, int]:
+    from toolbox_shared.native_compute import optional_kernel
+    from toolbox_shared.native_excel import call, price_backend_mode
+
+    mode = price_backend_mode()
+    use_native = mode == "rust" or (mode == "auto" and Path(path).stat().st_size >= 96 * 1024)
+    native = (
+        optional_kernel(
+            mode,
+            "工作簿统计读取",
+            lambda binary: call(binary, "workbook_stats", path),
+        )
+        if use_native
+        else None
+    )
+    if native is not None:
+        return {"rows": int(native["rows"]), "sheets": int(native["sheets"])}
     workbook = load_workbook(path, read_only=True, data_only=True)
     try:
         rows = sum(max(sheet.max_row - 1, 0) for sheet in workbook.worksheets)

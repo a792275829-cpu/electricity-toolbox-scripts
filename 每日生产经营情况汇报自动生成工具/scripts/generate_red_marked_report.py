@@ -14,6 +14,9 @@ from pathlib import Path
 from typing import Any
 
 from openpyxl import load_workbook
+from toolbox_shared.native_excel import load_value_workbook
+
+_OPENPYXL_LOAD_WORKBOOK = load_workbook
 from docx import Document
 from docx.enum.table import WD_ROW_HEIGHT_RULE
 from docx.oxml import OxmlElement
@@ -533,6 +536,35 @@ def clearing_input_cache():
         _clearing_inputs.reset(token)
 
 
+def _workbook_sheet_names_fast(path: Path) -> list[str] | None:
+    import zipfile
+    from xml.etree import ElementTree
+
+    try:
+        with zipfile.ZipFile(path) as archive:
+            root = ElementTree.fromstring(archive.read("xl/workbook.xml"))
+    except (OSError, zipfile.BadZipFile, KeyError, ElementTree.ParseError):
+        return None
+    names: list[str] = []
+    for elem in root.iter():
+        if elem.tag.rsplit("}", 1)[-1] == "sheet":
+            name = elem.attrib.get("name")
+            if name:
+                names.append(name)
+    return names
+
+
+def _open_clearing_value_workbook(path: Path, *, read_only: bool, wanted_selector):
+    if load_workbook is not _OPENPYXL_LOAD_WORKBOOK:
+        return load_workbook(path, read_only=read_only, data_only=True)
+    all_names = _workbook_sheet_names_fast(path)
+    selected: tuple[str, ...] = ()
+    if all_names:
+        picked = [name for name in wanted_selector(all_names) if name in all_names]
+        selected = tuple(dict.fromkeys(picked))
+    return load_value_workbook(path, data_only=True, read_only=read_only, selected=selected)
+
+
 def _read_clearing_values(path):
     source = Path(path).resolve()
     info = source.stat()
@@ -540,7 +572,15 @@ def _read_clearing_values(path):
     cache = _clearing_inputs.get()
     if cache is not None and key in cache:
         return cache[key]
-    workbook = load_workbook(source, read_only=True, data_only=True)
+    workbook = _open_clearing_value_workbook(
+        source,
+        read_only=True,
+        wanted_selector=lambda names: [
+            *[n for n in names if "快报" in n and "日前" in n][:1],
+            "基础信息",
+            *DAY_AHEAD_TRANSITION_PLANTS,
+        ],
+    )
     try:
         sheet_name = next((name for name in workbook.sheetnames if "快报" in name and "日前" in name), None)
         if sheet_name is None:
@@ -942,7 +982,17 @@ def load_daily_clearing_inputs(date_text: str,
     """读取 D-2 日出清情况工作簿，生成日清分表各行的取值与现货偏差分析用数。"""
     if workbook_path is None:
         workbook_path = find_clearing_workbook(date_text)
-    workbook = load_workbook(workbook_path, data_only=True)
+    workbook = _open_clearing_value_workbook(
+        Path(workbook_path),
+        read_only=False,
+        wanted_selector=lambda names: [
+            *[n for n in names if "快报" in n and "日前" not in n][:1],
+            "分公司",
+            "汕头",
+            "海门",
+            "东莞",
+        ],
+    )
     try:
         brief = _pick_sheet(workbook, "快报", exclude=("日前",))
         def locate(**kwargs):

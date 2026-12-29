@@ -327,17 +327,18 @@ class MarketTableBatchWriteTests(unittest.TestCase):
                     original_loads.append(kwargs)
                 return original_load(workbook_path, **kwargs)
 
-            with mock.patch.object(module, "load_workbook_checked", side_effect=counted_load):
-                with module.workbook_write_session(path):
-                    market_summary = module.write_day_ahead_market_values(
-                        path, date(2026, 7, 2), list(range(12))
-                    )
-                    cost_summary = module.write_unit_cost_price_values(
-                        path, date(2026, 7, 2), list(range(11))
-                    )
-                    operation_summary = module.copy_previous_day_unit_operation_mode(
-                        path, date(2026, 7, 2)
-                    )
+            with mock.patch.dict("os.environ", TOOLBOX_XLSX_BACKEND="python"):
+                with mock.patch.object(module, "load_workbook_checked", side_effect=counted_load):
+                    with module.workbook_write_session(path):
+                        market_summary = module.write_day_ahead_market_values(
+                            path, date(2026, 7, 2), list(range(12))
+                        )
+                        cost_summary = module.write_unit_cost_price_values(
+                            path, date(2026, 7, 2), list(range(11))
+                        )
+                        operation_summary = module.copy_previous_day_unit_operation_mode(
+                            path, date(2026, 7, 2)
+                        )
 
             self.assertEqual(len(original_loads), 1)
             self.assertEqual(market_summary["range"], "V3:AG3")
@@ -353,6 +354,100 @@ class MarketTableBatchWriteTests(unittest.TestCase):
                 self.assertEqual(saved[module.cost_sheet_name(date(2026, 1, 1))]["C3"].value, None)
             finally:
                 saved.close()
+
+    def test_rust_sparse_patch_matches_python_and_preserves_untouched_parts(self) -> None:
+        from zipfile import ZipFile
+        from openpyxl.worksheet.formula import ArrayFormula
+
+        module = load_module(
+            "market_table_rust_parity_test",
+            Path(__file__).resolve().parents[2] / "市场表更新" / "update_market_table.py",
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / "base.xlsx"
+            workbook = Workbook()
+            market = workbook.active
+            market.title = module.market_sheet_name(date(2026, 1, 1))
+            cost = workbook.create_sheet(module.cost_sheet_name(date(2026, 1, 1)))
+            untouched = workbook.create_sheet("保留附表")
+            untouched["A1"] = "=SUM(B1:B10)"
+            for sheet in (market, cost):
+                sheet["A2"] = date(2026, 8, 31)
+                sheet["A2"].number_format = "yyyy-mm-dd"
+                sheet["A3"] = "9月"
+                sheet["A4"] = "=A2+1"
+            market["V2"] = 0.12
+            market["V2"].number_format = "0.00%"
+            market["V4"] = ArrayFormula(ref="V4:W4", text="=SEQUENCE(1,2)")
+            market["W4"] = 2
+            cost["AA2"].number_format = "[$-409]yyyy/mm/dd;@"
+            cost["AA4"].number_format = "0_ "
+            cost["B2"] = "运行"
+            cost["C2"] = "备用"
+            cost["B4"] = "已有"
+            workbook.save(base)
+            workbook.close()
+
+            py_path = Path(directory) / "py.xlsx"
+            rs_path = Path(directory) / "rs.xlsx"
+            py_path.write_bytes(base.read_bytes())
+            rs_path.write_bytes(base.read_bytes())
+
+            def apply_all(target: Path):
+                with module.workbook_write_session(target):
+                    s1 = module.write_day_ahead_market_values(
+                        target, date(2026, 9, 1), list(range(12)), overwrite=True
+                    )
+                    s2 = module.write_market_board_online_unit_values(
+                        target, date(2026, 9, 1), [504, 9000], overwrite=True
+                    )
+                    s3 = module.copy_previous_day_unit_operation_mode(
+                        target, date(2026, 9, 1), overwrite=False
+                    )
+                    s4 = module.write_day_ahead_load_values(
+                        target, date(2026, 9, 3), [10.5] * 20, overwrite=True
+                    )
+                return s1, s2, s3, s4
+
+            with mock.patch.dict("os.environ", TOOLBOX_XLSX_BACKEND="python"):
+                py_res = apply_all(py_path)
+
+            rs_openpyxl_loads = []
+            with mock.patch.dict("os.environ", TOOLBOX_XLSX_BACKEND="rust"):
+                with mock.patch.object(
+                    module,
+                    "load_workbook_checked",
+                    side_effect=lambda *a, **kw: rs_openpyxl_loads.append(a),
+                ):
+                    rs_res = apply_all(rs_path)
+
+            self.assertEqual(rs_openpyxl_loads, [])
+            for a, b in zip(py_res, rs_res, strict=True):
+                a = {k: v for k, v in a.items() if k != "workbook"}
+                b = {k: v for k, v in b.items() if k != "workbook"}
+                self.assertEqual(a, b)
+
+            wb_py = load_workbook(py_path, data_only=False)
+            wb_rs = load_workbook(rs_path, data_only=False)
+            try:
+                self.assertEqual(wb_py.sheetnames, wb_rs.sheetnames)
+                for sname in wb_py.sheetnames:
+                    ws_p, ws_r = wb_py[sname], wb_rs[sname]
+                    self.assertEqual((ws_p.max_row, ws_p.max_column), (ws_r.max_row, ws_r.max_column))
+                    for r in range(1, ws_p.max_row + 1):
+                        for c in range(1, ws_p.max_column + 1):
+                            cp, cr = ws_p.cell(r, c), ws_r.cell(r, c)
+                            vp = (cp.value.ref, cp.value.text) if isinstance(cp.value, ArrayFormula) else cp.value
+                            vr = (cr.value.ref, cr.value.text) if isinstance(cr.value, ArrayFormula) else cr.value
+                            self.assertEqual(vp, vr, f"{sname}!R{r}C{c}")
+                            if vp is not None:
+                                self.assertEqual(cp.number_format, cr.number_format, f"fmt {sname}!R{r}C{c}")
+            finally:
+                wb_py.close()
+                wb_rs.close()
+
+            with ZipFile(base) as z_orig, ZipFile(rs_path) as z_rs:
+                self.assertEqual(z_orig.read("xl/worksheets/sheet3.xml"), z_rs.read("xl/worksheets/sheet3.xml"))
 
 
 if __name__ == "__main__":

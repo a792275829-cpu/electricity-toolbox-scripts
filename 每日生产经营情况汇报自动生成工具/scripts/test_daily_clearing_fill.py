@@ -348,6 +348,16 @@ class DailyClearingFillTests(unittest.TestCase):
             ]
             self.assertEqual(reds, [], f"{heading} 正文不应标红")
 
+    def test_rust_and_python_clearing_inputs_match_exactly(self) -> None:
+        import os
+        from unittest.mock import patch
+
+        with patch.dict(os.environ, TOOLBOX_XLSX_BACKEND="python"):
+            py_data = load_daily_clearing_inputs("2026-11-05", self.workbook_path)
+        with patch.dict(os.environ, TOOLBOX_XLSX_BACKEND="rust"):
+            rs_data = load_daily_clearing_inputs("2026-11-05", self.workbook_path)
+        self.assertEqual(rs_data, py_data)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -395,6 +395,31 @@ class Build500kVMapHtmlTest(unittest.TestCase):
         group.append(["佛山片 - 东莞片", 1, 2, "780.00"])
         wb.save(path)
 
+    def test_workbook_stats_rust_matches_python(self):
+        import os
+        from unittest.mock import patch
+        from src.build_500kv_map_html import _workbook_stats
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "multi.xlsx"
+            wb = Workbook()
+            ws1 = wb.active
+            ws1.title = "节点1"
+            ws1.append(["节点名称", "数据项", "00:00"])
+            for i in range(15):
+                ws1.append([f"节点{i}", "电价", 100 + i])
+            ws2 = wb.create_sheet("空表")
+            ws2["A1"] = "仅表头"
+            wb.save(path)
+            wb.close()
+
+            with patch.dict(os.environ, TOOLBOX_500KV_BACKEND="python"):
+                py_stats = _workbook_stats(path)
+            with patch.dict(os.environ, TOOLBOX_500KV_BACKEND="rust"):
+                rs_stats = _workbook_stats(path)
+            self.assertEqual(rs_stats, py_stats)
+            self.assertEqual(rs_stats, {"rows": 15, "sheets": 2})
+
 
 if __name__ == "__main__":
     unittest.main()
