@@ -10,7 +10,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-64748b?style=flat-square" alt="MIT License"></a>
   </p>
   <p><strong><a href="https://github.com/a792275829-cpu/electricity-toolbox-scripts/releases/latest">下载 Mac 正式版（Apple Silicon DMG）</a></strong></p>
-  <p><a href="#安装与启动">安装指引</a> · <a href="#工具一览">全部 16 个工具</a> · <a href="#系统架构">系统架构</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="CONTRIBUTING.md">贡献指南</a> · <a href="https://github.com/a792275829-cpu/electricity-toolbox-scripts/issues">问题反馈</a></p>
+  <p><a href="#安装与启动">安装指引</a> · <a href="#工具一览">全部 17 个工具</a> · <a href="#系统架构">系统架构</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="CONTRIBUTING.md">贡献指南</a> · <a href="https://github.com/a792275829-cpu/electricity-toolbox-scripts/issues">问题反馈</a></p>
 </div>
 
 ## 核心特性
@@ -22,7 +22,7 @@
 
 ## 日常工作怎么用
 
-工具箱集成 **16 个工具**。打开应用后，从左侧选择任务所需的工具。
+工具箱集成 **17 个工具**。打开应用后，从左侧选择任务所需的工具。
 
 | 要做的事 | 从这里开始 |
 | --- | --- |
@@ -86,6 +86,7 @@ chmod +x setup_macos.command "00_启动/电力工具箱.command"
 
 | 工具与说明 | 用途 |
 | --- | --- |
+| [功率调整助手](功率调整助手/README.md) | 补抓清能电价、计算 24 小时调整系数并导出申报表 |
 | [出力受限分析](电力工具脚本/电力交易分析工具/README.md) | 批量读取“出清情况”Excel 并生成 HTML 报告 |
 | [500kV断面分析](500kV断面分析/README.md) | 清洗节点电价，识别价格分化断面并生成拓扑网页 |
 | [南方分公司电力市场日报](南方分公司电力市场日报/README.md) | 生成手机预览版与打印版 PDF |
@@ -135,7 +136,7 @@ export HTTP_PROXY=http://127.0.0.1:7897
 ```mermaid
 flowchart LR
     UI["GPUI 桌面端 (desktop/gpui-pilot/)"] -->|本地 RPC| SVC["Python 业务服务层与统一账号 (电力工具箱/ · toolbox_shared/)"]
-    SVC --> TOOLS["16 个独立业务工具 (独占登录态 · 锁 · Profile)"]
+    SVC --> TOOLS["17 个独立业务工具 (独占登录态 · 锁 · Profile)"]
     TOOLS --> EXCEL["Rust 原生加速 (native/price-xlsx/)"]
     TOOLS --> WEB["Playwright Chromium · Node (在线取数 · 上传 · WPS)"]
 ```

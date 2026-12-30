@@ -18,6 +18,7 @@ mod market;
 mod market_table;
 mod nodes;
 mod report;
+mod power_adjust;
 mod sections;
 mod snapshot;
 mod spot_patch;
@@ -180,6 +181,20 @@ fn execute(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
 }
 
 fn main() {
+    if let Some(mode) = std::env::args().nth(1) {
+        let result = match mode.as_str() {
+            "--power-adjust" => Some(power_adjust::serve()),
+            "--power-adjust-book" => Some(power_adjust::station_book::run()),
+            _ => None,
+        };
+        if let Some(result) = result {
+            if let Err(error) = result {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+    }
     if std::env::args().any(|a| a == "--serve") {
         use std::io::BufRead;
         for line in BufReader::new(io::stdin()).lines() {

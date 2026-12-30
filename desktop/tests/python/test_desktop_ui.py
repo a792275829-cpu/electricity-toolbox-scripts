@@ -29,7 +29,7 @@ class DesktopUITests(unittest.TestCase):
     def test_bootstrap_preserves_catalog_and_original_blank_inputs(self):
         had_tk = 'tkinter' in sys.modules
         result = self.service.call('ui.bootstrap', {})
-        self.assertEqual(len(result['catalog']), 16)
+        self.assertEqual(len(result['catalog']), 17)
         report = next(t for t in result['catalog'] if t['id'] == 'report')
         fields = {f['key']: f['default'] for f in report['fields']}
         self.assertEqual([fields[k] for k in ('online_workbook','day_ahead_workbook','daily_workbook','template_report')], [''] * 4)

@@ -29,6 +29,9 @@ class _RowDim:
 @dataclass(frozen=True, slots=True)
 class _ColDim:
     width: float | None = 13
+    min: int | None = None
+    max: int | None = None
+    hidden: bool = False
 
 
 class _MergedCellCollection:
@@ -114,6 +117,10 @@ class _StyledWorksheet:
         if data is not None:
             self._populate(data)
 
+    @property
+    def parent(self) -> _StyledWorkbook:
+        return self._workbook
+
     def _ensure_loaded(self) -> None:
         if not self._loaded:
             data = self._workbook._fetch_sheet(self.title)
@@ -126,8 +133,9 @@ class _StyledWorksheet:
 
         for row_num, hidden, height in data["rows"]:
             self._row_dimensions[int(row_num)] = _RowDim(bool(hidden), height)
-        for min_col, width in data["cols"]:
-            self._column_dimensions[get_column_letter(int(min_col))] = _ColDim(width)
+        for min_col, width, *visibility in data["cols"]:
+            max_col, hidden = visibility or (min_col, False)
+            self._column_dimensions[get_column_letter(min_col)] = _ColDim(width, min_col, max_col, hidden)
 
         raw_cells: dict[tuple[int, int], tuple[Any, int, str]] = {}
         for row, col, style_opt, kind_code, raw_val in data["cells"]:

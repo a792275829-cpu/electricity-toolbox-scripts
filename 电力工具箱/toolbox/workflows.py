@@ -43,6 +43,8 @@ def validate(paths, tool_id, action, values):
         values = dict(values)
         values["start_date"] = values["end_date"] = values.pop("run_date")
     fields = {f["key"]: f for f in tool["fields"]}
+    if tool_id == "power-adjust" and "fetch_dates" in values:
+        fields["fetch_dates"] = {"default": [], "kind": "files", "label": "补抓日期"}
     if set(values) - fields.keys():
         raise ValueError("包含未知参数")
     p = {k: values.get(k, f["default"]) for k, f in fields.items()}
@@ -108,6 +110,17 @@ def plan(paths, tool_id, action, p):
         return [([py, str(script), "--login", *(["--headed"] if tool_id in {"market-table", "spot-price", "transaction-info"} else [])], script.parent)]
     def day(key):
         return _validated_date(key, p.get(key, ""))
+
+    if tool_id == "power-adjust":
+        start, end = day("start_date"), day("end_date")
+        if "fetch_dates" in p:
+            dates = sorted({parse_date_input(value) for value in p["fetch_dates"]})
+            if not dates or dates[0] < start or dates[-1] > end:
+                raise FieldValidationError("fetch_dates", "补抓日期必须在开始和结束日期之间")
+            p["fetch_dates"] = [value.isoformat() for value in dates]
+        if not any(p[f"{key}_selected"] for key in ("guihu", "tuolian", "haifeng")):
+            raise ValueError("请至少选择一个抓取场站")
+        return []
 
     optional_start = day("start_date") if p.get("start_date") else None
     if tool_id == "online-energy":
@@ -300,6 +313,12 @@ def execute(paths, tool_id, action, p):
                             str(Path(p["prediction_output_dir"]).expanduser())])
         return dict(message="任务已完成，请核对日志及输出文件", outputs=outputs)
     log = lambda text: print(str(text), flush=True)
+    if tool_id == "power-adjust" and action == "fetch":
+        module = load_module("toolbox_power_adjust_fetch", paths.workspace / "功率调整助手/fetch_power_adjust.py")
+        stations = [label for key, label in (("guihu", "归湖"), ("tuolian", "鮀莲"), ("haifeng", "海风"))
+                    if p[f"{key}_selected"]]
+        return module.run_fetch(paths.workspace, p["start_date"], p["end_date"],
+                                stations=stations, fetch_dates=p.get("fetch_dates"), log=log)
     if tool_id == "trade-analysis":
         from toolbox_shared.trade_report import batch_reports
         output_dir = Path(p["output_dir"]).expanduser()

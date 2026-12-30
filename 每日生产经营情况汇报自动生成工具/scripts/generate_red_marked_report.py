@@ -79,6 +79,8 @@ QINGYUAN_DAILY_CLEARING_VALUES = [
 
 DAILY_CLEARING_COLUMNS = 24
 
+HUADU_DAILY_CLEARING_VALUES = ["花 都", "花 都"] + ["/"] * 22
+
 DAILY_CLEARING_REQUIRED_HEADERS = (
     "实时偏差（较日前）",
     "实际上网偏差（较实时）",
@@ -908,6 +910,33 @@ def _renewable_row(sheet, row: int) -> dict[str, float | None]:
     return {name: _cell_number(sheet, row, column) for name, column in RENEWABLE_COLUMNS.items()}
 
 
+def _repair_renewable_prices(
+    company_data: dict[str, float | None],
+    station_parts: list[dict[str, float | None]],
+) -> dict[str, float | None]:
+    """源表分公司行均价公式使用 IFERROR(..., 0)，任一 0 电量场站出现 #DIV/0! 时会归零。
+    遇到「总电量非零、源表均价为 0 且存在 0 电量场站电价缺失」时，按全部场站重新加权计算。
+    """
+    repaired = dict(company_data)
+    for prefix in ("中长期", "日前", "实时", "实时偏差", "实际"):
+        price_key = prefix + "电价"
+        energy_key = prefix + "电量"
+        if repaired.get(price_key) != 0 or not repaired.get(energy_key):
+            continue
+        has_zero_energy_error = any(
+            part.get(energy_key) == 0 and part.get(price_key) is None
+            for part in station_parts
+        )
+        if not has_zero_energy_error:
+            continue
+        weighted = _weighted_price([
+            (part.get(energy_key), part.get(price_key)) for part in station_parts
+        ])
+        if weighted is not None:
+            repaired[price_key] = weighted
+    return repaired
+
+
 def _energy_price_text(price, volume):
     if volume is not None and _energy_denominator([volume]) is None:
         return "/"
@@ -952,20 +981,20 @@ def _renewable_table_values(source: dict[str, float | None]) -> dict[int, str]:
     returns = _add(spot_income, long_term_income)
     return {
         3: _clear_int(source.get("中长期电量")),
-        4: _clear_int(source.get("中长期电价")),
+        4: _energy_price_text(source.get("中长期电价"), source.get("中长期电量")),
         5: _clear_int(source.get("日前电量")),
-        6: _clear_int(source.get("日前电价")),
+        6: _energy_price_text(source.get("日前电价"), source.get("日前电量")),
         7: _clear_int(source.get("实时电量")),
-        8: _clear_int(source.get("实时电价")),
+        8: _energy_price_text(source.get("实时电价"), source.get("实时电量")),
         9: _clear_int(source.get("上网电量")),
         10: _clear_int(source.get("机制电量")),
         11: _clear_int(source.get("机制收益")),
         12: _clear_int(source.get("日前收益")),
         13: _clear_int(source.get("实时偏差电量")),
-        14: _clear_int(source.get("实时偏差电价")),
+        14: _energy_price_text(source.get("实时偏差电价"), source.get("实时偏差电量")),
         15: _clear_int(source.get("实时偏差收益")),
         16: _clear_int(source.get("实际电量")),
-        17: _clear_int(source.get("实际电价")),
+        17: _energy_price_text(source.get("实际电价"), source.get("实际电量")),
         18: _clear_int(source.get("实际收益")),
         19: _clear_int(long_term_income),
         20: _clear_int(spot_income),
@@ -1102,9 +1131,24 @@ def load_daily_clearing_inputs(date_text: str,
                 "鮀莲": locate(label="鮀莲光伏", start=heading),
                 "归湖": locate(label="归湖光伏", start=heading),
             }
+            for number in range(heading + 1, brief.max_row + 1):
+                name = str(brief.cell(number, 1).value or "").strip()
+                if name.startswith(("备注", "日前简析", "实时简析", "时刻")):
+                    break
+                if name in ("花都光伏", "花都"):
+                    renewable_rows["花都"] = number
+                    break
+            station_parts = [
+                _renewable_row(brief, row)
+                for label, row in renewable_rows.items()
+                if label != "分公司新能源" and row is not None
+            ]
             for label, row in renewable_rows.items():
                 if row is not None:
-                    rows.append((label, None, _renewable_table_values(_renewable_row(brief, row))))
+                    data = _renewable_row(brief, row)
+                    if label == "分公司新能源":
+                        data = _repair_renewable_prices(data, station_parts)
+                    rows.append((label, None, _renewable_table_values(data)))
         else:
             log("快报中未找到新能源区，新能源各行标记待补充")
 
@@ -1417,7 +1461,7 @@ def _document_row_index(table, label: str, sublabel: str | None = None) -> int |
         first = _label_key(cells[0]) if cells else ""
         second = _label_key(cells[1]) if len(cells) > 1 else ""
         if sublabel is None:
-            if first == label:
+            if first == label or (label == "花都" and first == "花都光伏"):
                 return index
         elif second == sublabel and (first in ("", label)):
             return index
@@ -1429,10 +1473,10 @@ def reset_clearing_table(table):
     for row in table.rows:
         cells = row.cells
         label = _label_key(cells[0])
-        if label not in {"分公司火电", "汕头", "海门", "东莞", "清远", "分公司新能源", "海风", "鮀莲", "归湖"}:
+        if label not in {"分公司火电", "汕头", "海门", "东莞", "清远", "分公司新能源", "海风", "鮀莲", "归湖", "花都", "花都光伏"}:
             continue
         for column, cell in enumerate(cells[2:], 3):
-            excluded = label == "清远" and (5 <= column <= 18 or column == 20)
+            excluded = label in {"花都", "花都光伏"} or (label == "清远" and (5 <= column <= 18 or column == 20))
             replace_cell_text(cell, "/" if excluded else "待补充")
 
 
@@ -1634,6 +1678,24 @@ def ensure_qingyuan_daily_clearing_row(table) -> None:
         replace_cell_text(cell, value)
 
 
+def ensure_huadu_daily_clearing_row(table) -> None:
+    def normalized_label(row) -> str:
+        return re.sub(r"\s+", "", row.cells[0].text)
+
+    if any(normalized_label(row) in ("花都", "花都光伏") for row in table.rows):
+        return
+    guihu = next((row for row in table.rows if normalized_label(row) in ("归湖", "归湖光伏")), None)
+    if guihu is None:
+        raise ValueError("日清分表中未找到归湖行")
+    new_element = deepcopy(guihu._tr)
+    guihu._tr.addnext(new_element)
+    new_row = next(row for row in table.rows if row._tr is new_element)
+    if len(new_row.cells) != DAILY_CLEARING_COLUMNS:
+        raise ValueError("日清分表列数与花都数据不匹配")
+    for cell, value in zip(new_row.cells, HUADU_DAILY_CLEARING_VALUES):
+        replace_cell_text(cell, value)
+
+
 def is_current_daily_clearing_table(table) -> bool:
     if len(table.columns) != DAILY_CLEARING_COLUMNS:
         return False
@@ -1681,6 +1743,7 @@ def ensure_qingyuan_template_content(document, canonical_template_path: Path = L
     ensure_qingyuan_startup_paragraphs(document)
     ensure_daily_clearing_table_structure(document, canonical_template_path)
     ensure_qingyuan_daily_clearing_row(document.tables[0])
+    ensure_huadu_daily_clearing_row(document.tables[0])
     ensure_spot_deviation_analysis(document, canonical_template_path)
 
 

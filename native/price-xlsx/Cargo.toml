@@ -12,6 +12,11 @@ quick-xml = "0.41.0"
 base64 = "0.22"
 zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 
+bigdecimal = "0.4"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+regex = "1"
+tempfile = "3"
+
 [profile.release]
 lto = true
 codegen-units = 1

@@ -51,8 +51,13 @@ def build(
     binary = artifacts / "release/toolbox-price-xlsx"
     destination = destination or ROOT / "500kV断面分析/bin/toolbox-price-xlsx"
     destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(binary, destination)
-    destination.chmod(0o755)
+    # Replacing the inode keeps macOS code-signature validation coherent while
+    # running readers retain a handle to the previous binary.
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+        staged = Path(temp) / destination.name
+        shutil.copy2(binary, staged)
+        staged.chmod(0o755)
+        staged.replace(destination)
     return destination
 
 

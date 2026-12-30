@@ -93,7 +93,7 @@ pub fn button(
     control(id, label.clone(), p, primary, disabled).child(label)
 }
 
-fn control(
+pub(crate) fn control(
     id: impl Into<ElementId>,
     label: SharedString,
     p: Palette,
@@ -918,6 +918,17 @@ impl Pilot {
         if self.current == "wps-writer" {
             return dock.child(actions.child(self.wps_dock(p, cx)));
         }
+        if self.current == power_adjust::TOOL {
+            actions = self.power_adjust_dock(actions, p, cx);
+            return dock.child(actions.child(
+                quiet("power-adjust-login", "登录", p, disabled)
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if !disabled {
+                            view.start_action("login", window, cx);
+                        }
+                    })),
+            ));
+        }
         if let Some(capsule) = self.settings_capsule(p, cx) {
             actions = actions.child(capsule);
         }
@@ -1521,7 +1532,10 @@ impl Render for Pilot {
                             cx,
                         ))
                     })
-                    .when(self.current != "wps-writer", |page| {
+                    .when(self.ready && self.current == power_adjust::TOOL, |page| {
+                        page.child(self.render_power_adjust(padding, p, cx))
+                    })
+                    .when(self.current != "wps-writer" && self.current != power_adjust::TOOL, |page| {
                         page.child(
                             column()
                                 .id(SharedString::from(format!("form-{}", self.current)))

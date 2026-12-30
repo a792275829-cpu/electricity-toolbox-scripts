@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import tempfile
 import threading
 from collections import deque
@@ -32,6 +33,8 @@ class ToolboxService:
         self.closed = threading.Event()
         self.maintenance = False
         self._lock = threading.RLock()
+        self._power_adjust_lock = threading.Lock()
+        self._power_adjust_process = None
         self._sequence = 0
         self._journal = deque(maxlen=2000)
         self._dropped = 0
@@ -87,7 +90,7 @@ class ToolboxService:
                 raise ValueError("该工具已有任务运行，请等待完成")
             if self.confirmation(tool_id, action, p) and params.get("confirmed") is not True:
                 raise ValueError("请先确认上传、覆盖或文件归类操作")
-            cooperative = action in {"run", "update", "preview"} and tool_id in {
+            cooperative = (tool_id == "power-adjust" and action == "fetch") or action in {"run", "update", "preview"} and tool_id in {
                 "market-table", "transaction-info", "power-benefit", "spot-price",
                 "group-upload", "private-batch-upload", "summary-upload", "daily-pdf-parser",
                 "guangdong-price", "trade-analysis",
@@ -179,9 +182,58 @@ class ToolboxService:
             return "输出 Excel 已存在，确认覆盖？"
         return ""
 
+    def _stop_power_adjust(self):
+        process, self._power_adjust_process = self._power_adjust_process, None
+        if process is None:
+            return
+        process.stdin.close()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        finally:
+            process.stdout.close()
+
+    def _call_power_adjust(self, method, params):
+        from toolbox_shared.native_excel import native_binary
+        from toolbox_shared.workbook_commit import workbook_commit_lock
+
+        config = data_path(self.paths.workspace / "功率调整助手/config.json")
+        config.parent.mkdir(parents=True, exist_ok=True)
+        with self._power_adjust_lock, workbook_commit_lock([config]):
+            if self.closed.is_set() or self.maintenance:
+                raise ValueError("工具箱正在退出或更新")
+            process = self._power_adjust_process
+            if process is None or process.poll() is not None:
+                self._stop_power_adjust()
+                binary = native_binary()
+                if binary is None:
+                    raise ValueError("未找到原生工作簿引擎 toolbox-price-xlsx")
+                process = subprocess.Popen(
+                    [str(binary), "--power-adjust", str(config.parent.parent),
+                     str(self.paths.workspace), python_executable()],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    cwd=self.paths.workspace, env=utf8_environment(), text=True, encoding="utf-8",
+                )
+                self._power_adjust_process = process
+            request = json.dumps(dict(method=method, params=params), ensure_ascii=False, allow_nan=False)
+            try:
+                process.stdin.write(request + "\n")
+                process.stdin.flush()
+                reply = json.loads(process.stdout.readline())
+            except (OSError, ValueError) as error:
+                self._stop_power_adjust()
+                raise ValueError("功率调整助手原生内核连接中断") from error
+            if "error" in reply:
+                raise ValueError(redact(reply["error"]))
+            return reply["result"]
+
     def call(self, method, params):
         if not isinstance(params, dict):
             raise ValueError("请求参数必须是对象")
+        if method.startswith("power_adjust."):
+            return self._call_power_adjust(method, params)
         if method.startswith("ui."):
             with self._lock:
                 if self.closed.is_set():
@@ -234,6 +286,8 @@ class ToolboxService:
             # contract. Returning them makes the subsequent start reject its own
             # prepared request (e.g. summary-upload's output_file).
             public_values = {field["key"]: values[field["key"]] for field in self._tools[tool]["fields"]}
+            if tool == "power-adjust" and action == "fetch" and "fetch_dates" in values:
+                public_values["fetch_dates"] = values["fetch_dates"]
             return dict(values=public_values, confirmation=self.confirmation(tool, action, values))
         if method == "start":
             return self.start(params)
@@ -329,5 +383,7 @@ class ToolboxService:
                 if hasattr(self, "_desktop_ui"):
                     self._desktop_ui.close()
                 self.closed.set()
+                with self._power_adjust_lock:
+                    self._stop_power_adjust()
                 return True
         raise ValueError("不支持的服务操作")

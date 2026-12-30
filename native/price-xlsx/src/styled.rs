@@ -335,12 +335,20 @@ fn parse_sheet(
                 b"sheetData" => in_sheet_data = true,
                 b"col" => {
                     let mut min_col = None;
+                    let mut max_col = None;
                     let mut width = None;
+                    let mut hidden = false;
                     for attr in e.attributes() {
                         let attr = attr?;
                         match attr.key.as_ref() {
                             b"min" => {
                                 min_col = Some(std::str::from_utf8(&attr.value)?.parse::<u32>()?);
+                            }
+                            b"max" => {
+                                max_col = Some(std::str::from_utf8(&attr.value)?.parse::<u32>()?);
+                            }
+                            b"hidden" => {
+                                hidden = matches!(attr.value.as_ref(), b"1" | b"true" | b"TRUE");
                             }
                             b"width" => {
                                 width = std::str::from_utf8(&attr.value)?.parse::<f64>().ok();
@@ -349,7 +357,7 @@ fn parse_sheet(
                         }
                     }
                     if let Some(min_c) = min_col {
-                        col_dims.push(json!([min_c, width]));
+                        col_dims.push(json!([min_c, width, max_col.unwrap_or(min_c), hidden]));
                     }
                 }
                 b"mergeCell" => {

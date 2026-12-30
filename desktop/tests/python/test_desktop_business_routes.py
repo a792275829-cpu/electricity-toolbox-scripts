@@ -50,7 +50,8 @@ class BusinessRoutesTests(unittest.TestCase):
             if key+'_selected' in p:
                 p[key+'_selected']=key=='guihu'
                 file=self.root/f'功率收益-{dict(guihu="归湖",tuolian="鮀莲",haifeng="海风")[key]}.xlsx'
-                file.touch();p[key+'_workbook']=str(file)
+                if key+'_workbook' in p:
+                    file.touch();p[key+'_workbook']=str(file)
         if tool['id']=='daily-pdf-parser':p.update(pdf_path=str(self.pdf),output_path=str(self.root/'解析.xlsx'))
         if tool['id']=='report':p['template_report']=''
         if tool['id']=='section-analysis':p['topology_path']=str(self.topology)
@@ -89,6 +90,16 @@ class BusinessRoutesTests(unittest.TestCase):
             expected=validate(self.service.paths,tool['id'],action,prepared['values'])
             self.assertEqual(requests[0],dict(tool_id=tool['id'],action=action,values=expected))
             self.assertFalse(request_paths[0].exists())
+    def test_power_adjust_prepared_fetch_preserves_only_missing_days(self):
+        tool = next(tool for tool in CATALOG if tool["id"] == "power-adjust")
+        values = self.values(tool)
+        values.update(start_date="2026-12-20", end_date="2026-12-25",
+                      fetch_dates=["2026-12-25", "2026-12-21", "2026-12-25"])
+        prepared = self.service.call("prepare_task", dict(tool_id=tool["id"], action="fetch", values=values))
+        expected = ["2026-12-21", "2026-12-25"]
+        self.assertEqual(prepared["values"]["fetch_dates"], expected)
+        self.assertEqual(validate(self.service.paths, tool["id"], "fetch", prepared["values"])["fetch_dates"], expected)
+
     def test_login_does_not_check_or_report_business_outputs(self):
         for tool in CATALOG:
             if not any(action['id']=='login' for action in tool['actions']) or tool['id']=='wps-writer':continue

@@ -36,6 +36,7 @@
 **/debug/
 
 # Generated business data and reports
+/功率调整助手/uploads/
 **/输出/
 广东电价预测/历史分析/
 集团每日上传/*.xlsx

@@ -27,7 +27,7 @@ def run(args, **kwargs):
 MODULE_DIRECTORIES = {
     "toolbox_shared",
     "电力工具箱", "上网电量抓取", "风力预测截图", "市场表更新", "现货价格更新",
-    "交易系统信息更新", "功率调整收益统计表更新", "集团每日上传", "广东电价预测",
+    "交易系统信息更新", "功率调整收益统计表更新", "功率调整助手", "集团每日上传", "广东电价预测",
     "广东运行日报PDF解析", "南方分公司电力市场日报", "每日生产经营情况汇报自动生成工具",
     "500kV断面分析", "wps自动", "电力工具脚本",
 }
@@ -59,6 +59,8 @@ REQUIRED_RUNTIME_ASSETS = tuple(map(Path, (
     "南方分公司电力市场日报/gd_power_report/templates/report_logo.html.j2",
     "南方分公司电力市场日报/gd_power_report/templates/metric_card_layout.js.j2",
     "desktop/assets/app-icon-256.png",
+    "功率调整助手/fetch_power_adjust.py",
+    "功率调整助手/export_templates.py",
 )))
 FORECAST_SEED = Path("广东电价预测/输出/广东电价数据总表.xlsx")
 
@@ -132,6 +134,8 @@ def prepare_forecast_seed(defaults: Path, workbook: Path | None = None) -> Path 
 
 
 def runtime_source(relative: Path) -> bool:
+    if relative.parts[:2] == ("功率调整助手", "uploads"):
+        return False
     if not build_support.exportable(relative):
         return False
     if relative.as_posix() in {"desktop/python/auto_install.py", "desktop/python/service_bridge.py", "desktop/python/task_worker.py", "desktop/python/github_update.py", "desktop/python/delta_update.py", "desktop/python/installer_image.py", "desktop/assets/app-icon-256.png"}:

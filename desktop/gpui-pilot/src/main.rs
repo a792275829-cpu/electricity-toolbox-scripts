@@ -1,6 +1,7 @@
 mod dates;
 mod forms;
 mod market;
+mod power_adjust;
 mod preferences;
 #[cfg(feature = "desktop-qa")]
 mod qa;
@@ -63,6 +64,7 @@ struct Pilot {
     backend: Arc<Backend>,
     offline: bool,
     forms: ToolForms,
+    power_adjust: power_adjust::PowerAdjustState,
     system: SystemPanel,
     wps: Wps,
     request: HashMap<String, (Value, String)>,
@@ -199,6 +201,7 @@ impl Pilot {
             backend,
             offline,
             forms: ToolForms::default(),
+            power_adjust: power_adjust::PowerAdjustState::new(window, cx),
             system: SystemPanel::new(window, cx),
             wps: Wps::default(),
             request: HashMap::new(),
@@ -288,6 +291,7 @@ impl Pilot {
                         view.wps.config = wps;
                         view.boot = boot;
                         view.apply_events(tasks, events);
+                        view.observe_power_adjust(window, cx);
                         view.ready = true;
                         view.load_history(window, cx);
                         let session = preferences::read(&view.directory.join("session.json"));
@@ -403,6 +407,7 @@ impl Pilot {
                 match updated {
                     Ok((tasks, events)) => {
                         view.apply_events(tasks, events);
+                        view.observe_power_adjust(window, cx);
                         view.observe_wps(window, cx);
                     }
                     Err(error) if !view.closing => view.error = error,
@@ -437,6 +442,9 @@ impl Pilot {
             self.log_search
                 .update(cx, |input, cx| input.set_value("", window, cx));
             self.commands = false;
+            if tool == power_adjust::TOOL {
+                self.open_power_adjust(window, cx);
+            }
             if tool == "wps-writer" {
                 self.open_wps_workspace(window, cx);
                 self.load_wps_recovery(window, cx);
@@ -469,6 +477,8 @@ impl Pilot {
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.current == "wps-writer" {
             self.submit_wps(window, cx);
+        } else if self.current == power_adjust::TOOL {
+            self.pa_submit_shortcut(window, cx);
         } else {
             let action = self.main_action().to_owned();
             self.start_action(&action, window, cx);
@@ -1008,6 +1018,10 @@ impl Pilot {
 
     fn key(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let key = &event.keystroke;
+        if key.key == "escape" && self.close_power_adjust_popups() {
+            cx.notify();
+            return true;
+        }
         if key.key == "tab"
             && !key.modifiers.platform
             && !key.modifiers.control

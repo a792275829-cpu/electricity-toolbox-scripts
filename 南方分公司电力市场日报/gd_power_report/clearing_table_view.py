@@ -11,7 +11,7 @@ from typing import Any
 from xml.etree import ElementTree
 from openpyxl.cell.cell import MergedCell
 from openpyxl.styles.colors import COLOR_INDEX
-from openpyxl.utils import get_column_letter, range_boundaries
+from openpyxl.utils import column_index_from_string, get_column_letter, range_boundaries
 
 ERROR_VALUES = {"#DIV/0!", "#REF!", "#NAME?", "#VALUE!", "#N/A", "#NUM!", "#NULL!"}
 
@@ -165,7 +165,12 @@ def _border_rule(side: Any, edge: str, theme_colors: list[str]) -> str | None:
     return f"border-{edge}:{width} {line_style} {color}"
 
 
-def _cell_style(cell: Any, theme_colors: list[str]) -> str:
+_CELL_VALUE = object()
+
+
+def _cell_style(cell: Any, theme_colors: list[str], *, value: Any = _CELL_VALUE) -> str:
+    if value is _CELL_VALUE:
+        value = cell.value
     rules: list[str] = []
     fill = None
     if getattr(cell.fill, "fill_type", None) == "solid":
@@ -210,18 +215,29 @@ def _cell_style(cell: Any, theme_colors: list[str]) -> str:
         if rule:
             rules.append(rule)
     if (
-        isinstance(cell.value, (int, float))
-        and not isinstance(cell.value, bool)
-        and cell.value < 0
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and value < 0
         and "[red]" in str(cell.number_format).lower()
     ):
         rules.append("color:#FF0000")
     return ";".join(rules)
 
 
-def _table_model(sheet: Any, cell_range: str, theme_colors: list[str]) -> dict[str, Any]:
+def _table_model(
+    sheet: Any, cell_range: str, theme_colors: list[str], *, visible_only: bool = False
+) -> dict[str, Any]:
     min_col, min_row, max_col, max_row = range_boundaries(cell_range)
-    merge_by_anchor: dict[tuple[int, int], tuple[int, int]] = {}
+    visible_rows = [row for row in range(min_row, max_row + 1) if not sheet.row_dimensions[row].hidden]
+    hidden_columns = {
+        column
+        for dimension in sheet.column_dimensions.values()
+        if visible_only and dimension.hidden
+        for first in (dimension.min or column_index_from_string(dimension.index),)
+        for column in range(first, (dimension.max or first) + 1)
+    }
+    columns = [column for column in range(min_col, max_col + 1) if column not in hidden_columns]
+    merge_by_anchor: dict[tuple[int, int], tuple[int, int, int, int]] = {}
     merged_children: set[tuple[int, int]] = set()
     for merged in sheet.merged_cells.ranges:
         if (
@@ -230,26 +246,31 @@ def _table_model(sheet: Any, cell_range: str, theme_colors: list[str]) -> dict[s
             and merged.min_col >= min_col
             and merged.max_col <= max_col
         ):
-            anchor = (merged.min_row, merged.min_col)
-            merge_by_anchor[anchor] = (
-                merged.max_row - merged.min_row + 1,
-                merged.max_col - merged.min_col + 1,
+            merge_rows = [
+                row for row in range(merged.min_row, merged.max_row + 1)
+                if not visible_only or row in visible_rows
+            ]
+            merge_columns = [
+                column for column in range(merged.min_col, merged.max_col + 1)
+                if column not in hidden_columns
+            ]
+            if not merge_rows or not merge_columns:
+                continue
+            anchor = (merge_rows[0], merge_columns[0])
+            merge_by_anchor[anchor] = (merged.min_row, merged.min_col, len(merge_rows), len(merge_columns))
+            merged_children.update(
+                (row, column) for row in merge_rows for column in merge_columns
+                if (row, column) != anchor
             )
-            for row in range(merged.min_row, merged.max_row + 1):
-                for column in range(merged.min_col, merged.max_col + 1):
-                    if (row, column) != anchor:
-                        merged_children.add((row, column))
 
     rows: list[dict[str, Any]] = []
-    for row in range(min_row, max_row + 1):
-        if sheet.row_dimensions[row].hidden:
-            continue
+    for row in visible_rows:
         cells: list[dict[str, Any]] = []
-        for column in range(min_col, max_col + 1):
+        for column in columns:
             if (row, column) in merged_children:
                 continue
-            cell = sheet.cell(row, column)
-            rowspan, colspan = merge_by_anchor.get((row, column), (1, 1))
+            source_row, source_column, rowspan, colspan = merge_by_anchor.get((row, column), (row, column, 1, 1))
+            cell = sheet.cell(source_row, source_column)
             cells.append(
                 {
                     "value": _display_value(cell.value, cell.number_format),
@@ -262,7 +283,7 @@ def _table_model(sheet: Any, cell_range: str, theme_colors: list[str]) -> dict[s
         rows.append({"cells": cells, "height": round(float(height), 1) if height else None})
 
     widths = []
-    for column in range(min_col, max_col + 1):
+    for column in columns:
         width = sheet.column_dimensions[get_column_letter(column)].width or 9
         widths.append(max(64, min(210, round(float(width) * 7 + 10))))
     return {

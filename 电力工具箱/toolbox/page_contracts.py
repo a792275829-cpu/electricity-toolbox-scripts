@@ -5,6 +5,8 @@ from types import MappingProxyType
 
 def requires_qingneng(tool_id, action="run", values=None):
     values = values or {}
+    if tool_id == "power-adjust":
+        return action in {"fetch", "login"}
     if tool_id == 'section-analysis':
         return True
     if tool_id in {"wps-writer", "trade-analysis"}:
@@ -26,6 +28,7 @@ class PageBinding:
 
 
 PAGE_BINDINGS = MappingProxyType({
+    'power-adjust': PageBinding('power-adjust', ('start_date', 'end_date', 'guihu_selected', 'tuolian_selected', 'haifeng_selected')),
     'online-energy': PageBinding('online-energy', ('start_date', 'end_date')),
     'wind-forecast': PageBinding('wind-forecast', ('run_date',)),
     'section-analysis': PageBinding('section-analysis', ('output_root', 'topology_path', 'threshold')),

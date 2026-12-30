@@ -359,5 +359,24 @@ class DailyClearingFillTests(unittest.TestCase):
         self.assertEqual(rs_data, py_data)
 
 
+    def test_renewable_company_price_recomputes_when_huadu_div_zero_poisons_iferror(self):
+        book = load_workbook(self.workbook_path)
+        sheet = book["快报"]
+        sheet["A35"] = "花都光伏"
+        # 模拟 12.20 场景：花都日前电量为 0、日前电价为 #DIV/0!，源表分公司行公式 IFERROR(...,0) 返回 0
+        sheet.cell(31, 7).value = 40
+        sheet.cell(31, 8).value = 0
+        for row, energy, price in [(32, 10, 100), (33, 20, 200), (34, 10, 300), (35, 0, "#DIV/0!")]:
+            sheet.cell(row, 7).value = energy
+            sheet.cell(row, 8).value = price
+        book.save(self.workbook_path)
+        book.close()
+        data = load_daily_clearing_inputs("2026-12-20", self.workbook_path)
+        rows = {label: values for label, _, values in data["rows"]}
+        # (10*100 + 20*200 + 10*300) / 40 = 200
+        self.assertEqual(rows["分公司新能源"][6], "200")
+        self.assertEqual(rows["花都"][6], "/")
+
+
 if __name__ == "__main__":
     unittest.main()

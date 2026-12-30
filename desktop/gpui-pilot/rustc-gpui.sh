@@ -6,4 +6,7 @@ shift
 if [ "${1:-}" = "--crate-name" ] && [ "${2:-}" = "gpui" ]; then
     RUSTC_BOOTSTRAP=gpui exec "$compiler" '-Zcrate-attr=feature(drop_guard)' "$@"
 fi
+if [ "${1:-}" = "--crate-name" ] && [ "${2:-}" = "gpui_macros" ]; then
+    RUSTC_BOOTSTRAP=gpui_macros exec "$compiler" '-Zcrate-attr=feature(trim_prefix_suffix)' "$@"
+fi
 exec "$compiler" "$@"
