@@ -51,7 +51,6 @@ jobs:
     runs-on: macos-15
     env:
       TARGET: aarch64-apple-darwin
-      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -96,6 +95,8 @@ jobs:
           workspaces: |
             desktop/gpui-pilot -> ../../logs/gpui-comparison/gpui-target
             native/price-xlsx -> target
+      - name: Set Playwright browser path
+        run: echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/ms-playwright" >> "$GITHUB_ENV"
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
