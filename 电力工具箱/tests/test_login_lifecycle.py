@@ -47,12 +47,12 @@ class ReadRecoveryTests(unittest.TestCase):
             getattr(raw.request, method).assert_called_once()
             auth.try_auto_login.assert_not_called()
 
-    def test_repeated_expiry_stops_after_one_retry(self):
+    def test_repeated_kickout_on_group_status_stops_after_one_retry(self):
         context, raw, auth = self.context()
         raw._qingneng_tenant = None
-        raw.request.get.return_value = response(401)
+        raw.request.get.return_value = response(payload={"retMsg": "用户已被其他终端踢出"})
         with mock.patch("toolbox_shared.credentials.read_json", return_value={"revision": "revision"}), self.assertRaises(LoginError):
-            context.request.get("https://example.test/gdfire/api/unit/list")
+            context.request.get("https://example.test/huaneng/group/api/group/private/data/page")
         self.assertEqual(raw.request.get.call_count, 2)
         auth.try_auto_login.assert_called_once()
 

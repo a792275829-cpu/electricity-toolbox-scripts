@@ -92,7 +92,7 @@ class GroupUploadRuntimeTests(unittest.TestCase):
         ):
             self.assertIsNone(module.playwright_proxy())
 
-    def test_group_upload_retries_expired_session_but_surfaces_other_read_failures(self):
+    def test_group_upload_surfaces_network_and_business_read_failures(self):
         from toolbox.runtime import ToolPaths, load_module
 
         paths = ToolPaths(Path(__file__).resolve().parents[2])
@@ -108,15 +108,6 @@ class GroupUploadRuntimeTests(unittest.TestCase):
             mock.patch.object(module, "ensure_login") as login,
             mock.patch.object(module, "update_province_excel_for_upload") as update,
         ):
-            response = mock.Mock(status=401)
-            response.text.return_value = "Unauthorized"
-            with self.assertRaises(module.qingneng_login.LoginError) as raised:
-                module.parse_api_payload(response, "读取省内数据")
-            update.side_effect = [raised.exception, []]
-            module.run_api_upload([], create_report=False)
-            login.assert_called_once()
-            self.assertEqual(update.call_count, 2)
-
             for error, expected in (
                 (module.PlaywrightError("net::ERR_CONNECTION_CLOSED"), ConnectionError),
                 (RuntimeError("容量信息没有返回数据"), RuntimeError),

@@ -49,6 +49,8 @@ class BrowserLoginIntegrationTests(unittest.TestCase):
         self.pages = 0
         self.expire_next = False
         self.reads = 0
+        self.startup_reads = 0
+        self.startup_session_kicked = False
         self.tenants = []
         self.captcha = False
         self.server_failure = False
@@ -110,6 +112,17 @@ class BrowserLoginIntegrationTests(unittest.TestCase):
                     owner.captcha = False
                     self.reply({"retCode": "T200"}, cookie=True)
                     return
+                if self.path == "/gdfire/api/spot/clear/timeType/data/list":
+                    owner.startup_reads += 1
+                    if owner.startup_session_kicked:
+                        self.reply({"retMsg": "用户已被其他终端踢出"})
+                        return
+                    request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    self.reply({"retCode": "T200", "data": [
+                        {"date": request["startDate"], "dataItemGroup": group, "unitCount": [3] * 24}
+                        for group in request["spotClearEleGroupList"]
+                    ]})
+                    return
                 if owner.captcha:
                     self.reply({"retCode": "F403", "retMsg": "需要验证码"})
                     return
@@ -117,6 +130,8 @@ class BrowserLoginIntegrationTests(unittest.TestCase):
                 password = owner.key.decrypt(base64.b64decode(params["password"][0]), padding.PKCS1v15()).decode()
                 valid = params.get("username") == ["fixture"] and password == "fixture-secret"
                 owner.posts += 1
+                if valid:
+                    owner.startup_session_kicked = False
                 self.reply({"retCode": "T200" if valid else "F401", "retMsg": "" if valid else "密码错误"}, cookie=valid)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -200,6 +215,44 @@ class BrowserLoginIntegrationTests(unittest.TestCase):
                 self.assertEqual(saved["cookies"][0]["value"], "fixture")
         self.assertEqual(self.posts, 3)
         self.assertEqual(self.pages, 0)
+
+    def test_group_upload_reauthenticates_when_startup_read_reports_kicked_session(self):
+        store = credentials.CredentialStore(self.folder)
+        store.save("fixture", "fixture-secret")
+        group = load_module("group_kicked_session_e2e", ROOT / "集团每日上传/upload_daily_report.py")
+        state = self.folder / "group"
+        group.PROFILE_DIR = state / ".browser-profile"
+        group.AUTH_STATE_PATH = state / "auth_state.json"
+        group.AUTH_LOCK_PATH = state / "auth_state.json.lock"
+        config = group.Config(username="fixture", password="fixture-secret")
+
+        def read_startup(context, run_date, uploads):
+            self.assertTrue(group.is_logged_in(context))
+            self.assertEqual(group.fetch_startup_max(context, run_date, "044"), 6)
+            return uploads
+
+        with (
+            mock.patch.object(credentials, "credentials_path", return_value=store.path),
+            mock.patch.object(group, "BASE_URL", self.url),
+            mock.patch.object(group.upload_flow, "BASE_URL", self.url),
+            mock.patch.object(group, "load_config", return_value=config),
+            mock.patch.object(group, "prepare_upload_files", return_value=("2026-12-29", [])),
+            mock.patch.object(group, "update_province_excel_for_upload", side_effect=read_startup),
+            mock.patch.object(group, "import_daily_file") as upload,
+        ):
+            with sync_playwright() as playwright, group.AuthStateLock():
+                context = group.launch_context(playwright, headless=True)
+                try:
+                    group.ensure_login(context, config)
+                finally:
+                    context.close()
+            self.startup_session_kicked = True
+            group.run_api_upload([], create_report=False)
+            upload.assert_not_called()
+
+        self.assertEqual(self.posts, 2)
+        self.assertEqual(self.startup_reads, 3)
+        self.assertFalse(group.AUTH_LOCK_PATH.exists())
 
     def test_optional_node_cli_saves_and_reuses_its_own_session(self):
         node = shutil.which("node")

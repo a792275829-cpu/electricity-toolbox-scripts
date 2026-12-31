@@ -12,6 +12,7 @@ READ_GET = frozenset({
     "/gdfire/api/data/price/avg/node/price",
     '/gdfire/api/data/net/ptt/queryCompareInfo',
     "/usercenter/web/pf/tenant/user/application",
+    "/huaneng/group/api/group/private/data/page",
 })
 READ_POST = frozenset({"/gdfire/api/spot/clear/timeType/data/list", "/gdfire/api/data/personal/newEnergy/basic/query/v1"})
 
@@ -30,7 +31,8 @@ def session_expired(response):
         return False
     message = str(payload.get("retMsg") or "")
     return str(payload.get("retCode")) in {"401", "F401", "T401", "UNAUTHORIZED"} or (
-        "登录" in message and any(word in message for word in ("失效", "过期", "未登录")))
+        "用户已被其他终端踢出" in message
+        or ("登录" in message and any(word in message for word in ("失效", "过期", "未登录"))))
 
 
 class AuthenticatedContext:

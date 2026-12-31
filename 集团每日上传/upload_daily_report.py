@@ -471,34 +471,23 @@ def run_api_upload(
     log(f"本次上传日期：{target_date}")
     log(f"目标省份：{DEFAULT_PROVINCE_NAME}（provinceId={province_id}）")
 
-    config = load_config()
-    config.headless = True
-
     with AuthStateLock():
         with sync_playwright() as playwright:
-            context = launch_context(playwright, headless=config.headless)
+            context = launch_context(playwright, headless=True)
             try:
-                login_refreshed = False
+                config = load_config()
+                context._qingneng_credentials = (config.username, config.password)
 
-                def read_with_login_retry(read, label):
-                    nonlocal login_refreshed
+                def read_upload_data(read, label):
                     try:
-                        try:
-                            return read()
-                        except qingneng_login.LoginError as exc:
-                            if login_refreshed or exc.kind not in {"credentials", "session"}:
-                                raise
-                            log(f"{label}需要登录，正在刷新登录态后重试...")
-                            ensure_login(context, config)
-                            login_refreshed = True
-                            return read()
+                        return read()
                     except PlaywrightError as exc:
                         # Playwright's request call log can include session headers.
                         detail = str(exc).partition("\n")[0]
                         raise ConnectionError(f"{label}网络连接失败：{detail}") from None
 
                 try:
-                    uploads = read_with_login_retry(
+                    uploads = read_upload_data(
                         lambda: update_province_excel_for_upload(context, target_date, uploads),
                         "读取省内数据",
                     )
@@ -515,7 +504,7 @@ def run_api_upload(
                     cancellation_checkpoint()
                     spec = UPLOAD_TYPES[upload.kind]
                     data_type = str(spec["data_type"])
-                    status = read_with_login_retry(
+                    status = read_upload_data(
                         lambda: get_daily_status(context, target_date, data_type, province_id),
                         "查询日报状态",
                     )
@@ -529,7 +518,7 @@ def run_api_upload(
                     verify_import_status(spec["name"], status, updated)
                 if create_report:
                     cancellation_checkpoint()
-                    create_daily_report(context, target_date, headless=config.headless)
+                    create_daily_report(context, target_date, headless=True)
                 log("数据上传和日报步骤已完成，正在收尾...")
                 save_auth_state(context)
             finally:
