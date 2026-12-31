@@ -17,11 +17,13 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Page
 
 from page_navigation import BASE_URL, HUANENG_GROUP_URL
+from toolbox_shared.auth_requests import session_expired
 from toolbox_shared.province_excel import (
     format_formula_number,
     number_or_none,
     write_province_workbook,
 )
+from toolbox_shared.qingneng_login import LoginError
 from toolbox_shared.storage import data_path
 from upload_files import UPLOAD_TYPES, UploadFile
 
@@ -161,12 +163,16 @@ def parse_api_payload(response, label: str) -> dict[str, Any]:
     try:
         payload = json.loads(text)
     except json.JSONDecodeError as exc:
+        if session_expired(response):
+            raise LoginError("session", f"{label}需要登录。") from None
         raise RuntimeError(f"{label} 返回的不是 JSON：HTTP {response.status}，{text[:300]}") from exc
+    if response.status < 400 and isinstance(payload, dict) and payload.get("retCode") == "T200":
+        return payload
+    if session_expired(response):
+        raise LoginError("session", f"{label}需要登录。")
     if response.status >= 400:
         raise RuntimeError(f"{label} HTTP {response.status}: {json.dumps(payload, ensure_ascii=False)[:500]}")
-    if not isinstance(payload, dict) or payload.get("retCode") != "T200":
-        raise RuntimeError(f"{label} 失败：{payload.get('retMsg') if isinstance(payload, dict) else '响应结构异常'}")
-    return payload
+    raise RuntimeError(f"{label} 失败：{payload.get('retMsg') if isinstance(payload, dict) else '响应结构异常'}")
 
 
 def fetch_capacity_average(context, run_date: str, province_area_id: str) -> float:

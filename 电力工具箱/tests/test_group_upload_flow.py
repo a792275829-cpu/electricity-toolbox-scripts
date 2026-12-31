@@ -69,6 +69,67 @@ class GroupStatusContractTests(unittest.TestCase):
 
 class GroupUploadRuntimeTests(unittest.TestCase):
     """Group upload runtime: locking, report naming, startup max and report creation."""
+
+    def test_group_upload_bypasses_proxy_for_qingneng_host(self):
+        from toolbox.runtime import ToolPaths, load_module
+
+        paths = ToolPaths(Path(__file__).resolve().parents[2])
+        module = load_module("group_upload_proxy_test", paths.group_upload)
+        with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://127.0.0.1:7890"}, clear=True):
+            self.assertEqual(module.playwright_proxy(), {
+                "server": "http://127.0.0.1:7890", "bypass": "xhxt.chng.com.cn",
+            })
+        with (
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch.object(module, "getproxies", return_value={"https": "http://127.0.0.1:8080"}),
+        ):
+            self.assertEqual(module.playwright_proxy(), {
+                "server": "http://127.0.0.1:8080", "bypass": "xhxt.chng.com.cn",
+            })
+        with (
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch.object(module, "getproxies", return_value={}),
+        ):
+            self.assertIsNone(module.playwright_proxy())
+
+    def test_group_upload_retries_expired_session_but_surfaces_other_read_failures(self):
+        from toolbox.runtime import ToolPaths, load_module
+
+        paths = ToolPaths(Path(__file__).resolve().parents[2])
+        module = load_module("group_upload_read_retry_test", paths.group_upload)
+        with (
+            mock.patch.object(module, "prepare_upload_files", return_value=("2026-07-03", [])),
+            mock.patch.object(module, "load_config", return_value=module.Config()),
+            mock.patch.object(module, "AuthStateLock"),
+            mock.patch.object(module, "sync_playwright"),
+            mock.patch.object(module, "launch_context"),
+            mock.patch.object(module, "close_upload_context"),
+            mock.patch.object(module, "save_auth_state"),
+            mock.patch.object(module, "ensure_login") as login,
+            mock.patch.object(module, "update_province_excel_for_upload") as update,
+        ):
+            response = mock.Mock(status=401)
+            response.text.return_value = "Unauthorized"
+            with self.assertRaises(module.qingneng_login.LoginError) as raised:
+                module.parse_api_payload(response, "读取省内数据")
+            update.side_effect = [raised.exception, []]
+            module.run_api_upload([], create_report=False)
+            login.assert_called_once()
+            self.assertEqual(update.call_count, 2)
+
+            for error, expected in (
+                (module.PlaywrightError("net::ERR_CONNECTION_CLOSED"), ConnectionError),
+                (RuntimeError("容量信息没有返回数据"), RuntimeError),
+            ):
+                with self.subTest(error=error):
+                    login.reset_mock()
+                    update.reset_mock(side_effect=True)
+                    update.side_effect = error
+                    with self.assertRaisesRegex(expected, str(error)):
+                        module.run_api_upload([], create_report=False)
+                    login.assert_not_called()
+                    update.assert_called_once()
+
     def test_group_upload_process_is_alive_detects_current_process(self) -> None:
         from toolbox.runtime import ToolPaths, load_module
 

@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
+from urllib.request import getproxies
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page
@@ -253,11 +255,19 @@ def close_upload_context(context) -> None:
 
 
 def playwright_proxy() -> dict[str, str] | None:
+    server = None
     for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"):
-        value = os.environ.get(name)
-        if value:
-            return {"server": value}
-    return None
+        server = os.environ.get(name)
+        if server:
+            break
+    if not server:
+        # Finder-launched jobs may only have the macOS system proxy.
+        proxies = getproxies()
+        server = proxies.get("https") or proxies.get("http")
+    if not server:
+        return None
+    # Keep the proxy exception consistent in Chromium and context.request.
+    return {"server": server, "bypass": urlsplit(BASE_URL).hostname or ""}
 
 
 def launch_context(playwright, *, headless: bool):
@@ -469,22 +479,35 @@ def run_api_upload(
             context = launch_context(playwright, headless=config.headless)
             try:
                 login_refreshed = False
+
+                def read_with_login_retry(read, label):
+                    nonlocal login_refreshed
+                    try:
+                        try:
+                            return read()
+                        except qingneng_login.LoginError as exc:
+                            if login_refreshed or exc.kind not in {"credentials", "session"}:
+                                raise
+                            log(f"{label}需要登录，正在刷新登录态后重试...")
+                            ensure_login(context, config)
+                            login_refreshed = True
+                            return read()
+                    except PlaywrightError as exc:
+                        # Playwright's request call log can include session headers.
+                        detail = str(exc).partition("\n")[0]
+                        raise ConnectionError(f"{label}网络连接失败：{detail}") from None
+
                 try:
-                    uploads = update_province_excel_for_upload(context, target_date, uploads)
+                    uploads = read_with_login_retry(
+                        lambda: update_province_excel_for_upload(context, target_date, uploads),
+                        "读取省内数据",
+                    )
                 except PermissionError as exc:
                     raise PermissionError(
                         "macOS 拒绝访问所选 Excel。请在工具箱中重新选择该文件；"
                         "如仍失败，请在“系统设置 > 隐私与安全性 > 文件和文件夹”中"
                         "允许电力工具箱访问桌面。"
                     ) from exc
-                except Exception:
-                    if login_refreshed:
-                        raise
-                    log("读取网页接口失败，正在刷新登录态后重试...")
-                    ensure_login(context, config)
-                    login_refreshed = True
-                    uploads = update_province_excel_for_upload(context, target_date, uploads)
-
                 for item in uploads:
                     log(f"- {UPLOAD_TYPES[item.kind]['name']}：{item.path}")
 
@@ -492,15 +515,10 @@ def run_api_upload(
                     cancellation_checkpoint()
                     spec = UPLOAD_TYPES[upload.kind]
                     data_type = str(spec["data_type"])
-                    try:
-                        status = get_daily_status(context, target_date, data_type, province_id)
-                    except Exception:
-                        if login_refreshed:
-                            raise
-                        log("日报接口暂不可用，正在刷新登录态后重试...")
-                        ensure_login(context, config)
-                        login_refreshed = True
-                        status = get_daily_status(context, target_date, data_type, province_id)
+                    status = read_with_login_retry(
+                        lambda: get_daily_status(context, target_date, data_type, province_id),
+                        "查询日报状态",
+                    )
                     if not should_import(spec["name"], status, force=force):
                         continue
 
