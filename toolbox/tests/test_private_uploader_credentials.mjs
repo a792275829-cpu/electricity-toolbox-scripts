@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { loadSharedAccount, markAccountSession, prepareAccountSession, writePrivateJson } from '../../电力工具脚本/private-data-uploader-tool/scripts/qingneng-account.mjs';
-import { acquireAuthLock } from '../../电力工具脚本/private-data-uploader-tool/scripts/auth-lock.mjs';
+import { loadSharedAccount, markAccountSession, prepareAccountSession, writePrivateJson } from '../../tools/publishing/private_uploader/scripts/qingneng-account.mjs';
+import { acquireAuthLock } from '../../tools/publishing/private_uploader/scripts/auth-lock.mjs';
 
 const workspace = await fs.mkdtemp(path.join(os.tmpdir(), 'qingneng-test-'));
 try {

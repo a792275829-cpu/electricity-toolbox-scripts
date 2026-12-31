@@ -132,7 +132,9 @@ def legacy_data_target(rel: Path) -> Path | None:
     if any(part == ".DS_Store" for part in parts):
         return None
     top = parts[0]
-    if top in (".toolbox", "logs", "qa-verification") or top in TOOL_SOURCE_DIRS or top == TOOLBOX_CORE_DATA_KEY:
+    if top in TOOL_SOURCE_DIRS:
+        return Path(top, *_map_data_segments(parts[1:]))
+    if top in (".toolbox", "logs", "qa-verification") or top == TOOLBOX_CORE_DATA_KEY:
         return rel
     if top == "业务验证":
         return Path("qa-verification", *parts[1:])
@@ -204,6 +206,9 @@ def legacy_base_relpaths() -> list[Path]:
         bases.add(p)
         bases.add(p / "输出")
         bases.add(p / "历史分析")
+    for tid in TOOL_SOURCE_DIRS:
+        bases.add(Path(tid, "输出"))
+        bases.add(Path(tid, "历史分析"))
     expanded = list(bases)
     for b in bases:
         expanded.append(b / "输出")
@@ -221,6 +226,37 @@ def config_path_replacements(old_root: Path, new_data_root: Path) -> list[tuple[
     # Longest prefix first so nested paths win before parent module roots.
     pairs.sort(key=lambda item: len(item[0]), reverse=True)
     return pairs
+
+
+LEGACY_REL_PATH_SEGMENTS = {
+    "输出": "outputs",
+    "历史分析": "history_analysis",
+    "输入": "inputs",
+}
+
+
+def rewrite_legacy_relative_paths(value: Any) -> Any:
+    """Normalize leading legacy Chinese relative path segments inside config JSON values.
+
+    Only rewrites relative path strings whose first segment is exactly a legacy directory name
+    (``输出``/``历史分析``/``输入``); absolute paths, URLs, ``~`` paths and filenames are untouched.
+    """
+    if isinstance(value, str):
+        if not value or value.startswith(("/", "~")) or "://" in value:
+            return value
+        parts = value.split("/")
+        if parts[0] == "." and len(parts) > 1 and parts[1] in LEGACY_REL_PATH_SEGMENTS:
+            parts[1] = LEGACY_REL_PATH_SEGMENTS[parts[1]]
+            return "/".join(parts)
+        if parts[0] in LEGACY_REL_PATH_SEGMENTS:
+            parts[0] = LEGACY_REL_PATH_SEGMENTS[parts[0]]
+            return "/".join(parts)
+        return value
+    if isinstance(value, list):
+        return [rewrite_legacy_relative_paths(item) for item in value]
+    if isinstance(value, dict):
+        return {k: rewrite_legacy_relative_paths(v) for k, v in value.items()}
+    return value
 
 
 def rewrite_value_paths(value: Any, replacements: list[tuple[str, str]]) -> Any:

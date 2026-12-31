@@ -15,8 +15,10 @@ try:
         LAYOUT_VERSION,
         PATH_CONFIG_NAMES,
         RUNTIME_ENTRY_NAMES,
+        TOOL_SOURCE_DIRS,
         config_path_replacements,
         legacy_data_target,
+        rewrite_legacy_relative_paths,
         rewrite_value_paths,
         LEGACY_SOURCE_DIRS,
     )
@@ -28,14 +30,16 @@ except ModuleNotFoundError:
         LAYOUT_VERSION,
         PATH_CONFIG_NAMES,
         RUNTIME_ENTRY_NAMES,
+        TOOL_SOURCE_DIRS,
         config_path_replacements,
         legacy_data_target,
+        rewrite_legacy_relative_paths,
         rewrite_value_paths,
         LEGACY_SOURCE_DIRS,
     )
 
 DIRECTORIES = ("app", "data", "samples", "state", "backups", "logs", "cache")
-PATH_CONFIGS = set(PATH_CONFIG_NAMES)
+PATH_CONFIGS = set(PATH_CONFIG_NAMES) | {"session.json"}
 
 
 def safe(root: Path, name: str) -> Path:
@@ -185,6 +189,50 @@ def _app_leftover_moves(home: Path, data_root: Path) -> list[tuple[Path, Path]]:
     return result
 
 
+def _session_path_pairs(home: Path) -> list[tuple[str, str]]:
+    """Targeted path rewrites for GPUI session.json draft fields (data roots + code assets)."""
+    data_root = home / "data"
+    pairs = config_path_replacements(data_root, data_root)
+    section_src = home / "app" / TOOL_SOURCE_DIRS["section-analysis"]
+    for legacy_name, new_name in (("500kV节点拓扑.md", "topology_500kv.md"), ("接线图.png", "wiring_diagram.png")):
+        for legacy_parent in (home / "app" / "500kV断面分析", data_root / "500kV断面分析"):
+            pairs.append((str(legacy_parent / legacy_name), str(section_src / new_name)))
+    return sorted(set(pairs), key=lambda item: len(item[0]), reverse=True)
+
+
+def _config_candidates(data_root: Path, extra: set[Path] | None = None) -> list[Path]:
+    found = {
+        p for p in data_root.rglob("*.json")
+        if p.name in PATH_CONFIGS and p.is_file() and not p.is_symlink() and ".browser-profile" not in p.parts
+    }
+    if extra:
+        found.update(p for p in extra if p.name in PATH_CONFIGS and p.is_file() and not p.is_symlink())
+    return sorted(found)
+
+
+def _rewrite_session_on_v3(home: Path) -> None:
+    """Idempotently refresh stale paths in session.json and per-tool configs without moving files."""
+    data_root = home / "data"
+    session_target = data_root / ".toolbox/desktop/session.json"
+    session_pairs = _session_path_pairs(home)
+    for target in _config_candidates(data_root, {session_target}):
+        raw_text = target.read_text(encoding="utf-8")
+        try:
+            raw = json.loads(raw_text)
+        except ValueError:
+            continue
+        pairs = session_pairs if target.name == "session.json" else ()
+        updated = rewrite_legacy_relative_paths(rewrite_value_paths(raw, pairs))
+        if updated == raw:
+            continue
+        backup = home / "backups/config-path-fix" / target.relative_to(data_root)
+        if not backup.exists():
+            backup.parent.mkdir(parents=True, exist_ok=True)
+            backup.write_text(raw_text, encoding="utf-8")
+            backup.chmod(0o600)
+        write_json(target, updated)
+
+
 def _plan_v3_file_moves(home: Path, legacy: Path | None, managed: set[str]) -> tuple[list[tuple[Path, Path]], set[Path]]:
     data_root = home / "data"
     raw_moves: list[tuple[Path, Path]] = []
@@ -240,6 +288,7 @@ def initialize(home: Path, *, reference_root: Path | None = None) -> dict:
         version = result.get("version")
         if version == LAYOUT_VERSION:
             (home / "state/layout-pending.json").unlink(missing_ok=True)
+            _rewrite_session_on_v3(home)
             return result
         if version != 2:
             raise ValueError("无法识别桌面目录版本")
@@ -294,17 +343,19 @@ def initialize(home: Path, *, reference_root: Path | None = None) -> dict:
                 pairs.append((str(ref_root / rel_parent), str(dst_file.parent)))
         pairs = sorted(set(pairs), key=lambda item: len(item[0]), reverse=True)
 
+        session_target = data_root / ".toolbox/desktop/session.json"
         dst_files = {dst for _, dst in raw_moves}
+        candidates = _config_candidates(data_root, dst_files | {session_target})
+        session_pairs = sorted(set(pairs) | set(_session_path_pairs(home)), key=lambda item: len(item[0]), reverse=True)
         rewritten = 0
-        for target in sorted(dst_files):
-            if target.name not in PATH_CONFIGS or not target.is_file() or target.is_symlink():
-                continue
+        for target in candidates:
             raw_text = target.read_text(encoding="utf-8")
             try:
                 raw = json.loads(raw_text)
             except ValueError:
                 continue
-            updated = rewrite_value_paths(raw, pairs)
+            active_pairs = session_pairs if target.name == "session.json" else pairs
+            updated = rewrite_legacy_relative_paths(rewrite_value_paths(raw, active_pairs))
             if updated == raw:
                 continue
             dst_rel = target.relative_to(home).as_posix()

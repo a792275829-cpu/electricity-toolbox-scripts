@@ -144,6 +144,89 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(cfg["external"], "/keep/me.xlsx")
         self.assertEqual(layout.initialize(self.home), result)
 
+    def test_session_json_paths_rewritten_during_v2_upgrade(self):
+        data_root = self.home / "data"
+        session_path = data_root / ".toolbox/desktop/session.json"
+        session_path.parent.mkdir(parents=True)
+        draft = {"fields": {"guangdong-price": {
+            "master_workbook": str(data_root / "guangdong-price/输出/广东电价数据总表.xlsx"),
+            "external": "/keep/external.xlsx",
+        }}}
+        session_path.write_text(json.dumps(draft), encoding="utf-8")
+        layout.write_json(self.home / "state/layout.json", {"version": 2})
+
+        layout.initialize(self.home)
+        updated = json.loads(session_path.read_text(encoding="utf-8"))["fields"]["guangdong-price"]
+        self.assertEqual(updated["master_workbook"], str(data_root / "guangdong-price/outputs/广东电价数据总表.xlsx"))
+        self.assertEqual(updated["external"], "/keep/external.xlsx")
+
+    def test_session_json_stale_paths_fixed_on_already_v3_and_idempotent(self):
+        data_root = self.home / "data"
+        session_path = data_root / ".toolbox/desktop/session.json"
+        session_path.parent.mkdir(parents=True)
+        draft = {"fields": {
+            "guangdong-price": {
+                "master_workbook": str(data_root / "guangdong-price/输出/广东电价数据总表.xlsx"),
+                "prediction_output_dir": str(data_root / "guangdong-price/输出/D+1预测"),
+                "external": "/Users/external/file.xlsx",
+            },
+            "section-analysis": {
+                "topology": str(self.home / "app/500kV断面分析/500kV节点拓扑.md"),
+            },
+        }}
+        session_path.write_text(json.dumps(draft), encoding="utf-8")
+        layout.write_json(self.home / "state/layout.json", {"version": 3})
+
+        layout.initialize(self.home)
+        updated = json.loads(session_path.read_text(encoding="utf-8"))
+        gd = updated["fields"]["guangdong-price"]
+        self.assertEqual(gd["master_workbook"], str(data_root / "guangdong-price/outputs/广东电价数据总表.xlsx"))
+        self.assertEqual(gd["prediction_output_dir"], str(data_root / "guangdong-price/outputs/D+1预测"))
+        self.assertEqual(gd["external"], "/Users/external/file.xlsx")
+        self.assertEqual(
+            updated["fields"]["section-analysis"]["topology"],
+            str(self.home / "app/tools/analysis/section_500kv/topology_500kv.md"),
+        )
+        backup = self.home / "backups/config-path-fix/.toolbox/desktop/session.json"
+        self.assertTrue(backup.is_file())
+        self.assertEqual(json.loads(backup.read_text(encoding="utf-8")), draft)
+
+        second_mtime = session_path.stat().st_mtime_ns
+        layout.initialize(self.home)
+        self.assertEqual(session_path.stat().st_mtime_ns, second_mtime)
+        self.assertEqual(json.loads(backup.read_text(encoding="utf-8")), draft)
+
+    def test_preexisting_tool_id_configs_relative_paths_rewritten_on_v2_and_v3(self):
+        data_root = self.home / "data"
+        gd_cfg = data_root / "guangdong-price/config.json"
+        wind_cfg = data_root / "wind-forecast/config.json"
+        for p in (gd_cfg, wind_cfg):
+            p.parent.mkdir(parents=True, exist_ok=True)
+        gd_cfg.write_text(json.dumps({
+            "masterWorkbook": "输出/广东电价数据总表.xlsx",
+            "predictionOutputDir": "输出/D+1预测",
+            "initialWorkbook": "输入/广东数据初始总表.xlsx",
+            "external": "/keep/输出/file.xlsx",
+        }), encoding="utf-8")
+        wind_cfg.write_text(json.dumps({"outputDir": "输出"}), encoding="utf-8")
+
+        # Already-v3 home: pre-existing configs were never in raw_moves.
+        layout.write_json(self.home / "state/layout.json", {"version": 3})
+        layout.initialize(self.home)
+        gd = json.loads(gd_cfg.read_text(encoding="utf-8"))
+        self.assertEqual(gd["masterWorkbook"], "outputs/广东电价数据总表.xlsx")
+        self.assertEqual(gd["predictionOutputDir"], "outputs/D+1预测")
+        self.assertEqual(gd["initialWorkbook"], "inputs/广东数据初始总表.xlsx")
+        self.assertEqual(gd["external"], "/keep/输出/file.xlsx")
+        self.assertEqual(json.loads(wind_cfg.read_text(encoding="utf-8"))["outputDir"], "outputs")
+
+        # Fresh v2 upgrade path with configs already at <tool_id>/ keys.
+        gd_cfg.write_text(json.dumps({"masterWorkbook": "输出/广东电价数据总表.xlsx"}), encoding="utf-8")
+        layout.write_json(self.home / "state/layout.json", {"version": 2})
+        layout.initialize(self.home)
+        gd2 = json.loads(gd_cfg.read_text(encoding="utf-8"))
+        self.assertEqual(gd2["masterWorkbook"], "outputs/广东电价数据总表.xlsx")
+
 
     def test_fresh_install_defaults_and_updates_never_write_config_into_app(self):
         payload = self.home / "payload"

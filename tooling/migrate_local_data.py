@@ -31,6 +31,7 @@ from toolbox_shared.tool_layout import (  # noqa: E402
     RUNTIME_ENTRY_NAMES,
     config_path_replacements,
     legacy_data_target,
+    rewrite_legacy_relative_paths,
     rewrite_value_paths,
 )
 
@@ -86,6 +87,14 @@ def _collect_data_root_items(data_root: Path) -> list[Path]:
         target = legacy_data_target(Path(child.name))
         if target is not None and target != Path(child.name):
             items.append(child)
+        elif child.is_dir() and not child.is_symlink():
+            for sub in sorted(child.rglob("*"), key=lambda p: len(p.parts)):
+                if any(chosen.is_relative_to(child) and _is_under(sub, chosen) for chosen in items):
+                    continue
+                rel = sub.relative_to(data_root)
+                mapped = legacy_data_target(rel)
+                if mapped is not None and mapped != rel:
+                    items.append(sub)
     return items
 
 
@@ -213,7 +222,7 @@ def execute_migration(
                 raw = json.loads(raw_text)
             except ValueError:
                 continue
-            updated = rewrite_value_paths(raw, replacements)
+            updated = rewrite_legacy_relative_paths(rewrite_value_paths(raw, replacements))
             if updated == raw:
                 continue
             backup_path = backup_root / target_file.relative_to(new_data_root)

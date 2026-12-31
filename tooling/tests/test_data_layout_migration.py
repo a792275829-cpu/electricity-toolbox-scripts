@@ -38,10 +38,64 @@ class ToolLayoutMappingTests(unittest.TestCase):
             "wps自动/wps_excel_to_kdocs_config.json": "wps-writer/wps_excel_to_kdocs_config.json",
             ".toolbox/qingneng/config.json": ".toolbox/qingneng/config.json",
             "logs/runs/a.log": "logs/runs/a.log",
+            "guangdong-price/输出/广东电价数据总表.xlsx": "guangdong-price/outputs/广东电价数据总表.xlsx",
+            "guangdong-price/历史分析/a.json": "guangdong-price/history_analysis/a.json",
+            "guangdong-price/outputs/广东电价数据总表.xlsx": "guangdong-price/outputs/广东电价数据总表.xlsx",
         }
         for old, expected in cases.items():
             self.assertEqual(layout.legacy_data_target(Path(old)), Path(expected), old)
         self.assertIsNone(layout.legacy_data_target(Path("上网电量抓取/.DS_Store")))
+
+    def test_config_replacements_cover_tool_id_chinese_subdirs(self):
+        pairs = layout.config_path_replacements(Path("/old/data"), Path("/new/data"))
+        pairs_dict = dict(pairs)
+        self.assertEqual(
+            pairs_dict["/old/data/guangdong-price/输出"],
+            "/new/data/guangdong-price/outputs",
+        )
+        self.assertEqual(
+            pairs_dict["/old/data/guangdong-price/历史分析"],
+            "/new/data/guangdong-price/history_analysis",
+        )
+        rewritten = layout.rewrite_value_paths(
+            {"a": "/old/data/guangdong-price/输出/广东电价数据总表.xlsx"},
+            pairs,
+        )
+        self.assertEqual(rewritten["a"], "/new/data/guangdong-price/outputs/广东电价数据总表.xlsx")
+
+    def test_rewrite_legacy_relative_paths(self):
+        raw = {
+            "masterWorkbook": "输出/广东电价数据总表.xlsx",
+            "predictionOutputDir": "输出/D+1预测",
+            "initialWorkbook": "输入/广东数据初始总表.xlsx",
+            "bare": "输出",
+            "hist": "历史分析/a.json",
+            "dot": "./输出/b.xlsx",
+            "already": "outputs/广东电价数据总表.xlsx",
+            "external": "/Users/x/输出/keep.xlsx",
+            "home": "~/Downloads/输出",
+            "url": "https://example.com/输出/a",
+            "filename": "广东-输出汇总.xlsx",
+            "输出": "keep-key",
+        }
+        updated = layout.rewrite_legacy_relative_paths(raw)
+        self.assertEqual(updated["masterWorkbook"], "outputs/广东电价数据总表.xlsx")
+        self.assertEqual(updated["predictionOutputDir"], "outputs/D+1预测")
+        self.assertEqual(updated["initialWorkbook"], "inputs/广东数据初始总表.xlsx")
+        self.assertEqual(updated["bare"], "outputs")
+        self.assertEqual(updated["hist"], "history_analysis/a.json")
+        self.assertEqual(updated["dot"], "./outputs/b.xlsx")
+        for key in ("already", "external", "home", "url", "filename", "输出"):
+            self.assertEqual(updated[key], raw[key], key)
+        self.assertEqual(layout.rewrite_legacy_relative_paths(updated), updated)
+
+    def test_guangdong_price_template_matches_paths_defaults(self):
+        example = json.loads(
+            (ROOT / "tools/analysis/guangdong_price/config.example.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(example["masterWorkbook"], "outputs/广东电价数据总表.xlsx")
+        self.assertEqual(example["predictionOutputDir"], "outputs/D+1预测")
+        self.assertEqual(example["initialWorkbook"], "inputs/广东数据初始总表.xlsx")
 
 
 class MigrateLocalDataTests(unittest.TestCase):
@@ -53,6 +107,7 @@ class MigrateLocalDataTests(unittest.TestCase):
                 "500kV断面分析/local_data/拓扑编辑/catalog.json": "section-analysis/topology/catalog.json",
                 "每日生产经营情况汇报自动生成工具/scripts/config.json": "report/config.json",
                 "上网电量抓取/输出/汇总.xlsx": "online-energy/outputs/汇总.xlsx",
+                "guangdong-price/输出/总表.xlsx": "guangdong-price/outputs/总表.xlsx",
             }
             for old in cases:
                 path = root / old

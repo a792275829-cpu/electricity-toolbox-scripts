@@ -55,6 +55,7 @@ def launch_and_confirm(target, work, state, version):
                 if process.poll() is not None:
                     raise RuntimeError("新版本在启动确认时退出")
                 Path(log.name).unlink()
+                marker.unlink(missing_ok=True)
                 return
             time.sleep(.1)
         raise TimeoutError(f"新版本在 {STARTUP_TIMEOUT:g} 秒内未完成桌面初始化及服务版本确认")

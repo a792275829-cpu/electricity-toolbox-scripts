@@ -2,7 +2,7 @@
   "version": 1,
   "generated_at": "2026-07-19T12:22:06+08:00",
   "topology": {
-    "path": "500kV节点拓扑.md",
+    "path": "topology_500kv.md",
     "nodes": 119,
     "unique_edges": 152,
     "duplicate_edges": [
@@ -14,13 +14,13 @@
     ]
   },
   "image": {
-    "path": "接线图.png",
+    "path": "wiring_diagram.png",
     "width": 7111,
     "height": 5025,
     "sha256": "8f3555a39a7b8027d80adff2f8a7fee53f3c12ff7631b26ecab0168bc08c8038"
   },
   "spotmap": {
-    "path": "local_data/ocr-records.json",
+    "path": "ocr-records.json",
     "generated_at": "2026-07-18T00:49:20+08:00",
     "image": {
       "src": "assets/wiring-diagram.png",

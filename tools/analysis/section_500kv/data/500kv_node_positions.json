@@ -2,13 +2,13 @@
   "version": 1,
   "updated_at": "2026-11-09T19:07:00+08:00",
   "image": {
-    "path": "接线图.png",
+    "path": "wiring_diagram.png",
     "width": 7111,
     "height": 5025,
     "sha256": "8f3555a39a7b8027d80adff2f8a7fee53f3c12ff7631b26ecab0168bc08c8038"
   },
   "topology": {
-    "path": "500kV节点拓扑.md",
+    "path": "topology_500kv.md",
     "nodes": 121,
     "unique_edges": 157,
     "duplicate_edges": [
