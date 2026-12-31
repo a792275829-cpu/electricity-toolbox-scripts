@@ -1,4 +1,4 @@
-"""Copy the configured forecast workbook into a native app's local workspace."""
+"""Copy the configured forecast workbook into a new workspace's data/<tool_id> directory."""
 
 from __future__ import annotations
 
@@ -13,8 +13,12 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
 from toolbox_shared.credentials import read_json, write_private_json
+from toolbox_shared.storage import tool_source_dir
+
+PATHS_FILE = tool_source_dir("guangdong-price") / "gd_price_forecast/paths.py"
 
 
 def digest(path: Path) -> str:
@@ -22,10 +26,8 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def resolve_paths(module_dir: Path) -> dict[str, Path]:
-    spec = importlib.util.spec_from_file_location(
-        "forecast_migration_paths", module_dir / "gd_price_forecast/paths.py"
-    )
+def resolve_paths(module_dir: Path | None = None) -> dict[str, Path]:
+    spec = importlib.util.spec_from_file_location("forecast_migration_paths", PATHS_FILE)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.resolve_paths(module_dir)
@@ -45,28 +47,47 @@ def copy_atomic(source: Path, target: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _legacy_master(source_base: Path, paths: dict[str, Path]) -> Path:
+    if paths["masterWorkbook"].is_file():
+        return paths["masterWorkbook"]
+    fallback = source_base / "输出" / "广东电价数据总表.xlsx"
+    return fallback if fallback.is_file() else paths["masterWorkbook"]
+
+
 def migrate(source: Path, destination: Path) -> dict:
     source, destination = source.resolve(), destination.resolve()
     if source == destination or destination.is_relative_to(source):
         raise ValueError("迁移目标必须是原版工作目录之外的独立目录。")
-    source_module = source / "广东电价预测"
-    target_module = destination / "广东电价预测"
-    paths = resolve_paths(source_module)
-    if not paths["masterWorkbook"].is_file():
+    new_source_data = source / "data" / "guangdong-price"
+    if (new_source_data / "config.json").is_file() or (new_source_data / "outputs").is_dir():
+        source_base = new_source_data
+        paths = resolve_paths(source_base)
+    else:
+        source_base = source / "广东电价预测"
+        paths = resolve_paths(source_base)
+    master_source = _legacy_master(source_base, paths)
+    if not master_source.is_file():
         raise FileNotFoundError("原版配置的数据总表不存在，停止迁移。")
-    target_config = target_module / "config.json"
-    previous = read_json(target_config)
-    config = dict(previous)
-    config["masterWorkbook"] = (Path("输出") / paths["masterWorkbook"].name).as_posix()
-    config["predictionOutputDir"] = "输出/D+1预测"
-    copies = [(paths["masterWorkbook"], target_module / config["masterWorkbook"])]
-    if paths["initialWorkbook"].is_file():
-        config["initialWorkbook"] = (Path("输入") / paths["initialWorkbook"].name).as_posix()
-        copies.append((paths["initialWorkbook"], target_module / config["initialWorkbook"]))
-    for path in (target_config, target_module / config["predictionOutputDir"], *(p for _, p in copies)):
+
+    target_data = destination / "data" / "guangdong-price"
+    target_config = target_data / "config.json"
+    master_rel = (Path("outputs") / master_source.name).as_posix()
+    initial_source = paths["initialWorkbook"]
+    if not initial_source.is_file() and (source_base / "输入" / "广东数据初始总表.xlsx").is_file():
+        initial_source = source_base / "输入" / "广东数据初始总表.xlsx"
+
+    config = dict(read_json(target_config))
+    config["masterWorkbook"] = master_rel
+    config["predictionOutputDir"] = (Path("outputs") / "D+1预测").as_posix()
+    master_target = target_data / master_rel
+    prediction_dir = target_data / config["predictionOutputDir"]
+    copies = [(master_source, master_target)]
+    if initial_source.is_file():
+        config["initialWorkbook"] = (Path("inputs") / initial_source.name).as_posix()
+        copies.append((initial_source, target_data / config["initialWorkbook"]))
+    for path in (target_config, prediction_dir, *(p for _, p in copies)):
         if not path.resolve().is_relative_to(destination):
             raise ValueError("新版数据路径超出目标工作目录，停止迁移。")
-    # Repeated imports may verify the same workbook, but never replace different data.
     for original, target in copies:
         if target.exists() and (not target.is_file() or digest(target) != digest(original)):
             raise FileExistsError(f"新版已有不同数据，已保留，请先核对：{target}")
@@ -87,14 +108,11 @@ def migrate(source: Path, destination: Path) -> dict:
             if not target.exists():
                 copy_atomic(original, target)
                 created.append(target)
-        (target_module / config["predictionOutputDir"]).mkdir(parents=True, exist_ok=True)
+        prediction_dir.mkdir(parents=True, exist_ok=True)
         write_private_json(target_config, config)
         config_written = True
-        actual = resolve_paths(target_module)
-        if (
-            actual["masterWorkbook"] != copies[0][1]
-            or actual["predictionOutputDir"] != target_module / config["predictionOutputDir"]
-        ):
+        actual = resolve_paths(target_data)
+        if actual["masterWorkbook"] != master_target or actual["predictionOutputDir"] != prediction_dir:
             raise RuntimeError("新版预测配置路径回读不一致。")
         if read_json(target_config) != config:
             raise RuntimeError("新版预测配置内容回读不一致。")
@@ -111,10 +129,10 @@ def migrate(source: Path, destination: Path) -> dict:
                 target_config.unlink(missing_ok=True)
         raise
     report = {
-        "master_workbook": str(copies[0][1]),
-        "prediction_output_dir": str(target_module / config["predictionOutputDir"]),
+        "master_workbook": str(master_target),
+        "prediction_output_dir": str(prediction_dir),
         "copied_workbooks": len(created),
-        "initial_workbook_available": paths["initialWorkbook"].is_file(),
+        "initial_workbook_available": initial_source.is_file(),
         "byte_verification_passed": True,
         "backup": str(backup),
     }

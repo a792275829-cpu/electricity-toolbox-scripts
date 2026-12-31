@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: "22.23.3"
           cache: npm
-          cache-dependency-path: 电力工具脚本/private-data-uploader-tool/package-lock.json
+          cache-dependency-path: tools/publishing/private_uploader/package-lock.json
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           version: "0.13.7"
@@ -87,4 +87,4 @@ jobs:
           export MACOSX_DEPLOYMENT_TARGET=14.0
           cargo test --release --locked --manifest-path desktop/gpui-pilot/Cargo.toml --target-dir logs/gpui-comparison/gpui-target
           python packaging/macos/build_gpui_app.py
-      - run: TOOLBOX_SMOKE=1 ./00_启动/电力工具箱.command
+      - run: TOOLBOX_SMOKE=1 ./scripts/start_toolbox.command

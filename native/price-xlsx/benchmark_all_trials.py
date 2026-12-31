@@ -33,7 +33,7 @@ def frame_digest(frame):
     return hashlib.sha256(payload).hexdigest()
 
 def worker(args):
-    sys.path[:0]=[str(ROOT),str(ROOT/'电力工具箱'),str(ROOT/'广东电价预测'),str(ROOT/'电力工具脚本/电力交易分析工具')]
+    sys.path[:0]=[str(ROOT),str(ROOT/'toolbox'),str(ROOT/'tools/analysis/guangdong_price'),str(ROOT/'tools/analysis/trade_analysis')]
     os.environ['TOOLBOX_XLSX_BACKEND']='rust'
     before=args.worker=='before'
     source=args.baseline_dir if before else ROOT
@@ -41,7 +41,7 @@ def worker(args):
     with tempfile.TemporaryDirectory(prefix='toolbox-all-trial-') as folder:
         folder=Path(folder)
         if args.job=='verify':
-            m=module('all_trial_benefit',source/'功率调整收益统计表更新/update_power_benefit.py')
+            m=module('all_trial_benefit',source/'tools/collection/power_benefit/update_power_benefit.py')
             m.WORKSPACE=ROOT
             target=folder/args.input.name;shutil.copy2(args.input,target)
             os.environ['TOOLBOX_BENEFIT_VERIFY_BACKEND']='stream' if not before else 'full'
@@ -68,7 +68,7 @@ def worker(args):
             result=lambda:frame_digest(frame)
         elif args.job in ['merge_overlap','merge_append']:
             import pandas as pd
-            m=module('all_trial_forecast',ROOT/'广东电价预测/update_gdfire_data.py')
+            m=module('all_trial_forecast',ROOT/'tools/analysis/guangdong_price/update_gdfire_data.py')
             frame=pd.read_pickle(args.frame_cache)
             inc=frame.tail(96).copy();future=inc.copy();future['日期']=pd.to_datetime(future['日期'])+pd.Timedelta(days=1)
             increment=pd.concat([inc,future],ignore_index=True) if args.job=='merge_overlap' else future
@@ -83,7 +83,7 @@ def worker(args):
         else:
             from toolbox_shared import native_excel as excel
             from toolbox.runtime import load_module
-            m=load_module('all_trial_report',ROOT/'电力工具脚本/电力交易分析工具/generate_electricity_report.py')
+            m=load_module('all_trial_report',ROOT/'tools/analysis/trade_analysis/generate_electricity_report.py')
             paths=args.batch_inputs
             if args.job=='batch_repeat':paths=[paths[0]]*len(paths)
             os.environ['TOOLBOX_EXCEL_SESSION']='oneshot' if before else 'session'

@@ -20,7 +20,7 @@ class PriceXlsxPackagingTests(unittest.TestCase):
             self.assertIn("--output", run.call_args.args[0])
 
     def test_managed_install_preserves_executable_mode(self):
-        binary = ROOT / "500kV断面分析/bin/toolbox-price-xlsx"
+        binary = ROOT / "tools/analysis/section_500kv/bin/toolbox-price-xlsx"
         if not binary.is_file():
             self.skipTest("build native/price-xlsx first")
         with tempfile.TemporaryDirectory() as tmp:
@@ -28,7 +28,7 @@ class PriceXlsxPackagingTests(unittest.TestCase):
             import shutil
             base = Path(tmp)
             payload = base / "payload"
-            name = "500kV断面分析/bin/toolbox-price-xlsx"
+            name = "tools/analysis/section_500kv/bin/toolbox-price-xlsx"
             staged = payload / "app" / name
             staged.parent.mkdir(parents=True)
             shutil.copy2(binary, staged)

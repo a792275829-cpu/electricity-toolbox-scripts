@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .storage import WORKSPACE_ROOT, data_path
+from .storage import WORKSPACE_ROOT, data_path, tool_data_dir
 
 WORKSPACE = WORKSPACE_ROOT
 
@@ -83,17 +83,12 @@ class CredentialStore:
     def load(self) -> dict[str, Any]:
         if self.path.exists():
             return read_json(self.path)
-        # The original online-energy config is the existing shared login default.
-        for relative in (
-            "上网电量抓取/config.json",
-            "每日生产经营情况汇报自动生成工具/scripts/config.json",
-            "集团每日上传/config.json",
-            "广东电价预测/config.json",
-            "现货价格更新/config.json",
-            "交易系统信息更新/config.json",
-            "风力预测截图/config.json",
+        # Per-tool config files now live under data/<tool_id>/config.json.
+        for tool_id in (
+            "online-energy", "report", "group-upload", "guangdong-price",
+            "spot-price", "transaction-info", "wind-forecast",
         ):
-            raw = read_json(data_path(self.workspace / relative))
+            raw = read_json(tool_data_dir(tool_id, "config.json", workspace=self.workspace))
             if raw.get("username") and raw.get("password"):
                 return self.save(str(raw["username"]), str(raw["password"]))
         return {}

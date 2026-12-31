@@ -1,10 +1,10 @@
 # 工程分层、公共模块与验证工具链
 
-## Python 业务服务层与统一账号（`电力工具箱/`）
+## Python 业务服务层与统一账号（`toolbox/`）
 
-- **职责与流转**：`toolbox/catalog.py` 维护 16 工具分组与 `tool_id`；`service_catalog.py` 与 `page_contracts.py` 定义桌面表单字段、默认值、动作白名单与口径提示；`service.py`（`ToolboxService`）经 `commands.py`/`adapters/` 在 `tasks/` 独立进程中执行后台任务（切换页面不中断，关闭/重启仅在有运行任务时提示）。日期经 `toolbox_shared.dates` 统一为 `YYYY-MM-DD`。
-- **统一账号与后台验证**：保存于 `.toolbox/qingneng/config.json`（仅本机、Git 忽略、权限 `0600`），供 10 个需清能账号的工具共用，各工具仍独占自己的 `auth_state.json`、锁与 `.browser-profile/`（修改账号不删除登录态）。输入完整停顿 1 秒自动保存，未填完整不覆盖为空；变化后 500ms 单线程联网验证（启动仅检查一次，不做轮询；单次请求 ≤5s、每轮 ≤20s、手动重试间隔 ≥10s；错误/断网/需人工验证即停止，红/橙/绿/灰四态提示；编辑、关闭或更新会作废旧结果）。命令行无统一账号时兼容各工具本地配置或 `上网电量抓取/config.json`。
-- **新增工具清单**：① 建独立工具目录、`README.md`（遵循三段骨架）与 `config.example.json`；② 在 `catalog.py`、`service_catalog.py`、`page_contracts.py` 注册；③ 接入 `commands.py`/`adapters/` 与必要的 `desktop/gpui-pilot/src/` 控件；④ 补测试并在 `tooling/run_tests.py` 的 `SUITES` 登记；⑤ 更新根 [README.md](../README.md) 索引表。
+- **职责与流转**：`toolbox/catalog.py` 维护 17 工具分组与 `tool_id`；`service_catalog.py`、`page_contracts.py` 定义表单契约与动作白名单；`service.py`（`ToolboxService`）经 `commands.py` 在 `tasks/` 独立进程执行后台任务（切换页面不中断，退出仅在有任务时提示）。日期经 `toolbox_shared.dates` 统一为 `YYYY-MM-DD`。
+- **统一账号与后台验证**：保存于 `.toolbox/qingneng/config.json`（仅本机、Git 忽略、权限 `0600`），供 10 个需清能账号的工具共用，各工具仍独占自己的 `auth_state.json`、锁与 `.browser-profile/`（修改账号不删除登录态）。完整输入停顿 1 秒自动保存，不完整不覆盖；变化后 500ms 单线程联网验证（启动仅检查一次，不做轮询；单次请求 ≤5s、每轮 ≤20s、手动重试间隔 ≥10s；错误/断网/需人工验证即停止，红/橙/绿/灰四态提示；编辑、关闭或更新会作废旧结果）。本地配置在 `data/<tool_id>/config.json`（`tool_data_dir` 解析）。
+- **新增工具清单**：① 在 `tools/<业务域>/<snake_case>/` 建目录、登记 `tool_layout.py` 的 `TOOL_SOURCE_DIRS`、写 `README.md`（三段骨架）与 `config.example.json`；② 在 `catalog.py`、`service_catalog.py`、`page_contracts.py` 注册；③ 接入 `commands.py`/`adapters/` 与必要的 `desktop/gpui-pilot/src/` 控件；④ 补测试并在 `tooling/run_tests.py` 的 `SUITES` 登记；⑤ 更新根 [README.md](../README.md) 索引表。
 
 ## 跨工具公共模块（`toolbox_shared/`）
 
@@ -12,11 +12,11 @@
 
 | 领域 | 核心模块 | 职责 |
 | --- | --- | --- |
-| 存储与任务基础 | `storage.py`、`atomic_output.py`、`dates.py`、`china_calendar.py`、`log_console.py`、`redaction.py`、`task_cancellation.py`、`task_progress.py` | 托管/开发路径映射、macOS `renamex_np(RENAME_EXCL)` 排他发布、日期解析、2024–2027 官方节假日历、脱敏日志、协作取消与进度 |
+| 存储与任务基础 | `storage.py`（`tool_source_dir`/`tool_data_dir`/`tool_data_root`）、`tool_layout.py`（目录映射表）、`atomic_output.py`、`dates.py`、`china_calendar.py`、`log_console.py`、`redaction.py`、`task_cancellation.py`、`task_progress.py` | 托管/开发路径映射、macOS `renamex_np(RENAME_EXCL)` 排他发布、日期解析、2024–2027 官方节假日历、脱敏日志、协作取消与进度 |
 | 账号、登录与并发 | `credentials.py`、`account_verifier.py`、`auth_loader.py`、`auth_lock.py`、`auth_requests.py`、`browser_runtime.py`、`cli_login.py`、`qingneng_login.py` | 统一账号读写、后台校验、按工具隔离的登录态与文件锁、共享请求重试、浏览器运行时解析 |
 | Excel 与原生适配 | `excel_read.py`、`excel_template.py`、`market_excel.py`、`native_compute.py`、`native_excel.py`、`native_write.py`、`styled_excel.py`、`workbook_commit.py`、`workbook_inspection.py` | 与 `toolbox-price-xlsx` 通信、流式检查、带样式读、稀疏补丁、写后回读与安全提交/回滚 |
 | 市场、清分与日报 | `clearing_files.py`、`clearing_layout.py`、`market_contracts.py`、`morning_prices.py`、`morning_weather.py`、`node_prices.py`、`province_excel.py`、`trade_batch.py`、`trade_report.py` | 清分日期匹配与表头定位、市场表契约（快照 `tooling/fixtures/market_contract.json`）、早报抓取、省内表与交易分析 |
-| 500kV 断面与拓扑 | `section_schema.py`、`section_topology.py`、`section_basemap.py`、`section_annotation_geometry.py`、`section_prelabel.py`、`section_vision_review.py`、`section_maintenance.py`、`topology_web.py` | 拓扑契约、节点库与底图标注、预标注/视觉校对、检修采集（独占 `local_data/检修登录/`）与本地编辑服务 |
+| 500kV 断面与拓扑 | `section_schema.py`、`section_topology.py`、`section_basemap.py`、`section_annotation_geometry.py`、`section_prelabel.py`、`section_vision_review.py`、`section_maintenance.py`、`topology_web.py` | 拓扑契约、节点库与底图标注、预标注/视觉校对、检修采集（登录态独占 `data/section-analysis/` 根目录）与本地编辑服务 |
 | WPS / 金山文档 | `wps_browser.py`、`wps_config.py`、`wps_paths.py`、`wps_service.py`、`wps_urls.py`、`wps_values.py` | 专用 Chrome/CDP 生命周期、配置读写、区域数值映射、在线写入与回读校验 |
 
 - **边界约束**：`runtime.load_module` 仅作旧独立脚本适配，严禁将 `.venv` 的 NumPy/pandas 等当工具本地模块清理；任务失败必须附带结构化 `error_detail`（错误码、工具、动作、阶段、异常类型、退出码）；禁打含 Cookie 的原始请求日志。

@@ -7,7 +7,7 @@
 ```text
 GPUI 主界面（desktop/gpui-pilot/）
         ↕ JSON-lines（stdin / stdout，共享 Rust 传输层 toolbox_shared/desktop-rpc/）
-Python 业务服务（desktop/python/service_bridge.py、电力工具箱/toolbox/service.py）
+Python 业务服务（desktop/python/service_bridge.py、toolbox/service.py）
         ↕ 任务引擎（toolbox/tasks/）、按需工作进程（desktop/python/task_worker.py）
 各业务工具脚本 / toolbox_shared/ / 按需调用的 Node 上传脚本与独立浏览器
 ```
@@ -25,9 +25,9 @@ Python 业务服务（desktop/python/service_bridge.py、电力工具箱/toolbox
 首次开发需 Rust stable 与 Xcode Command Line Tools。修改 Rust 价格后端后先跑 `.venv/bin/python native/price-xlsx/build.py`。
 
 ```bash
-./00_启动/源码调试版.command
-./00_启动/源码调试版.command --build-only
-./00_启动/GPUI离线原型.command
+./scripts/source_debug.command
+./scripts/source_debug.command --build-only
+./scripts/gpui_offline_preview.command
 ```
 
 源码调试版通过 `电力工具箱.command` 从当前源码构建并启动 GPUI。新开发环境使用 `~/Library/Application Support/com.electricity.toolbox/development/data/gpui/data`。若 `gpui/` 尚未建立且存在旧开发数据，启动器会继续使用原目录。离线样例使用独立数据。
@@ -36,7 +36,7 @@ Python 业务服务（desktop/python/service_bridge.py、电力工具箱/toolbox
 .venv/bin/python tooling/run_tests.py --suite desktop
 RUSTC_WRAPPER="$PWD/desktop/gpui-pilot/rustc-gpui.sh" MACOSX_DEPLOYMENT_TARGET=14.0 \
   cargo test --release --manifest-path desktop/gpui-pilot/Cargo.toml --locked --target-dir logs/gpui-comparison/gpui-target
-TOOLBOX_SMOKE=1 ./00_启动/电力工具箱.command
+TOOLBOX_SMOKE=1 ./scripts/start_toolbox.command
 ```
 
 `TOOLBOX_SMOKE=1` 只检查路径。真实窗口测试在有桌面会话的 Mac 上运行，使用临时数据目录。它在离线导出过程中隐藏窗口并回读工作簿，在浅色宽窗和深色窄窗下逐页切换，验证设置窗口、后台断连恢复和重新启动后的表单与尺寸。计时从进程启动到首次测试页回调，切换记录两帧耗时。请保持测试窗口可见直到页面遍历结束。
@@ -51,22 +51,22 @@ RUSTC_WRAPPER="$PWD/desktop/gpui-pilot/rustc-gpui.sh" MACOSX_DEPLOYMENT_TARGET=1
 
 ## GPUI 本机离线原型
 
-Apple 芯片 macOS 14 或以上可运行 `./00_启动/GPUI离线原型.command`。原型使用根目录的 `.venv`、GPUI Kit 和独立的 Python JSON-lines 进程。入口准备 D、D-1、D-2 日合成工作簿并在首次运行时填入日报的文件槽。生成文件位于 `logs/gpui-comparison/gpui-data/`。市场取数和上网电量使用离线样例，Excel 与 PDF 由现有业务代码生成。
+Apple 芯片 macOS 14 或以上可运行 `./scripts/gpui_offline_preview.command`。原型使用根目录的 `.venv`、GPUI Kit 和独立的 Python JSON-lines 进程。入口准备 D、D-1、D-2 日合成工作簿并在首次运行时填入日报的文件槽。生成文件位于 `logs/gpui-comparison/gpui-data/`。市场取数和上网电量使用离线样例，Excel 与 PDF 由现有业务代码生成。
 
-## 用户运行目录 v2
+## 用户运行目录 v3
 
-正式版与开发版共用 v2 目录结构，根目录位于 `~/Library/Application Support/com.electricity.toolbox/`：
+正式版与源码 GUI 开发版共用 v3 目录结构（`state/layout.json` 记录 `version: 3`），根目录位于 `~/Library/Application Support/com.electricity.toolbox/`：
 
 | 子目录 | 职责 |
 | --- | --- |
 | `app/` | 受发行清单管理的托管业务源码（更新可替换；不含测试、CI、GPUI 工程源码） |
-| `data/` | 用户拥有的运行数据（更新保留）：`.toolbox/qingneng/` 统一账号、`电力工具箱/` 文件记忆、各业务模块独立配置/登录态/profile/总表/输出 |
+| `data/` | 用户拥有的运行数据（更新保留）：`.toolbox/qingneng/` 统一账号、`toolbox/` 界面文件记忆与日志，以及按稳定 `tool_id` 命名的子目录（如 `online-energy/`、`guangdong-price/`），每个 `tool_id` 目录内存放自己的 `config.json`、`auth_state.json`、`.browser-profile/` 和 `outputs/`（配置文件名与输出文件名保留中文） |
 | `samples/` | 各模块独立测试样例与说明 |
 | `state/` / `backups/` / `logs/` / `cache/` | 目录版本与安装清单、迁移/源码备份、桌面诊断日志、可重建缓存 |
-| `development/` | 源码开发版独立使用的同构 v2 目录 |
+| `development/` | 源码 GUI 启动器独立使用的同构 v3 目录（与正式版隔离，避免浏览器 profile 互抢锁） |
 
-- **路径解析**：静态源码/模板读自 `app/`；内部写入路径统一走 `toolbox_shared.storage.data_path()`（Node 端走 `storage-paths.mjs`），仅在设置 `TOOLBOX_CODE_ROOT`/`TOOLBOX_DATA_ROOT` 时生效，外部工作簿路径保持原值。WPS 默认 3 项配置/39 区域来自 `wps自动/wps_excel_to_kdocs_config.defaults.json`，升级保留本机配置。
-- **迁移与导入**：新版首次启动自动将旧 `workspace/` 按原安装清单拆分为 `app/` 与 `data/`（失败回滚，缺清单停止）。手动迁移：`python packaging/macos/workspace_layout.py <用户目录>`；导入开发数据：`python packaging/macos/workspace_layout.py <开发用户目录> --import-from <旧版workspace>`（已有数据时拒绝覆盖）；迁移样例：`migrate_samples.py --source <源码目录> --destination <用户目录> --app-home`。
+- **路径解析**：静态源码/模板读自 `app/`；源码位置统一走 `toolbox_shared.storage.tool_source_dir(tool_id)`，运行数据位置统一走 `tool_data_dir(tool_id)`（优先使用 Rust 传入的 `TOOLBOX_DATA_ROOT`，源码命令行缺省用仓库根 `data/`；Node 端走 `storage-paths.mjs` 的 `toolDataDir`），外部工作簿与用户选择目录保持原值。WPS 默认 3 项配置/39 区域来自 `tools/publishing/wps_writer/wps_excel_to_kdocs_config.defaults.json`，升级保留本机配置。
+- **迁移与导入**：新版每次启动由 `workspace_layout.initialize` 幂等执行（`version: 3` 已是最新则直接返回）：旧 `workspace/` 先按安装清单拆分源码与数据，所有旧中文模块数据目录统一迁移到 `data/<tool_id>/` 并改写配置内指向旧目录的绝对路径（含 journal、失败回滚与配置备份，缺清单停止）。旧 `app/` 中已被发行清单移除的中文源码文件由 `prepare_workspace.py` 备份后自动清理。手动迁移：`python packaging/macos/workspace_layout.py <用户目录>`；导入开发数据：`python packaging/macos/workspace_layout.py <开发用户目录> --import-from <旧版workspace>`（已有数据时拒绝覆盖）；迁移样例：`migrate_samples.py --source <源码目录> --destination <用户目录> --app-home`。
 
 ## 安装与更新行为
 

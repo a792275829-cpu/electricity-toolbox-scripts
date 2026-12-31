@@ -21,4 +21,4 @@ description: Excel 映射修改、工作簿写入回读、日期口径校验与 
 ## Rust Excel 后端
 
 - 修改 `native/price-xlsx/` 或验证原生后端前先执行：`.venv/bin/python native/price-xlsx/build.py`（日志默认写入 `/tmp`，失败自动打印尾行）。
-- 专项验证：`cargo test --manifest-path native/price-xlsx/Cargo.toml --locked`，以及 `TOOLBOX_XLSX_BACKEND=rust PYTHONPATH=.. .venv/bin/python -m unittest tests.test_native_excel`（在 `电力工具箱/` 下执行）。
+- 专项验证：`cargo test --manifest-path native/price-xlsx/Cargo.toml --locked`，以及 `TOOLBOX_XLSX_BACKEND=rust PYTHONPATH=. .venv/bin/python -m unittest discover -s toolbox/tests -p 'test_native_excel.py'`（在仓库根目录执行）。

@@ -42,7 +42,7 @@ class LayoutTests(unittest.TestCase):
 
     def test_migration_separates_sources_data_samples_and_rewrites_only_internal_paths(self):
         result = layout.initialize(self.home)
-        self.assertEqual(result["version"], 2)
+        self.assertEqual(result["version"], 3)
         self.assertEqual((self.home / "app/模块/tool.py").read_text(), "source")
         for name in ("模块/.browser-profile/Default/Cookies", "模块/输出/数据.xlsx", ".toolbox/qingneng/config.json"):
             self.assertEqual((self.home / "data" / name).read_text(), self.files[name])
@@ -50,9 +50,9 @@ class LayoutTests(unittest.TestCase):
         config = json.loads((self.home / "data/模块/config.json").read_text())
         self.assertEqual(config["outputDir"], str(self.home / "data/模块/输出"))
         self.assertEqual(config["external"], "/external/workbook.xlsx")
-        settings = json.loads((self.home / "data/电力工具箱/file_dialog_settings.json").read_text())
+        settings = json.loads((self.home / "data/toolbox/file_dialog_settings.json").read_text())
         self.assertEqual(settings["common_directory"], str(self.home / "samples"))
-        self.assertEqual((self.home / "backups/layout-v1-configs/data/模块/config.json").read_text(), self.files["模块/config.json"])
+        self.assertEqual((self.home / "backups/layout-v3-configs/data/模块/config.json").read_text(), self.files["模块/config.json"])
         self.assertFalse(self.old.exists())
         self.assertEqual(layout.initialize(self.home), result)
 
@@ -121,6 +121,30 @@ class LayoutTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             layout.import_legacy(self.old, development)
 
+    def test_v2_chinese_tool_data_upgrades_to_tool_id_keys_and_rewrites_paths(self):
+        data_root = self.home / "data"
+        layout.initialize(self.home)
+        (data_root / "上网电量抓取/.qingneng-session").mkdir(parents=True)
+        (data_root / "上网电量抓取/.qingneng-session/config.json").write_text("{}")
+        (data_root / "上网电量抓取/auth_state.json").write_text('{"session":1}')
+        (data_root / "上网电量抓取/输出").mkdir(parents=True)
+        (data_root / "上网电量抓取/输出/上网电量汇总_2026-01-01.xlsx").write_bytes(b"x")
+        old_cfg = {"outputDir": str(data_root / "上网电量抓取/输出"), "external": "/keep/me.xlsx"}
+        (data_root / "上网电量抓取/config.json").write_text(json.dumps(old_cfg))
+        layout.write_json(self.home / "state/layout.json", {"version": 2})
+
+        result = layout.initialize(self.home)
+        self.assertEqual(result["version"], 3)
+        self.assertEqual((data_root / "online-energy/auth_state.json").read_text(), '{"session":1}')
+        self.assertEqual((data_root / "online-energy/.qingneng-session").is_dir(), True)
+        self.assertTrue((data_root / "online-energy/outputs/上网电量汇总_2026-01-01.xlsx").is_file())
+        self.assertFalse((data_root / "上网电量抓取").exists())
+        cfg = json.loads((data_root / "online-energy/config.json").read_text())
+        self.assertEqual(cfg["outputDir"], str(data_root / "online-energy/outputs"))
+        self.assertEqual(cfg["external"], "/keep/me.xlsx")
+        self.assertEqual(layout.initialize(self.home), result)
+
+
     def test_fresh_install_defaults_and_updates_never_write_config_into_app(self):
         payload = self.home / "payload"
         (payload / "app").mkdir(parents=True)
@@ -146,6 +170,7 @@ class LayoutTests(unittest.TestCase):
         bootstrap.mkdir()
         for name in ("prepare_workspace.py", "workspace_layout.py"):
             shutil.copy2(ROOT / "packaging/macos" / name, bootstrap / name)
+        shutil.copy2(ROOT / "toolbox_shared/tool_layout.py", bootstrap / "tool_layout.py")
         layout.write_json(payload / "manifest.json", {"build": "v2", "files": {
             "模块/tool.py": installer.digest(payload / "app/模块/tool.py")}, "defaults": []})
         command = [sys.executable, "-I", "-B", str(bootstrap / "prepare_workspace.py"),
@@ -171,7 +196,7 @@ class StoragePathTests(unittest.TestCase):
         import shutil
         if not shutil.which("node"):
             self.skipTest("Node unavailable")
-        module = ROOT / "电力工具脚本/private-data-uploader-tool/scripts/storage-paths.mjs"
+        module = ROOT / "tools/publishing/private_uploader/scripts/storage-paths.mjs"
         env = {**os.environ, "TOOLBOX_CODE_ROOT": str(ROOT), "TOOLBOX_DATA_ROOT": str(ROOT / ".toolbox/test-data")}
         path = ROOT / ".toolbox/qingneng/config.json"
         result = subprocess.run([shutil.which("node"), "--input-type=module", "-e",
@@ -184,11 +209,11 @@ class StoragePathTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("payload_layout_test", ROOT / "packaging/macos/prepare_payload.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        for name in ("desktop/python/service_bridge.py", "toolbox_shared/storage.py", "风力预测截图/fonts/NotoSerifSC.ttf",
-                     "每日生产经营情况汇报自动生成工具/模板/每日生产经营情况汇报（自动）.docx", "500kV断面分析/500kV节点拓扑.md"):
+        for name in ("desktop/python/service_bridge.py", "toolbox_shared/storage.py", "tools/collection/wind_forecast/fonts/NotoSerifSC.ttf",
+                     "tools/reporting/morning_report/templates/每日生产经营情况汇报（自动）.docx", "tools/analysis/section_500kv/topology_500kv.md"):
             self.assertTrue(module.runtime_source(Path(name)), name)
         for name in ("desktop/tests/python/test_desktop.py", "desktop/gpui-pilot/src/main.rs", "packaging/macos/prepare_payload.py",
-                     ".github/workflows/desktop-ci.yml", "电力工具箱/tests/test_toolbox.py", "上网电量抓取/config.json",
+                     ".github/workflows/desktop-ci.yml", "toolbox/tests/test_toolbox.py", "上网电量抓取/config.json",
                      "上网电量抓取/auth_state.json", "测试样例/输入.xlsx", "00_启动/电力工具箱.command"):
             self.assertFalse(module.runtime_source(Path(name)), name)
 

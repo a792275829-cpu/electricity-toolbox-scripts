@@ -33,12 +33,12 @@ PLAYWRIGHT_SKIP_BROWSER_GC=1 "$venv_python" -m playwright install chromium
 if command -v cargo >/dev/null 2>&1 || [[ -x "$HOME/.cargo/bin/cargo" ]]; then
   print -r -- "Building the shared Rust backend (including market report inputs)..."
   "$venv_python" native/price-xlsx/build.py
-elif [[ ! -x "500kV断面分析/bin/toolbox-price-xlsx" ]]; then
+elif [[ ! -x "tools/analysis/section_500kv/bin/toolbox-price-xlsx" ]]; then
   print -r -- "Rust backend not found. Other Python tools remain available."
   print -r -- "For market report manual inputs, install Rust and run: .venv/bin/python native/price-xlsx/build.py"
 fi
 
-uploader_dir="$launcher_dir/电力工具脚本/private-data-uploader-tool"
+uploader_dir="$launcher_dir/tools/publishing/private_uploader"
 if [[ -f "$uploader_dir/package.json" ]]; then
   if command -v npm >/dev/null 2>&1; then
     if [[ ! -d "$uploader_dir/node_modules" || \
@@ -55,9 +55,9 @@ if [[ -f "$uploader_dir/package.json" ]]; then
 fi
 
 chmod +x \
-  "$launcher_dir/00_启动/电力工具箱.command" \
-  "$launcher_dir/wps自动/启动WPS专用Chrome.command" \
+  "$launcher_dir/scripts/start_toolbox.command" \
+  "$launcher_dir/scripts/launch_wps_chrome.command" \
   2>/dev/null || true
 
 print -r -- ""
-print -r -- "Setup complete. You can launch the toolbox with: ./00_启动/电力工具箱.command"
+print -r -- "Setup complete. You can launch the toolbox with: ./scripts/start_toolbox.command"

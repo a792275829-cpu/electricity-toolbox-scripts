@@ -9,11 +9,11 @@ import re
 from urllib.parse import parse_qs, urlsplit
 
 from toolbox_shared.section_schema import _column_map, normalize_price_node_name
-from toolbox_shared.storage import WORKSPACE_ROOT
+from toolbox_shared.storage import WORKSPACE_ROOT, tool_data_dir
 
 API_PATH = '/gdfire/api/data/net/ptt/queryCompareInfo'
 APP_URL = 'https://xhxt.chng.com.cn/gdfire/SpotDecisionSupport/InfoCompare'
-STATE_DIR = WORKSPACE_ROOT / '500kV断面分析/local_data/检修登录'
+STATE_DIR = tool_data_dir('section-analysis')
 # Reviewed against the wiring diagram; never infer arbitrary endpoints from initials.
 LINE_ENDPOINTS = {
     '蓄荔': ('广蓄A厂', '荔西站'),

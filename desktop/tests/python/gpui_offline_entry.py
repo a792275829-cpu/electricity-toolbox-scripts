@@ -15,18 +15,18 @@ from unittest.mock import patch
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT), str(ROOT / "电力工具箱"), str(ROOT / "desktop/python")]
+sys.path[:0] = [str(ROOT), str(ROOT / "desktop/python")]
 
 from toolbox.runtime import load_module
 from toolbox.service import ProcessRunner, PROGRESS_PREFIX, RESULT_PREFIX
-from toolbox_shared.storage import WORKSPACE_ROOT, data_path
+from toolbox_shared.storage import WORKSPACE_ROOT, tool_data_dir
 from service_bridge import DesktopService, serve
 
 
 def output_directory():
     if os.environ.get("TOOLBOX_GPUI_OFFLINE_FIXTURE") != "1" or not os.environ.get("TOOLBOX_DATA_ROOT"):
         raise RuntimeError("GPUI 样例服务必须使用隔离数据目录。")
-    return data_path(WORKSPACE_ROOT / "上网电量抓取/输出")
+    return tool_data_dir("online-energy", "outputs")
 
 
 class FixtureRunner(ProcessRunner):
@@ -92,7 +92,7 @@ def worker(request_path):
         return run_worker()
     if request["tool_id"] != "online-energy":
         raise ValueError("样例任务类型错误。")
-    module = load_module("gpui_offline_online_energy", ROOT / "上网电量抓取/export_online_energy.py")
+    module = load_module("gpui_offline_online_energy", ROOT / "tools/collection/online_energy/export_online_energy.py")
     days = module.range_dates(request["values"]["start_date"], request["values"]["end_date"])
     if len(days) > 3:
         raise ValueError("样例模式每次最多导出 3 天。")

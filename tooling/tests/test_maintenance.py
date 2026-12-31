@@ -100,8 +100,8 @@ class MaintenanceTests(unittest.TestCase):
         names = ('toolbox_shared/market_contracts.py', 'toolbox_shared/wps_values.py',
                      'toolbox_shared/atomic_output.py', 'toolbox_shared/wps_browser.py', 'toolbox_shared/wps_service.py', 'toolbox_shared/wps_paths.py',
                      'toolbox_shared/trade_report.py', 'toolbox_shared/province_excel.py',
-                     'toolbox_shared/trade_batch.py', '500kV断面分析/src/map_html_view.py',
-                     '南方分公司电力市场日报/gd_power_report/clearing_table_view.py')
+                     'toolbox_shared/trade_batch.py', 'tools/analysis/section_500kv/src/map_html_view.py',
+                     'tools/reporting/market_report/gd_power_report/clearing_table_view.py')
         for name in names:
             self.assertTrue(runtime_source(Path(name)), name)
         self.assertFalse(runtime_source(Path('tooling/fixtures/market_contract.json')))
@@ -114,7 +114,7 @@ class MaintenanceTests(unittest.TestCase):
                 self.assertTrue((exported/name).is_file(), name)
             check = subprocess.run([sys.executable, '-B', '-c',
                 "import sys; from pathlib import Path; "
-                "sys.path[:0]=['.', '电力工具箱', '500kV断面分析', '南方分公司电力市场日报']; "
+                "sys.path[:0]=['.', 'tools/analysis/section_500kv', 'tools/reporting/market_report']; "
                 "from toolbox_shared import trade_batch as toolbox_trade_batch, market_contracts as toolbox_market_contracts, wps_values as toolbox_wps_values; "
                 "from toolbox_shared import trade_report as toolbox_trade_report, province_excel as toolbox_province_excel; "
                 "from toolbox_shared import wps_browser as toolbox_wps_browser, wps_service as toolbox_wps_service; "
@@ -128,7 +128,7 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
 
     def test_clearing_view_roundtrip_values_formats_and_merged_cells(self):
-        sys.path.insert(0, str(ROOT/'南方分公司电力市场日报'))
+        sys.path.insert(0, str(ROOT/'tools/reporting/market_report'))
         from gd_power_report import company_clearing_xlsx as legacy
         from gd_power_report import clearing_table_view as view
         from openpyxl import Workbook, load_workbook

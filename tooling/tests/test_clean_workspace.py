@@ -223,8 +223,8 @@ class PayloadTests(unittest.TestCase):
 
     def build_payload(self, base: Path, marker: str | None = None) -> Path:
         payload = base / "payload"
-        (payload / "app" / "电力工具箱").mkdir(parents=True)
-        (payload / "app" / "电力工具箱" / "main.py").write_bytes(b"c" * 30)
+        (payload / "app" / "toolbox").mkdir(parents=True)
+        (payload / "app" / "toolbox" / "main.py").write_bytes(b"c" * 30)
         (payload / "defaults").mkdir()
         (payload / "defaults" / "config.json").write_bytes(b"d" * 10)
         (payload / "bootstrap").mkdir()

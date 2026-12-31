@@ -25,7 +25,7 @@ FORECAST_COLUMNS = (
 SEED_COLUMNS = ("日期", "时刻", TARGET) + FORECAST_COLUMNS
 REQUIRED_COLUMNS = ("日期", "时刻", TARGET)
 WORKSPACE = Path(__file__).resolve().parents[2]
-MODULE_DIR = WORKSPACE / "广东电价预测"
+MODULE_DIR = WORKSPACE / "tools/analysis/guangdong_price"
 
 
 def _values_match(expected, actual) -> bool:

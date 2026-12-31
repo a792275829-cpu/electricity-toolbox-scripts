@@ -10,7 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT), str(ROOT / "电力工具箱")]
+sys.path[:0] = [str(ROOT)]
 from toolbox.desktop_history import DesktopHistory
 from toolbox.service import ToolboxService
 from toolbox.tasks import TaskEvent, TaskEventKind

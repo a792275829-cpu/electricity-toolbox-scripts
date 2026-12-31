@@ -15,7 +15,7 @@ import warnings
 from PIL import Image, ImageOps
 from toolbox_shared import section_basemap as maps, section_topology as model
 from toolbox_shared.section_annotation_geometry import match_text_candidates, detect_circle_candidates, name_variants, levenshtein, rectangle_distance
-from toolbox_shared.storage import WORKSPACE_ROOT, data_path
+from toolbox_shared.storage import WORKSPACE_ROOT, tool_source_dir
 
 
 def tiles(width, height, size=1500, overlap=300):
@@ -191,8 +191,7 @@ def optional_runtime():
     configured = os.environ.get('TOPOLOGY_OCR_PYTHON')
     if configured:
         return Path(configured).expanduser()
-    local = WORKSPACE_ROOT/'500kV断面分析/local_data/模型环境/ppocr/bin/python'
-    return next((path for path in (data_path(local), local) if path.is_file()), None)
+    return None
 
 
 def external_recognize(image, station_names, enhanced, base_records=None, edge_only=False):
@@ -559,7 +558,7 @@ def recognize(image: Image.Image, engine='macos-vision', *, station_names=(), en
         root = Path(tmp); binary = root/'vision'
         if paddle is None:
             try:
-                subprocess.run(['xcrun', 'swiftc', str(WORKSPACE_ROOT/'500kV断面分析/tools/layer_review_vision.swift'), '-o', str(binary)], check=True, capture_output=True, timeout=120)
+                subprocess.run(['xcrun', 'swiftc', str(tool_source_dir('section-analysis')/'tools/layer_review_vision.swift'), '-o', str(binary)], check=True, capture_output=True, timeout=120)
             except (OSError, subprocess.SubprocessError) as exc:
                 raise ValueError('本机 OCR 编译失败，需要 macOS Command Line Tools；可改用独立 PP-OCRv6 环境') from exc
         for i, bounds in enumerate(tiles(*image.size) if base_records is None else []):

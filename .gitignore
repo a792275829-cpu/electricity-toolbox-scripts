@@ -1,5 +1,6 @@
-# Local secrets and browser login state
+# Local secrets, browser login state and unified runtime data root
 /.toolbox/
+/data/
 **/config.json
 **/auth_state.json
 **/auth_state.json.lock
@@ -9,8 +10,9 @@
 **/file_dialog_settings.json
 **/file_dialog_settings.lock
 **/.browser-profile/
-南方分公司电力市场日报/.state/
 **/.browser-profile-uploader/
+**/.batch-upload/
+**/.qingneng-session/
 **/wps-browser-profile/
 **/wps-chrome.pid
 **/wps-chrome-state.json
@@ -24,9 +26,9 @@
 /.venv/
 /dist/
 /desktop/gpui-pilot/target/
-/native/price-xlsx/target/
-/500kV断面分析/bin/
 /desktop/gpui-pilot/payload/
+/native/price-xlsx/target/
+/tools/analysis/section_500kv/bin/
 **/.pytest_cache/
 **/.mypy_cache/
 
@@ -36,14 +38,10 @@
 **/debug/
 
 # Generated business data and reports
-/功率调整助手/uploads/
 **/输出/
-广东电价预测/历史分析/
-集团每日上传/*.xlsx
-每日生产经营情况汇报自动生成工具/输出/
-上网电量抓取/输出/
-500kV断面分析/local_data/
-500kV断面分析/result/
+**/历史分析/
+**/local_data/
+**/result/
 
 # Local office temp files
 ~$*

@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT), str(ROOT / "电力工具箱")]
+sys.path[:0] = [str(ROOT), str(ROOT)]
 from toolbox.service import ToolboxService
 from toolbox.runtime import ToolPaths
 from toolbox.workflows import validate, plan
@@ -89,7 +89,7 @@ serve(Path.cwd())
     def test_real_transport_has_no_tk_and_recovers_from_invalid_json(self):
         script = '''import sys, json
 from pathlib import Path
-sys.path[:0] = [str(Path.cwd()), str(Path.cwd() / "电力工具箱"), str(Path.cwd() / "desktop/python")]
+sys.path[:0] = [str(Path.cwd()), str(Path.cwd() / "toolbox"), str(Path.cwd() / "desktop/python")]
 from service_bridge import serve
 assert "tkinter" not in sys.modules
 serve(Path.cwd())
@@ -111,8 +111,8 @@ class ServiceTaskTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
-        script = self.root / '上网电量抓取/export_online_energy.py'
-        script.parent.mkdir()
+        script = self.root / 'tools/collection/online_energy/export_online_energy.py'
+        script.parent.mkdir(parents=True, exist_ok=True)
         script.write_text('import sys\nprint("sample-output",flush=True)\n')
         self.service = ToolboxService(self.root)
         self.params = dict(tool_id='online-energy', action='run', request_id='one', values=dict(start_date='2026-10-20', end_date='2026-10-20'))
@@ -173,7 +173,7 @@ class ServiceTaskTests(unittest.TestCase):
         book.close()
 
         script = self.service.paths.market_table_update
-        script.parent.mkdir()
+        script.parent.mkdir(parents=True, exist_ok=True)
         lock = self.root / "fixture.lock"
         next_unit = self.root / "next-unit"
         script.write_text(

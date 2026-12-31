@@ -79,7 +79,7 @@ class RuntimePruningTests(unittest.TestCase):
         except ImportError:
             self.skipTest("fontTools is an optional local build dependency")
 
-        source = ROOT / "风力预测截图/wind_forecast_screenshot.py"
+        source = ROOT / "tools/collection/wind_forecast/wind_forecast_screenshot.py"
         baseline = source.parent / "fonts/NotoSerifSC.ttf"
         renderer = load_module("subset_wind_renderer", source)
         rows = []
@@ -123,8 +123,8 @@ class RuntimePruningTests(unittest.TestCase):
         from playwright.sync_api import Error
         from toolbox_shared import wps_browser
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"TOOLBOX_PORTABLE": "1"}):
-            for name, source in (("prune_online", "上网电量抓取/export_online_energy.py"),
-                                 ("prune_group", "集团每日上传/upload_daily_report.py")):
+            for name, source in (("prune_online", "tools/collection/online_energy/export_online_energy.py"),
+                                 ("prune_group", "tools/publishing/group_upload/upload_daily_report.py")):
                 module = load_module(name, ROOT / source)
                 sdk = Mock()
                 context = Mock()

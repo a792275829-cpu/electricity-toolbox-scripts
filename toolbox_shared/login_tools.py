@@ -5,22 +5,21 @@ import argparse
 from pathlib import Path
 import sys
 
-STATE_DIRS = {
-    "power-adjust": "功率调整助手",
-    'section-analysis': '500kV断面分析/local_data/检修登录',
-    "online-energy": "上网电量抓取", "wind-forecast": "风力预测截图", "market-table": "市场表更新",
-    "transaction-info": "交易系统信息更新", "power-benefit": "功率调整收益统计表更新", "spot-price": "现货价格更新",
-    "daily-pdf-parser": "广东运行日报PDF解析", "report": "每日生产经营情况汇报自动生成工具/scripts",
-    "market-report": "南方分公司电力市场日报/.state", "guangdong-price": "广东电价预测",
-}
+# tool_id -> data subdirectory key; every tool keeps its own auth state and profile under data/<tool_id>/.
+STATE_DIRS = {tool_id: tool_id for tool_id in (
+    "power-adjust", "section-analysis", "online-energy", "wind-forecast", "market-table",
+    "transaction-info", "power-benefit", "spot-price", "daily-pdf-parser", "report",
+    "market-report", "guangdong-price",
+)}
 
 
 def login_tool(workspace: Path, tool_id: str):
     from types import SimpleNamespace
     from .auth_loader import load_login_module, standalone_login
     from .credentials import read_login_config
-    state = workspace / STATE_DIRS[tool_id]
-    config = read_login_config(state / "config.json", workspace / "上网电量抓取/config.json", workspace=workspace)
+    from .storage import tool_data_dir
+    state = tool_data_dir(tool_id, workspace=workspace)
+    config = read_login_config(state / "config.json", tool_data_dir("online-energy", "config.json", workspace=workspace), workspace=workspace)
     auth = load_login_module(workspace, module_name="manual_login_" + tool_id.replace("-", "_"), state_dir=state)
     standalone_login(auth, SimpleNamespace(username=str(config.get("username") or ""), password=str(config.get("password") or "")),
                      app_url=auth.LOGIN_URL, log=print, label=tool_id)

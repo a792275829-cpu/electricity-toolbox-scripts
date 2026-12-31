@@ -31,7 +31,7 @@ _excel_session = ContextVar("native_excel_session", default=None)
 
 
 def native_binary():
-    for path in (ROOT / "500kV断面分析/bin/toolbox-price-xlsx",
+    for path in (ROOT / "tools/analysis/section_500kv/bin/toolbox-price-xlsx",
                  ROOT / "native/price-xlsx/target/release/toolbox-price-xlsx"):
         if path.is_file() and os.access(path, os.X_OK):
             return path

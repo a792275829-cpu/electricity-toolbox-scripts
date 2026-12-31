@@ -12,6 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location(
     "desktop_build_support", Path(__file__).with_name("build_support.py")
@@ -24,45 +26,42 @@ def run(args, **kwargs):
     return subprocess.run([str(x) for x in args], check=True, **kwargs)
 
 
-MODULE_DIRECTORIES = {
-    "toolbox_shared",
-    "电力工具箱", "上网电量抓取", "风力预测截图", "市场表更新", "现货价格更新",
-    "交易系统信息更新", "功率调整收益统计表更新", "功率调整助手", "集团每日上传", "广东电价预测",
-    "广东运行日报PDF解析", "南方分公司电力市场日报", "每日生产经营情况汇报自动生成工具",
-    "500kV断面分析", "wps自动", "电力工具脚本",
-}
+from toolbox_shared.tool_layout import TOOL_SOURCE_DIRS
+
+MODULE_DIRECTORIES = {"toolbox_shared", "toolbox", "tools"}
+SOURCE_DIR_TO_TOOL_ID = {v: k for k, v in TOOL_SOURCE_DIRS.items()}
 
 # Fixed runtime inputs, including templates used indirectly by renderers.
 REQUIRED_RUNTIME_ASSETS = tuple(map(Path, (
-    "500kV断面分析/500kV节点拓扑.md",
+    "tools/analysis/section_500kv/topology_500kv.md",
     "toolbox_shared/data/china_holidays.json",
-    "500kV断面分析/src/region_curves.js",
-    "500kV断面分析/src/region_curves.css",
-    '500kV断面分析/src/maintenance_view.js',
-    '500kV断面分析/src/maintenance_view.css',
-    "500kV断面分析/data/500kv_node_positions.json",
-    "500kV断面分析/data/500kv_node_position_candidates.json",
-    "500kV断面分析/接线图.png",
-    "500kV断面分析/tools/anchor_calibrator/index.html",
-    "500kV断面分析/tools/anchor_calibrator/app.js",
-    "500kV断面分析/tools/anchor_calibrator/styles.css",
-    "风力预测截图/fonts/NotoSerifSC.ttf",
-    "每日生产经营情况汇报自动生成工具/模板/每日生产经营情况汇报（自动）.docx",
-    "每日生产经营情况汇报自动生成工具/scripts/load_compare_subject_map.json",
-    "wps自动/wps_excel_to_kdocs_config.defaults.json",
-    "集团每日上传/templates/省内数据模板.xlsx",
-    "广东运行日报PDF解析/gd_pdf_tool/recognize_image_labels.js",
-    "南方分公司电力市场日报/gd_power_report/templates/legacy_print_report.css",
-    "南方分公司电力市场日报/gd_power_report/templates/legacy_concise_report.css",
-    "南方分公司电力市场日报/gd_power_report/templates/legacy_print_report.html.j2",
-    "南方分公司电力市场日报/gd_power_report/templates/legacy_concise_report.html.j2",
-    "南方分公司电力市场日报/gd_power_report/templates/report_logo.html.j2",
-    "南方分公司电力市场日报/gd_power_report/templates/metric_card_layout.js.j2",
+    "tools/analysis/section_500kv/src/region_curves.js",
+    "tools/analysis/section_500kv/src/region_curves.css",
+    'tools/analysis/section_500kv/src/maintenance_view.js',
+    'tools/analysis/section_500kv/src/maintenance_view.css',
+    "tools/analysis/section_500kv/data/500kv_node_positions.json",
+    "tools/analysis/section_500kv/data/500kv_node_position_candidates.json",
+    "tools/analysis/section_500kv/wiring_diagram.png",
+    "tools/analysis/section_500kv/tools/anchor_calibrator/index.html",
+    "tools/analysis/section_500kv/tools/anchor_calibrator/app.js",
+    "tools/analysis/section_500kv/tools/anchor_calibrator/styles.css",
+    "tools/collection/wind_forecast/fonts/NotoSerifSC.ttf",
+    "tools/reporting/morning_report/templates/每日生产经营情况汇报（自动）.docx",
+    "tools/reporting/morning_report/scripts/load_compare_subject_map.json",
+    "tools/publishing/wps_writer/wps_excel_to_kdocs_config.defaults.json",
+    "tools/publishing/group_upload/templates/省内数据模板.xlsx",
+    "tools/collection/daily_pdf_parser/gd_pdf_tool/recognize_image_labels.js",
+    "tools/reporting/market_report/gd_power_report/templates/legacy_print_report.css",
+    "tools/reporting/market_report/gd_power_report/templates/legacy_concise_report.css",
+    "tools/reporting/market_report/gd_power_report/templates/legacy_print_report.html.j2",
+    "tools/reporting/market_report/gd_power_report/templates/legacy_concise_report.html.j2",
+    "tools/reporting/market_report/gd_power_report/templates/report_logo.html.j2",
+    "tools/reporting/market_report/gd_power_report/templates/metric_card_layout.js.j2",
     "desktop/assets/app-icon-256.png",
-    "功率调整助手/fetch_power_adjust.py",
-    "功率调整助手/export_templates.py",
+    "tools/analysis/power_adjust/fetch_power_adjust.py",
+    "tools/analysis/power_adjust/export_templates.py",
 )))
-FORECAST_SEED = Path("广东电价预测/输出/广东电价数据总表.xlsx")
+FORECAST_SEED = Path("guangdong-price/outputs/广东电价数据总表.xlsx")
 
 
 def validate_runtime_assets(source: Path) -> None:
@@ -101,7 +100,7 @@ def prepare_forecast_seed(defaults: Path, workbook: Path | None = None) -> Path 
             explicit = True
         else:
             try:
-                workbook = resolve_paths(ROOT / "广东电价预测")["masterWorkbook"]
+                workbook = resolve_paths()["masterWorkbook"]
             except Exception:
                 workbook = None
     if workbook is None or not Path(workbook).is_file():
@@ -134,8 +133,6 @@ def prepare_forecast_seed(defaults: Path, workbook: Path | None = None) -> Path 
 
 
 def runtime_source(relative: Path) -> bool:
-    if relative.parts[:2] == ("功率调整助手", "uploads"):
-        return False
     if not build_support.exportable(relative):
         return False
     if relative.as_posix() in {"desktop/python/auto_install.py", "desktop/python/service_bridge.py", "desktop/python/task_worker.py", "desktop/python/github_update.py", "desktop/python/delta_update.py", "desktop/python/installer_image.py", "desktop/assets/app-icon-256.png"}:
@@ -152,7 +149,8 @@ def prepare_defaults(source: Path, defaults: Path) -> None:
     """Build first-install settings separately from mutable user configuration."""
     shutil.rmtree(defaults, ignore_errors=True)
     defaults.mkdir(parents=True)
-    for example in source.rglob("config.example.json"):
+    source_root = source.resolve()
+    for example in sorted(source.rglob("config.example.json")):
         raw = json.loads(example.read_text(encoding="utf-8"))
         for key in ("username", "password"):
             if key in raw:
@@ -160,14 +158,22 @@ def prepare_defaults(source: Path, defaults: Path) -> None:
         example.write_text(
             json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        path = defaults / example.relative_to(source).with_name("config.json")
+        parent_rel = example.relative_to(source_root).parent.as_posix()
+        candidates = [
+            (len(sdir), tid) for tid, sdir in SOURCE_DIR_TO_TOOL_ID.items()
+            if parent_rel == sdir or parent_rel.startswith(sdir + "/")
+        ]
+        if not candidates:
+            raise ValueError(f"config.example.json 不在已知工具目录内：{parent_rel}")
+        tool_id = max(candidates)[1]
+        path = defaults / tool_id / "config.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
-    wps_source = source / "wps自动/wps_excel_to_kdocs_config.defaults.json"
-    wps_target = defaults / "wps自动/wps_excel_to_kdocs_config.json"
+    wps_source = source / "tools/publishing/wps_writer/wps_excel_to_kdocs_config.defaults.json"
+    wps_target = defaults / "wps-writer/wps_excel_to_kdocs_config.json"
     wps_target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(wps_source, wps_target)
-    config = defaults / "电力工具脚本/private-data-uploader-tool/upload.config.json"
+    config = defaults / "private-batch-upload/upload.config.json"
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(
         json.dumps(
@@ -179,7 +185,7 @@ def prepare_defaults(source: Path, defaults: Path) -> None:
 
 def prepare_price_xlsx(source: Path, target: str) -> Path:
     """Always build the helper from this checkout, never ship a stale binary."""
-    binary = source / "500kV断面分析/bin/toolbox-price-xlsx"
+    binary = source / "tools/analysis/section_500kv/bin/toolbox-price-xlsx"
     run([sys.executable, ROOT / "native/price-xlsx/build.py", "--target", target,
          "--output", binary])
     if not binary.is_file() or not binary.stat().st_size:
@@ -203,9 +209,9 @@ def ensure_browser_runtime(runtime: Path, *, native: bool) -> None:
 def shrink_fallback_font(source: Path) -> None:
     """Subset the bundled CJK fallback font; keep it whole without fontTools."""
     from subset_font import shrink
-    font = source / "风力预测截图/fonts/NotoSerifSC.ttf"
+    font = source / "tools/collection/wind_forecast/fonts/NotoSerifSC.ttf"
     try:
-        stats = shrink(font, sorted((source / "风力预测截图").rglob("*.py")))
+        stats = shrink(font, sorted((source / "tools/collection/wind_forecast").rglob("*.py")))
     except ImportError:
         print(
             "警告：未安装 fontTools，保留完整兜底字体，安装包多约 18 MiB；"
@@ -345,7 +351,7 @@ def prepare(target: str, runtime_from: Path | None = None, forecast_workbook: Pa
                 run([python, "-m", "playwright", "install", "chromium"], env=env)
         marker.write_text(target)
     ensure_browser_runtime(runtime, native=target == native)
-    uploader = source / "电力工具脚本/private-data-uploader-tool"
+    uploader = source / "tools/publishing/private_uploader"
     package = json.loads((uploader / "package.json").read_text())
     if package["dependencies"]["playwright"] != build_support.PLAYWRIGHT_VERSION:
         raise ValueError("上传器 package.json 必须锁定与 Python 相同的 Playwright 版本")
@@ -373,9 +379,11 @@ def prepare(target: str, runtime_from: Path | None = None, forecast_workbook: Pa
     ):
         raise RuntimeError("Python / Node Playwright 浏览器版本不一致")
     bootstrap = payload / "bootstrap"
+    shutil.rmtree(bootstrap, ignore_errors=True)
     bootstrap.mkdir(exist_ok=True)
     for name in ("prepare_workspace.py", "workspace_layout.py"):
         shutil.copy2(Path(__file__).with_name(name), bootstrap / name)
+    shutil.copy2(ROOT / "toolbox_shared/tool_layout.py", bootstrap / "tool_layout.py")
     # Remove only the former generated layout when reusing a local staging folder.
     shutil.rmtree(payload / "workspace", ignore_errors=True)
     (payload / "prepare_workspace.py").unlink(missing_ok=True)
@@ -395,7 +403,7 @@ def prepare(target: str, runtime_from: Path | None = None, forecast_workbook: Pa
         {"files": files, "default_hashes": default_hashes}, sort_keys=True,
     ).encode()).hexdigest()
     manifest = {
-        "layout": 2,
+        "layout": 3,
         "version": version,
         "target": target,
         "build": build,

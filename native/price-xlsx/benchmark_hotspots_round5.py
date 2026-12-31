@@ -72,7 +72,7 @@ def run_worker(
     many_books: list[Path],
     frame_book: Path,
 ):
-    sys.path[:0] = [str(root), str(root / "广东运行日报PDF解析")]
+    sys.path[:0] = [str(root), str(root / "tools/collection/daily_pdf_parser")]
     os.environ["TOOLBOX_XLSX_BACKEND"] = mode
     os.environ["TOOLBOX_COMPUTE_BACKEND"] = mode
 

@@ -161,7 +161,7 @@ def worker(args):
         parity = prediction.round(8).tolist()
     elif case == "node":
         backend = "chromium"
-        module = source / '电力工具脚本/private-data-uploader-tool/node_modules/playwright/index.mjs'
+        module = source / 'tools/publishing/private_uploader/node_modules/playwright/index.mjs'
         script = '''
 import fs from 'node:fs';
 const {chromium} = await import(process.argv[1]);

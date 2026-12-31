@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT), str(ROOT / "电力工具箱")]
+sys.path[:0] = [str(ROOT), str(ROOT)]
 from toolbox.desktop_history import DesktopHistory, DAY
 
 

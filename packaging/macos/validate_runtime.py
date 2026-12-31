@@ -55,7 +55,7 @@ def validate(payload: Path, *, headed: bool = False) -> dict:
                         assert pdf.startswith(b"%PDF") and len(pdf) > 1000
                 finally:
                     context.close()
-        module = payload / "app/电力工具脚本/private-data-uploader-tool/node_modules/playwright/index.mjs"
+        module = payload / "app/tools/publishing/private_uploader/node_modules/playwright/index.mjs"
         script = '''
 const {chromium} = await import(process.argv[1]);
 const executablePath = chromium.executablePath();

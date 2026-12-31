@@ -17,7 +17,7 @@ SKILLS_DIR = ROOT / ".agents/skills"
 NOT_A_PATH = ("$", "*", "=", "<", ">", "|", "~", "(", ")")
 
 # 这些目录只在本机工作区存在，新克隆的仓库里没有，不能算缺失。
-LOCAL_ONLY = {"logs", "dist", ".archive", ".toolbox", ".worktrees", ".state"}
+LOCAL_ONLY = {"logs", "dist", "data", ".archive", ".toolbox", ".worktrees", ".state"}
 
 # Git 远端引用形如 `origin/main`，不是文件系统路径。
 GIT_REFS = ("origin/",)

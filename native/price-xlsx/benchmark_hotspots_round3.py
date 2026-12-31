@@ -128,10 +128,10 @@ def run_worker(
 ):
     sys.path[:0] = [
         str(root),
-        str(root / "市场表更新"),
-        str(root / "每日生产经营情况汇报自动生成工具/scripts"),
-        str(root / "500kV断面分析"),
-        str(root / "500kV断面分析/src"),
+        str(root / "tools/collection/market_table"),
+        str(root / "tools/reporting/morning_report/scripts"),
+        str(root / "tools/analysis/section_500kv"),
+        str(root / "tools/analysis/section_500kv/src"),
     ]
     os.environ["TOOLBOX_XLSX_BACKEND"] = mode
     os.environ["TOOLBOX_500KV_BACKEND"] = mode
@@ -221,7 +221,7 @@ def compare(baseline: Path | None, repeats: int, real: bool):
             clearing = samples / "report/出清情况（分公司2026.9.20).xlsx"
             topo = samples / "section-analysis/500kV节点拓扑.md"
             sec_prices = samples / "section-analysis/日前节点电价查询(2026-10-12).xlsx"
-            master = ROOT / "广东电价预测/输出/广东电价数据总表.xlsx"
+            master = ROOT / "tools/analysis/guangdong_price/输出/广东电价数据总表.xlsx"
         else:
             market = _make_synthetic_market_table(input_dir / "market_synth.xlsx")
             clearing = _make_synthetic_clearing(input_dir / "clearing_synth.xlsx")

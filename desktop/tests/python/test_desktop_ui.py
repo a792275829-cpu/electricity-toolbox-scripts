@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT), str(ROOT / '电力工具箱')]
+sys.path[:0] = [str(ROOT), str(ROOT)]
 from toolbox.service import ToolboxService
 from toolbox_shared.account_verifier import AccountVerifier
 
@@ -202,7 +202,8 @@ class DesktopUITests(unittest.TestCase):
 
     def test_relative_business_path_and_blank_guard(self):
         actual = self.service.call('ui.business.directory', {'path':'data.xlsx','workbook':True})
-        self.assertEqual(actual, str(self.service.paths.guangdong_price_dir.resolve()))
+        from toolbox_shared.storage import tool_data_dir
+        self.assertEqual(actual, str(tool_data_dir("guangdong-price", workspace=self.service.paths.workspace).resolve()))
         with self.assertRaises(ValueError): self.service.call('ui.business.directory', {'path':'  '})
 
     def test_output_directory_uses_selected_station_and_pdf_default(self):
@@ -214,7 +215,7 @@ class DesktopUITests(unittest.TestCase):
     def test_output_directory_uses_current_online_config(self):
         from toolbox_shared.credentials import write_private_json
         output=self.data/'导出目录'
-        write_private_json(self.data/'上网电量抓取/config.json',{'outputDir':str(output)})
+        write_private_json(self.data/'online-energy/config.json',{'outputDir':str(output)})
         self.assertEqual(self.service.call('ui.output.directory',{'tool_id':'online-energy'}),str(output))
     def test_wps_login_preflight_reuses_shared_status(self):
         from toolbox_shared import wps_service

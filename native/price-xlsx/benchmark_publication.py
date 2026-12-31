@@ -121,7 +121,7 @@ def report_trial(root, folder):
     import random
     from openpyxl import Workbook
 
-    sys.path[:0] = [str(root / name) for name in ("", "500kV断面分析", "电力工具脚本/电力交易分析工具")]
+    sys.path[:0] = [str(root / name) for name in ("", "500kV断面分析", "tools/analysis/trade_analysis")]
     import find_output_range_deviation_days as trade
     from src.analyze_500kv_section_gaps import analyze_section_gaps
     from toolbox_shared.native_excel import native_binary

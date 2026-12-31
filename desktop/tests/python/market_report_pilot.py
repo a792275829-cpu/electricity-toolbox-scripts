@@ -4,15 +4,15 @@ from pathlib import Path
 import sys
 from unittest.mock import patch
 
-from toolbox_shared.storage import WORKSPACE_ROOT
+from toolbox_shared.storage import tool_source_dir
 
 DAY = date(2026, 11, 8)
 WORKBOOK_KEYS = ("day_report", "previous_report", "d2_report")
-REPORT_ROOT = WORKSPACE_ROOT / "南方分公司电力市场日报"
+REPORT_ROOT = tool_source_dir("market-report")
 
 
 def make_workbooks(directory: Path):
-    sys.path.insert(0, str(REPORT_ROOT / "tests"))
+    sys.path[:0] = [str(REPORT_ROOT), str(REPORT_ROOT / "tests")]
     from test_company_clearing_template import template
     from gd_power_report.realtime_unit_xlsx import EXPECTED_UNITS
 
@@ -92,7 +92,7 @@ def prepare_samples(data: Path, workbooks: Path):
     from toolbox.file_dialogs import FileDialogState
 
     files = make_workbooks(workbooks)
-    settings = FileDialogState(data / "电力工具箱/file_dialog_settings.json")
+    settings = FileDialogState(data / "toolbox/file_dialog_settings.json")
     if not settings.settings_path.exists():
         for key, path in files.items():
             settings.remember_file(f"market-report.{key}", path)
@@ -106,5 +106,4 @@ if __name__ == "__main__":
     parser.add_argument("data", type=Path)
     parser.add_argument("workbooks", type=Path)
     args = parser.parse_args()
-    sys.path.insert(0, str(WORKSPACE_ROOT / "电力工具箱"))
     prepare_samples(args.data.resolve(), args.workbooks.resolve())

@@ -177,7 +177,7 @@ class GPUIOfflineTests(unittest.TestCase):
 
 class SettingsTests(unittest.TestCase):
     def test_settings_only_reads_the_configured_directory(self):
-        sys.path[:0] = [str(ROOT), str(ROOT / "电力工具箱")]
+        sys.path[:0] = [str(ROOT), str(ROOT)]
         from toolbox.service import ToolboxService
         from unittest.mock import patch, PropertyMock
         from toolbox.runtime import ToolPaths

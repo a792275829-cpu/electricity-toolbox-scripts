@@ -7,9 +7,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "packaging/macos"))
-WORKBOOK = ROOT / "广东电价预测/输出/广东电价数据总表.xlsx"
-FEATURES = ROOT / "广东电价预测/gd_price_forecast/features.py"
-DATA = ROOT / "广东电价预测/gd_price_forecast/data.py"
+WORKBOOK = ROOT / "tools/analysis/guangdong_price/输出/广东电价数据总表.xlsx"
+FEATURES = ROOT / "tools/analysis/guangdong_price/gd_price_forecast/features.py"
+DATA = ROOT / "tools/analysis/guangdong_price/gd_price_forecast/data.py"
 
 
 def _literal(path: Path, name: str):

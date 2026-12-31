@@ -12,9 +12,9 @@
 
 常用启动与调试入口：
 
-- 正常启动源码版：`./00_启动/电力工具箱.command`
-- GPUI 源码调试：`./00_启动/源码调试版.command`
-- GPUI 离线样例：`./00_启动/GPUI离线原型.command`
+- 正常启动源码版：`./scripts/start_toolbox.command`
+- GPUI 源码调试：`./scripts/source_debug.command`
+- GPUI 离线样例：`./scripts/gpui_offline_preview.command`
 
 开发期数据通过 `TOOLBOX_DATA_ROOT` 自动隔离在 `~/Library/Application Support/com.electricity.toolbox/development/data`，与正式安装版互不干扰。切勿将调试代码复制到已安装的 `~/Applications/电力工具箱.app`。
 
@@ -42,7 +42,7 @@ PYTHONPATH=. .venv/bin/python -m unittest tooling.tests.test_maintenance_next
 .venv/bin/python packaging/macos/version.py check --require-notes
 
 # 启动冒烟检查
-TOOLBOX_SMOKE=1 ./00_启动/电力工具箱.command
+TOOLBOX_SMOKE=1 ./scripts/start_toolbox.command
 ```
 
 ## 提交 Pull Request

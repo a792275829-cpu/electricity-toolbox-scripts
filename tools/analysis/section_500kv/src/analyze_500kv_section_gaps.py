@@ -1,0 +1,385 @@
+from __future__ import annotations
+
+import argparse
+import math
+import re
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Iterable
+
+from openpyxl import load_workbook
+
+# Legacy standalone scripts import src before their own workspace bootstrap.
+_workspace = next(str(p) for p in Path(__file__).resolve().parents if (p / "toolbox_shared/storage.py").is_file())
+if _workspace not in sys.path:
+    sys.path.insert(0, _workspace)
+
+from toolbox_shared.native_compute import optional_kernel
+from toolbox_shared.native_excel import call, price_backend_mode, read_price_sheets
+from toolbox_shared.report_excel import save_report
+from toolbox_shared.section_schema import (
+    TIME_HEADER_RE, NODE_VOLTAGE_RE, SECTION_2_RE, SECTION_NEXT_RE, TopologyEdge,
+    parse_topology_edges, price_node_voltage, normalize_price_node_name, _column_map,
+)
+
+
+MIN_SECTION_INTERVALS = 4
+
+
+def validate_threshold(threshold: float) -> None:
+    if not math.isfinite(threshold) or threshold < 0:
+        raise ValueError("价差阈值必须为有限的非负数")
+
+
+@dataclass(frozen=True)
+class AnalysisResult:
+    output_path: Path
+    unique_edges: int
+    skipped_duplicate_edges: list[tuple[str, str, str]]
+    matched_nodes: int
+    missing_nodes: list[str]
+    flagged_edges: int
+    flagged_intervals: int
+    data: dict | None = field(default=None, repr=False, compare=False)
+
+
+def analyze_section_gaps(
+    topology_path: Path,
+    workbook_path: Path,
+    output_dir: Path,
+    threshold: float = 80.0,
+    *,
+    export_workbook: bool = True,
+) -> AnalysisResult:
+    validate_threshold(threshold)
+    topology_path = Path(topology_path)
+    workbook_path = Path(workbook_path)
+    output_dir = Path(output_dir)
+
+    edges, skipped_duplicates = parse_topology_edges(topology_path)
+    time_headers, price_rows = read_price_workbook(workbook_path)
+    topology_nodes = sorted({edge.a for edge in edges} | {edge.b for edge in edges})
+    matched_rows = match_price_rows(topology_nodes, price_rows)
+    missing_nodes = [node for node in topology_nodes if node not in matched_rows]
+
+    results = _native_sections(edges, matched_rows, time_headers, threshold)
+    if results is None:
+        results = _python_sections(edges, matched_rows, time_headers, threshold)
+    interval_records, edge_summary, group_summary = results
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_path = output_dir / "500kv_section_price_gap_analysis.xlsx"
+
+    if export_workbook:
+        write_analysis_workbook(
+            output_path,
+            [
+                ("断面汇总", edge_summary),
+                ("逐时段明细", interval_records),
+                ("片区汇总", group_summary),
+            ],
+        )
+
+    return AnalysisResult(
+        output_path=output_path,
+        unique_edges=len(edges),
+        skipped_duplicate_edges=skipped_duplicates,
+        matched_nodes=len(matched_rows),
+        missing_nodes=missing_nodes,
+        flagged_edges=len({record["edge"] for record in interval_records}),
+        flagged_intervals=len(interval_records),
+        data=dict(edges=edges, skipped_duplicates=skipped_duplicates,
+                  time_headers=time_headers, price_rows=price_rows,
+                  edge_summary=edge_summary, interval_details=interval_records,
+                  group_summary=group_summary),
+    )
+
+
+def _native_sections(edges, matched_rows, time_headers, threshold):
+    def run(binary):
+        payload = dict(times=time_headers, threshold=threshold, minimum=MIN_SECTION_INTERVALS,
+                       edges=[(edge.group, edge.a, edge.b) for edge in edges],
+                       prices={node: [row["prices"][t] for t in time_headers] for node, row in matched_rows.items()})
+        response = call(binary, "section_gaps", "", payload=payload)
+
+        def records(key, fields):
+            columns = fields.split()
+            return [dict(zip(columns, row, strict=True)) for row in response[key]]
+
+        return (
+            records("intervals", "group edge a b time price_a price_b move_a move_b diff_b_minus_a abs_diff low high direction"),
+            records("edges", "group edge intervals windows max_abs_diff max_time max_low max_high main_direction direction_counts"),
+            records("groups", "group flagged_edges flagged_intervals max_abs_diff"),
+        )
+
+    return optional_kernel(price_backend_mode(), "断面分析", run)
+
+
+def _python_sections(edges, matched_rows, time_headers, threshold):
+    interval_records = []
+    for edge in edges:
+        if edge.a not in matched_rows or edge.b not in matched_rows:
+            continue
+
+        prices_a = matched_rows[edge.a]["prices"]
+        prices_b = matched_rows[edge.b]["prices"]
+        edge_records = []
+        for time_index, time_header in enumerate(time_headers):
+            if time_index == 0:
+                continue
+
+            price_a = prices_a[time_header]
+            price_b = prices_b[time_header]
+            previous_price_a = prices_a[time_headers[time_index - 1]]
+            previous_price_b = prices_b[time_headers[time_index - 1]]
+            if (
+                price_a is None
+                or price_b is None
+                or previous_price_a is None
+                or previous_price_b is None
+            ):
+                continue
+
+            move_a = price_a - previous_price_a
+            move_b = price_b - previous_price_b
+            if move_a * move_b >= 0:
+                continue
+
+            diff_b_minus_a = price_b - price_a
+            abs_diff = abs(diff_b_minus_a)
+            if abs_diff <= threshold:
+                continue
+
+            high = edge.b if diff_b_minus_a > 0 else edge.a
+            low = edge.a if diff_b_minus_a > 0 else edge.b
+            edge_records.append(
+                {
+                    "group": edge.group,
+                    "edge": f"{edge.a}-{edge.b}",
+                    "a": edge.a,
+                    "b": edge.b,
+                    "time": time_header,
+                    "price_a": price_a,
+                    "price_b": price_b,
+                    "move_a": move_a,
+                    "move_b": move_b,
+                    "diff_b_minus_a": diff_b_minus_a,
+                    "abs_diff": abs_diff,
+                    "low": low,
+                    "high": high,
+                    "direction": f"{low}->{high}",
+                }
+            )
+        interval_records.extend(_accumulated_records(edge_records, time_headers))
+
+    edge_summary = summarize_edges(interval_records, time_headers)
+    group_summary = summarize_groups(interval_records)
+    return interval_records, edge_summary, group_summary
+
+
+def read_price_workbook(workbook_path: Path) -> tuple[list[str], list[dict[str, object]]]:
+    sheets = optional_kernel(price_backend_mode(), "断面电价读取",
+                             lambda binary: read_price_sheets(binary, workbook_path))
+    if sheets is not None:
+        return _parse_prices((iter(sheet["rows"]) for sheet in sheets), workbook_path)
+    workbook = load_workbook(workbook_path, read_only=True, data_only=True)
+    try:
+        return _parse_prices((sheet.iter_rows(values_only=True) for sheet in workbook.worksheets), workbook_path)
+    finally:
+        workbook.close()
+
+
+def _parse_prices(sheets, workbook_path):
+    for rows in sheets:
+        try:
+            header = next(rows)
+        except StopIteration:
+            continue
+
+        column_map = _column_map(header)
+        if column_map is None:
+            continue
+
+        price_rows = []
+        for row in rows:
+            node_name = _cell(row, column_map["node"])
+            if node_name is None or str(node_name).strip() == "":
+                continue
+
+            prices = {}
+            for index, time_header in zip(column_map["time_columns"], column_map["time_headers"]):
+                prices[time_header] = _to_float(_cell(row, index))
+
+            price_rows.append(
+                {
+                    "raw_name": str(node_name).strip(),
+                    "normalized_name": normalize_price_node_name(node_name),
+                    "prices": prices,
+                }
+            )
+
+        if price_rows:
+            return column_map["time_headers"], price_rows
+
+    raise ValueError(f"未找到包含“节点名称”和分时时间列的工作表: {workbook_path}")
+
+
+def match_price_rows(topology_nodes: Iterable[str], price_rows: list[dict[str, object]]) -> dict[str, dict[str, object]]:
+    price_rows = [row for row in price_rows if price_node_voltage(row["raw_name"]) in (None, 500)]
+    by_raw_name = {}
+    for row in price_rows:
+        by_raw_name.setdefault(row['raw_name'], row)
+    by_normalized_name: dict[str, list[dict[str, object]]] = {}
+    for row in price_rows:
+        by_normalized_name.setdefault(row["normalized_name"], []).append(row)
+    matched = {}
+    for node in topology_nodes:
+        if node in by_raw_name:
+            matched[node] = by_raw_name[node]
+            continue
+        candidates = by_normalized_name.get(node, [])
+        if not candidates:
+            candidates = [row for row in price_rows if node in str(row["raw_name"])]
+        if not candidates:
+            continue
+
+        matched[node] = min(candidates, key=lambda row: _price_row_priority(str(row["raw_name"])))
+    return matched
+
+
+def summarize_edges(records: list[dict[str, object]], time_headers: list[str]) -> list[dict[str, object]]:
+    rows = []
+    for edge in sorted({str(record["edge"]) for record in records}):
+        edge_records = [record for record in records if record["edge"] == edge]
+        max_record = max(edge_records, key=lambda record: float(record["abs_diff"]))
+        direction_counts = _direction_counts(edge_records)
+        main_direction = max(direction_counts.items(), key=lambda item: (item[1], item[0]))[0]
+        rows.append(
+            {
+                "group": max_record["group"],
+                "edge": edge,
+                "intervals": len(edge_records),
+                "windows": _windows([str(record["time"]) for record in edge_records], time_headers),
+                "max_abs_diff": _round(max_record["abs_diff"]),
+                "max_time": max_record["time"],
+                "max_low": max_record["low"],
+                "max_high": max_record["high"],
+                "main_direction": main_direction,
+                "direction_counts": "; ".join(
+                    f"{direction}:{count}" for direction, count in direction_counts.items()
+                ),
+            }
+        )
+    return rows
+
+
+def summarize_groups(records: list[dict[str, object]]) -> list[dict[str, object]]:
+    rows = []
+    for group in sorted({str(record["group"]) for record in records}):
+        group_records = [record for record in records if record["group"] == group]
+        rows.append(
+            {
+                "group": group,
+                "flagged_edges": len({record["edge"] for record in group_records}),
+                "flagged_intervals": len(group_records),
+                "max_abs_diff": _round(max(record["abs_diff"] for record in group_records)),
+            }
+        )
+    rows.sort(key=lambda row: (-float(row["max_abs_diff"]), str(row["group"])))
+    return rows
+
+
+def write_analysis_workbook(path: Path, sheets: list[tuple[str, list[dict[str, object]]]]) -> None:
+    tables = []
+    for sheet_name, rows in sheets:
+        values = []
+        if rows:
+            headers = list(rows[0])
+            values.append(headers)
+            values.extend([row.get(header, "") for header in headers] for row in rows)
+        tables.append((sheet_name, values))
+    save_report(path, tables, mode=price_backend_mode(), min_width=10, freeze="A2")
+
+
+def _price_row_priority(raw_name: str) -> tuple[int, str]:
+    is_500kv_not_220kv = price_node_voltage(raw_name) == 500
+    return (0 if is_500kv_not_220kv else 1, raw_name)
+
+
+def _to_float(value: object) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value).strip()
+    if text == "":
+        return None
+    return float(text)
+
+
+def _cell(row: tuple[object, ...], index: int) -> object:
+    return row[index] if index < len(row) else None
+
+
+def _direction_counts(records: list[dict[str, object]]) -> dict[str, int]:
+    counts = {}
+    for record in records:
+        direction = str(record["direction"])
+        counts[direction] = counts.get(direction, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def _accumulated_records(records: list[dict[str, object]], time_headers: list[str]) -> list[dict[str, object]]:
+    if not records:
+        return []
+
+    time_index = {time_header: index for index, time_header in enumerate(time_headers)}
+    sorted_records = sorted(records, key=lambda record: time_index[str(record["time"])])
+    return sorted_records if len(sorted_records) >= MIN_SECTION_INTERVALS else []
+
+
+def _windows(times: list[str], time_headers: list[str]) -> str:
+    time_index = {time_header: index for index, time_header in enumerate(time_headers)}
+    indexes = sorted(time_index[time] for time in times)
+    windows = []
+    start = previous = indexes[0]
+    for index in indexes[1:]:
+        if index == previous + 1:
+            previous = index
+            continue
+        windows.append((time_headers[start], time_headers[previous]))
+        start = previous = index
+    windows.append((time_headers[start], time_headers[previous]))
+    return "; ".join(start if start == end else f"{start}-{end}" for start, end in windows)
+
+
+def _round(value: object) -> str:
+    return f"{float(value):.2f}"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="按500kV拓扑相连节点价差筛选潮流断面。")
+    parser.add_argument("--topology", required=True, type=Path, help="拓扑 Markdown 文件路径")
+    parser.add_argument("--prices", required=True, type=Path, help="500kV节点电价 Excel 文件路径")
+    parser.add_argument("--output-dir", default=Path("."), type=Path, help="Excel 输出目录")
+    parser.add_argument("--threshold", default=80.0, type=float, help="价差阈值，默认 80 元/MWh")
+    args = parser.parse_args()
+
+    result = analyze_section_gaps(
+        topology_path=args.topology,
+        workbook_path=args.prices,
+        output_dir=args.output_dir,
+        threshold=args.threshold,
+    )
+
+    print(f"拓扑边数: {result.unique_edges}")
+    print(f"匹配节点数: {result.matched_nodes}")
+    print(f"缺失节点: {', '.join(result.missing_nodes) if result.missing_nodes else '无'}")
+    print(f"触发断面边数: {result.flagged_edges}")
+    print(f"触发时段数: {result.flagged_intervals}")
+    print(f"分析结果: {result.output_path}")
+
+
+if __name__ == "__main__":
+    main()

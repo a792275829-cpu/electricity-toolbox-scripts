@@ -100,7 +100,7 @@ def capture_preview(
 
     if not skip_build or not target_bin.exists():
         _run_logged(
-            ["/bin/zsh", str(ROOT / "00_启动/GPUI离线原型.command"), "--build-only"],
+            ["/bin/zsh", str(ROOT / "scripts/gpui_offline_preview.command"), "--build-only"],
             log_path=build_log,
             verbose=verbose,
         )

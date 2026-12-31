@@ -122,7 +122,7 @@ def run(folder, repeats):
     book.save(prices)
     book.close()
 
-    transaction = load_module("bench_transaction", ROOT / "交易系统信息更新/update_transaction_info.py")
+    transaction = load_module("bench_transaction", ROOT / "tools/collection/transaction_info/update_transaction_info.py")
     history = folder / "history.xlsx"
     book = Workbook(write_only=True)
     sheet = book.create_sheet(transaction.SHEET_NAME)
@@ -135,7 +135,7 @@ def run(folder, repeats):
     book.save(history)
     book.close()
 
-    spot = load_module("bench_spot", ROOT / "现货价格更新/update_spot_prices.py")
+    spot = load_module("bench_spot", ROOT / "tools/collection/spot_price/update_spot_prices.py")
     template = folder / "spot.xlsx"
     book = Workbook()
     book.remove(book.active)
@@ -159,7 +159,7 @@ def run(folder, repeats):
         finally:
             result.temporary.unlink()
 
-    report = load_module("bench_morning", ROOT / "每日生产经营情况汇报自动生成工具/scripts/generate_red_marked_report.py")
+    report = load_module("bench_morning", ROOT / "tools/reporting/morning_report/scripts/generate_red_marked_report.py")
     clearing = [folder / f"clearing-{i}.xlsx" for i in range(3)]
     book = Workbook()
     book.active.title = "基础信息"

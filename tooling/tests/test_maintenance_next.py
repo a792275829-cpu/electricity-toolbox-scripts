@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT), str(ROOT/'电力工具箱')]
+sys.path[:0] = [str(ROOT), str(ROOT)]
 
 
 from tooling import clean_workspace  # noqa: E402
@@ -64,12 +64,12 @@ class MaintenanceNextTests(unittest.TestCase):
     def test_library_modules_do_not_patch_sys_path(self):
         """Only entry points and the module loader may adjust sys.path."""
         import re
-        package = ROOT / "电力工具箱/toolbox"
-        allowed = {"电力工具箱/toolbox/runtime.py"}
+        package = ROOT / "toolbox"
+        allowed = {"toolbox/runtime.py"}
         offenders = []
         for path in sorted(package.rglob("*.py")):
             relative = path.relative_to(ROOT).as_posix()
-            if relative in allowed:
+            if relative in allowed or "tests" in path.relative_to(package).parts:
                 continue
             if re.search(r"sys\.path\.(insert|append)", path.read_text(encoding="utf-8")):
                 offenders.append(relative)
@@ -81,7 +81,7 @@ class MaintenanceNextTests(unittest.TestCase):
         duplicates = []
         # 本机下载的 PPOCR / 第三方 site-packages 不是本仓库源码，
         # 其内部的 sys.path 调用不应算作本项目的重复注入。
-        skip_roots = {"dist", ".toolbox", "logs", ".venv", ".git", "node_modules",
+        skip_roots = {"dist", ".toolbox", "data", "logs", ".venv", ".git", "node_modules",
                       "target", "__pycache__", "site-packages"}
         for path in sorted(ROOT.rglob("*.py")):
             relative = path.relative_to(ROOT).as_posix()
@@ -161,7 +161,7 @@ else:
     raise AssertionError('validation was bypassed')
 '''
         result = subprocess.run([sys.executable,'-c',code], env=dict(os.environ,
-            PYTHONPATH=os.pathsep.join([str(ROOT),str(ROOT/'电力工具箱')])), capture_output=True,text=True)
+            PYTHONPATH=os.pathsep.join([str(ROOT),str(ROOT)])), capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 
     def test_report_is_valid_and_keeps_completed_modules_on_interrupt(self):
@@ -197,9 +197,8 @@ r.run(['fixture'],report=Path({str(report)!r}))
 
     def test_example_config_keys_are_read_by_tool_code(self):
         """config.example.json 只允许列出真正被代码读取的字段，避免文档承诺无效开关。"""
-        examples = sorted(ROOT.glob('*/config.example.json')) + sorted(
-            ROOT.glob('*/*/config.example.json')
-        )
+        examples = sorted(p for p in (ROOT / 'tools').rglob('config.example.json')
+                          if not {'data', '输出'} & set(p.parts))
         self.assertTrue(examples)
         shared = '\n'.join(
             path.read_text(encoding='utf-8')
@@ -240,7 +239,7 @@ r.run(['fixture'],report=Path({str(report)!r}))
                 '.browser-profile', '.browser-profile-uploader', 'wps-browser-profile'}
         generated = {'.worktrees', '.toolbox', 'dist', 'desktop/gpui-pilot/target',
                      'desktop/gpui-pilot/payload', 'native/price-xlsx/target',
-                     '500kV断面分析/local_data', '广东电价预测/历史分析'}
+                     'tools/analysis/section_500kv/local_data', 'data', '.state'}
         for folder, dirs, names in os.walk(root):
             relative = Path(folder).relative_to(root)
             dirs[:] = [d for d in dirs if d not in skip and (relative / d).as_posix() not in generated
@@ -266,7 +265,7 @@ r.run(['fixture'],report=Path({str(report)!r}))
             included = ['logs/notes.md', 'draft.md', 'docs/new.MD', 'logs/notes/draft.md', 'logs/release-archive/audit.md-1',
                         '.superpowers/plans/plan.md', 'tool/logs/guide.md']
             excluded = ['.venv/library.md', 'logs/staged/README.md', 'logs/release-v1.2.3/notes.md',
-                        '500kV断面分析/local_data/report.md', 'desktop/gpui-pilot/payload/app/README.md']
+                        'tools/analysis/section_500kv/local_data/report.md', 'desktop/gpui-pilot/payload/app/README.md']
             for name in included + excluded:
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -482,7 +481,7 @@ r.run(['fixture'],report=Path({str(report)!r}))
         for rel in ('docs/2026-12-10.md', 'docs/20261210/report.md', 'docs/Plans/task.md',
                     '归档/README.md', 'docs/archive/a.md', 'ROADMAP.md'):
             self.assertTrue(self._historical_doc_path(rel), rel)
-        for rel in ('docs/guide.md', '500kV断面分析/README.md', 'docs/2027年数据口径.md'):
+        for rel in ('docs/guide.md', 'tools/analysis/section_500kv/README.md', 'docs/2027年数据口径.md'):
             self.assertFalse(self._historical_doc_path(rel), rel)
 
     def test_active_docs_exclude_plans_and_snapshots(self):
@@ -513,7 +512,7 @@ r.run(['fixture'],report=Path({str(report)!r}))
 
         violations = []
         for rel in self.documents:
-            if rel in {'CHANGELOG.md', '500kV断面分析/500kV节点拓扑.md'}:
+            if rel in {'CHANGELOG.md', 'tools/analysis/section_500kv/topology_500kv.md'}:
                 continue
             path = Path(rel)
             if path.parent.name == 'docs' and path.name == 'README.md':

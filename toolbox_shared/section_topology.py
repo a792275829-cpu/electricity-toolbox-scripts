@@ -24,14 +24,14 @@ from uuid import uuid4
 from toolbox_shared.section_schema import (
     _column_map, normalize_price_node_name, parse_topology_edges, price_node_voltage,
 )
-from toolbox_shared.storage import WORKSPACE_ROOT, data_path
+from toolbox_shared.storage import WORKSPACE_ROOT, tool_data_dir, tool_source_dir
 from toolbox_shared.workbook_commit import workbook_identity
 
-MODULE = WORKSPACE_ROOT / '500kV断面分析'
+MODULE = tool_source_dir('section-analysis')
 
 
 def catalog_path() -> Path:
-    return data_path(MODULE / 'local_data/拓扑编辑/catalog.json')
+    return tool_data_dir('section-analysis', 'topology', 'catalog.json')
 
 
 def applied_path() -> Path:
@@ -164,7 +164,7 @@ def read_catalog(path: Path) -> dict:
 
 
 def seed_catalog() -> dict:
-    edges, _ = parse_topology_edges(MODULE / '500kV节点拓扑.md')
+    edges, _ = parse_topology_edges(MODULE / 'topology_500kv.md')
     positions = json.loads((MODULE / 'data/500kv_node_positions.json').read_text())
     records = {n['name']: n.get('anchor') for n in positions['nodes']}
     nodes = []

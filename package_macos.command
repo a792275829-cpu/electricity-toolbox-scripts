@@ -29,8 +29,8 @@ git ls-files -co --exclude-standard -z |
   while IFS= read -r -d '' source_path; do
     # These two calibration previews are regenerated from the source image and JSON.
     case "$source_path" in
-      500kV断面分析/data/500kv_node_position_candidates.png|\
-      500kV断面分析/data/500kv_node_position_candidates_contact_sheet.png) continue ;;
+      tools/analysis/section_500kv/data/500kv_node_position_candidates.png|\
+      tools/analysis/section_500kv/data/500kv_node_position_candidates_contact_sheet.png) continue ;;
     esac
     if [[ -e "$source_path" || -L "$source_path" ]]; then
       printf '%s\0' "$source_path"
@@ -51,8 +51,8 @@ prepare_forecast_seed(Path(sys.argv[1]))
 
 chmod +x \
   "$staging_project/setup_macos.command" \
-  "$staging_project/00_启动/电力工具箱.command" \
-  "$staging_project/wps自动/启动WPS专用Chrome.command" \
+  "$staging_project/scripts/start_toolbox.command" \
+  "$staging_project/scripts/launch_wps_chrome.command" \
   "$staging_project/package_macos.command" \
   2>/dev/null || true
 
@@ -74,9 +74,9 @@ Git 基准版本：${commit_id}
 2. 打开“终端”，输入 cd 和一个空格，再把该文件夹拖入终端，按回车。
 3. 依次执行：
    xattr -dr com.apple.quarantine .
-   chmod +x setup_macos.command 00_启动/电力工具箱.command
+   chmod +x setup_macos.command scripts/start_toolbox.command
    ./setup_macos.command
-4. 安装完成后，双击“00_启动/电力工具箱.command”启动。
+4. 安装完成后，双击“scripts/start_toolbox.command”启动。
 5. 按 README.md 的“首次登录和本地配置”章节，在新电脑重新配置账号与登录态。
 
 说明：

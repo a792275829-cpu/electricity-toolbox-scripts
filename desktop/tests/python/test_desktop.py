@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT), str(ROOT / "电力工具箱"), str(ROOT / "desktop/python")]
+sys.path[:0] = [str(ROOT), str(ROOT), str(ROOT / "desktop/python")]
 spec = importlib.util.spec_from_file_location(
     "prepare_workspace", ROOT / "packaging/macos/prepare_workspace.py"
 )
@@ -42,17 +42,17 @@ class DesktopTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("mac_payload_tests", ROOT / "packaging/macos/prepare_payload.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        for name in ("上网电量抓取/auth_state.json", "x/config.json", "x/.browser-profile/Default/Cookies",
+        for name in ("tools/collection/online_energy/auth_state.json", "x/config.json", "x/.browser-profile/Default/Cookies",
                      "x/.qingneng-session/config.json", ".toolbox/qingneng/config.json", "x/输出/report.xlsx",
                      "x/node_modules/package/index.js", "x/.state/cookies", "x/auth_state.json.lock",
-                     "测试样例/市场表更新/业务副本.xlsx"):
+                     "测试样例/tools/collection/market_table/业务副本.xlsx"):
             with self.subTest(name=name):
                 self.assertFalse(module.build_support.exportable(Path(name)))
         self.assertTrue(module.build_support.exportable(Path("packaging/macos/requirements-macos.lock")))
         for name in ("service_bridge.py", "github_update.py", "auto_install.py"):
             self.assertTrue(module.runtime_source(Path("desktop/python") / name))
-        self.assertTrue(module.runtime_source(Path("500kV断面分析/data/500kv_node_positions.json")))
-        self.assertFalse(module.runtime_source(Path("电力工具箱/tests/test_toolbox.py")))
+        self.assertTrue(module.runtime_source(Path("tools/analysis/section_500kv/data/500kv_node_positions.json")))
+        self.assertFalse(module.runtime_source(Path("toolbox/tests/test_toolbox.py")))
         self.assertFalse(module.runtime_source(Path("packaging/macos/build_support.py")))
         with self.assertRaisesRegex(ValueError, "仅支持 Apple 芯片 Mac"):
             module.prepare("unsupported-target")

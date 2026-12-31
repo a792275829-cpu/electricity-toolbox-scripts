@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def worker(args):
     sys.path.insert(0,str(ROOT))
     mode=args.worker
-    source=(args.baseline_dir if mode=='before' else ROOT)/'功率调整收益统计表更新/update_power_benefit.py'
+    source=(args.baseline_dir if mode=='before' else ROOT)/'tools/collection/power_benefit/update_power_benefit.py'
     spec=importlib.util.spec_from_file_location('benefit_rss_worker',source)
     module=importlib.util.module_from_spec(spec);sys.modules[spec.name]=module;spec.loader.exec_module(module)
     os.environ['TOOLBOX_BENEFIT_INSPECT_BACKEND']='stream' if mode=='after' else 'full'

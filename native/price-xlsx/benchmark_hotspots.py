@@ -14,7 +14,7 @@ from zipfile import ZipFile
 from pandas.testing import assert_frame_equal
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT), str(ROOT/'电力工具箱'),str(ROOT/'电力工具脚本/电力交易分析工具')]
+sys.path[:0] = [str(ROOT), str(ROOT/'toolbox'),str(ROOT/'tools/analysis/trade_analysis')]
 from toolbox.runtime import load_module
 from toolbox_shared import native_excel as excel
 from toolbox_shared import native_write as writer

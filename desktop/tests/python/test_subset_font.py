@@ -7,8 +7,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "packaging/macos"))
-FONT = ROOT / "风力预测截图/fonts/NotoSerifSC.ttf"
-MODULE = ROOT / "风力预测截图/wind_forecast_screenshot.py"
+FONT = ROOT / "tools/collection/wind_forecast/fonts/NotoSerifSC.ttf"
+MODULE = ROOT / "tools/collection/wind_forecast/wind_forecast_screenshot.py"
 
 try:
     import fontTools  # noqa: F401

@@ -18,17 +18,17 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITES = {
-    "toolbox": "电力工具箱/tests",
+    "toolbox": "toolbox/tests",
     "desktop": "desktop/tests/python",
-    "section": "500kV断面分析/tests",
-    "trade": "电力工具脚本/电力交易分析工具/tests",
-    "morning": "每日生产经营情况汇报自动生成工具/scripts",
-    "wind": "风力预测截图/tests",
-    "spot": "现货价格更新/tests",
-    "group": "集团每日上传/tests",
-    "transaction": "交易系统信息更新/tests",
-    "report": "南方分公司电力市场日报/tests",
-    "forecast": "广东电价预测/tests",
+    "section": "tools/analysis/section_500kv/tests",
+    "trade": "tools/analysis/trade_analysis/tests",
+    "morning": "tools/reporting/morning_report/scripts",
+    "wind": "tools/collection/wind_forecast/tests",
+    "spot": "tools/collection/spot_price/tests",
+    "group": "tools/publishing/group_upload/tests",
+    "transaction": "tools/collection/transaction_info/tests",
+    "report": "tools/reporting/market_report/tests",
+    "forecast": "tools/analysis/guangdong_price/tests",
     "maintenance": "tooling/tests",
 }
 
@@ -62,7 +62,7 @@ def _kill_process_group(process):
 def _run_module(suite, folder, module, *, timeout, native, active_procs, lock):
     env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     env["PYTHONPATH"] = os.pathsep.join([
-        str(ROOT), str(ROOT / "电力工具箱"), str(folder), env.get("PYTHONPATH", "")])
+        str(ROOT), str(folder), env.get("PYTHONPATH", "")])
     if native:
         env.update(TOOLBOX_XLSX_BACKEND="rust", TOOLBOX_COMPUTE_BACKEND="rust",
                    TOOLBOX_500KV_BACKEND="rust", TOOLBOX_FEATURE_BACKEND="rust")

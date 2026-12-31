@@ -18,13 +18,13 @@ class GPUILaunchTests(unittest.TestCase):
     def smoke(self, entry):
         env = {**os.environ, 'HOME': str(self.home), 'TOOLBOX_SMOKE': '1',
                'TOOLBOX_APP_HOME': '/old/home', 'TOOLBOX_DATA_ROOT': '/old/data'}
-        result = subprocess.run([str(ROOT / '00_启动' / entry)], env=env,
+        result = subprocess.run([str(ROOT / 'scripts' / entry)], env=env,
                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
         return dict(line.split('=', 1) for line in result.stdout.splitlines())
 
     def test_source_launchers_use_gpui(self):
-        for entry in ('电力工具箱.command', '源码调试版.command'):
+        for entry in ('start_toolbox.command', 'source_debug.command'):
             with self.subTest(entry=entry):
                 values = self.smoke(entry)
                 self.assertEqual(Path(values['GPUI_PROJECT']), ROOT / 'desktop/gpui-pilot/Cargo.toml')
@@ -35,7 +35,7 @@ class GPUILaunchTests(unittest.TestCase):
     def test_existing_development_data_is_reused_until_a_gpui_directory_exists(self):
         previous = self.development / 'webview-ui/data'
         previous.mkdir(parents=True)
-        self.assertEqual(Path(self.smoke('源码调试版.command')['GPUI_DATA_ROOT']), previous)
+        self.assertEqual(Path(self.smoke('source_debug.command')['GPUI_DATA_ROOT']), previous)
         current = self.development / 'gpui/data'
         current.mkdir(parents=True)
-        self.assertEqual(Path(self.smoke('源码调试版.command')['GPUI_DATA_ROOT']), current)
+        self.assertEqual(Path(self.smoke('source_debug.command')['GPUI_DATA_ROOT']), current)

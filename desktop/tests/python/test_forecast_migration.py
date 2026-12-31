@@ -21,10 +21,9 @@ class ForecastMigrationTests(unittest.TestCase):
         self.source = Path(self.temporary.name) / "original"
         self.target = Path(self.temporary.name) / "native"
         self.source_module = self.source / "广东电价预测"
-        self.target_module = self.target / "广东电价预测"
-        for module in (self.source_module, self.target_module):
-            (module / "gd_price_forecast").mkdir(parents=True)
-            shutil.copyfile(ROOT / "广东电价预测/gd_price_forecast/paths.py", module / "gd_price_forecast/paths.py")
+        self.target_module = self.target / "data" / "guangdong-price"
+        self.source_module.mkdir(parents=True)
+        self.target_module.mkdir(parents=True)
         self.master = self.source_module / "自选历史/业务总表.xlsx"
         self.master.parent.mkdir()
         self.master.write_bytes(b"original-workbook-byte-content")
@@ -39,7 +38,7 @@ class ForecastMigrationTests(unittest.TestCase):
         self.assertEqual(actual["masterWorkbook"].read_bytes(), self.master.read_bytes())
         self.assertTrue(actual["predictionOutputDir"].is_dir())
         config = json.loads(self.config.read_text())
-        self.assertEqual(config["masterWorkbook"], "输出/业务总表.xlsx")
+        self.assertEqual(config["masterWorkbook"], "outputs/业务总表.xlsx")
         self.assertEqual(config["username"], "saved-account")
         self.assertEqual(config["initialDate"], "2021-01-01")
         self.assertIs(config["custom"], False)
@@ -47,7 +46,7 @@ class ForecastMigrationTests(unittest.TestCase):
         self.assertEqual(migration.migrate(self.source, self.target)["copied_workbooks"], 0)
 
     def test_existing_different_data_is_preserved_without_config_change(self):
-        dest = self.target_module / "输出/业务总表.xlsx"
+        dest = self.target_module / "outputs/业务总表.xlsx"
         dest.parent.mkdir()
         dest.write_bytes(b"new-user-data")
         previous = self.config.read_bytes()
@@ -69,7 +68,7 @@ class ForecastMigrationTests(unittest.TestCase):
         with mock.patch.object(migration, "write_private_json", side_effect=OSError("write failed")):
             with self.assertRaises(OSError):
                 migration.migrate(self.source, self.target)
-        self.assertFalse((self.target_module / "输出/业务总表.xlsx").exists())
+        self.assertFalse((self.target_module / "outputs/业务总表.xlsx").exists())
         self.assertEqual(self.config.read_bytes(), previous)
         self.assertEqual(self.master.read_bytes(), b"original-workbook-byte-content")
 
@@ -85,7 +84,7 @@ class ForecastMigrationTests(unittest.TestCase):
         with mock.patch.object(migration, "resolve_paths", side_effect=fail_target):
             with self.assertRaises(RuntimeError):
                 migration.migrate(self.source, self.target)
-        self.assertFalse((self.target_module / "输出/业务总表.xlsx").exists())
+        self.assertFalse((self.target_module / "outputs/业务总表.xlsx").exists())
         self.assertEqual(self.config.read_bytes(), previous)
 
 

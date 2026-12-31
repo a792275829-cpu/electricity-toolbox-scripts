@@ -82,10 +82,10 @@ def run_worker(root: Path, folder: Path, master: Path, benefit: Path, clearing: 
 
     sys.path[:0] = [
         str(root),
-        str(root / "广东电价预测"),
-        str(root / "功率调整收益统计表更新"),
-        str(root / "现货价格更新"),
-        str(root / "南方分公司电力市场日报"),
+        str(root / "tools/analysis/guangdong_price"),
+        str(root / "tools/collection/power_benefit"),
+        str(root / "tools/collection/spot_price"),
+        str(root / "tools/reporting/market_report"),
     ]
     os.environ["TOOLBOX_XLSX_BACKEND"] = "auto"
 
@@ -156,13 +156,13 @@ def compare(baseline: Path, repeats: int, real: bool):
     with TemporaryDirectory(prefix="toolbox-r2-inputs-") as input_tmp:
         input_dir = Path(input_tmp)
         if real:
-            master = ROOT / "广东电价预测/输出/广东电价数据总表.xlsx"
-            benefit = ROOT / "功率调整收益统计表更新/输出/海风博弈收益统计-新-验证副本.xlsx"
+            master = ROOT / "tools/analysis/guangdong_price/输出/广东电价数据总表.xlsx"
+            benefit = ROOT / "tools/collection/power_benefit/输出/海风博弈收益统计-新-验证副本.xlsx"
             clearing = ROOT / ".toolbox/migration-sample-source/market-report/出清情况（分公司2026.9.22).xlsx"
         else:
             import numpy as np
             import pandas as pd
-            sys.path[:0] = [str(ROOT), str(ROOT / "广东电价预测")]
+            sys.path[:0] = [str(ROOT), str(ROOT / "tools/analysis/guangdong_price")]
             import update_gdfire_data as ug
 
             rng = np.random.default_rng(2026)

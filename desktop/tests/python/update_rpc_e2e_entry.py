@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT), str(ROOT / '电力工具箱'), str(ROOT / 'desktop/python'),
+sys.path[:0] = [str(ROOT), str(ROOT / 'desktop/python'),
                str(ROOT / 'desktop/tests/python')]
 from delta_update import create_patch, inventory
 from github_update import GitHubUpdater, REPOSITORY

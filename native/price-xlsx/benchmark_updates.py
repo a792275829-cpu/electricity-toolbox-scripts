@@ -14,7 +14,7 @@ from openpyxl import load_workbook
 from pandas.testing import assert_frame_equal
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT), str(ROOT / '电力工具箱'), str(ROOT / '广东电价预测'), str(ROOT / '电力工具脚本/电力交易分析工具')]
+sys.path[:0] = [str(ROOT), str(ROOT / 'toolbox'), str(ROOT / 'tools/analysis/guangdong_price'), str(ROOT / 'tools/analysis/trade_analysis')]
 from toolbox.runtime import load_module
 
 
@@ -37,11 +37,11 @@ def digest(path):
 
 
 def run(args):
-    files = {'forecast':'广东电价预测/update_gdfire_data.py',
-             'report':'电力工具脚本/电力交易分析工具/generate_electricity_report.py',
-             'deviation':'电力工具脚本/电力交易分析工具/find_output_range_deviation_days.py',
-             'benefit':'功率调整收益统计表更新/update_power_benefit.py',
-             'transaction':'交易系统信息更新/update_transaction_info.py'}
+    files = {'forecast':'tools/analysis/guangdong_price/update_gdfire_data.py',
+             'report':'tools/analysis/trade_analysis/generate_electricity_report.py',
+             'deviation':'tools/analysis/trade_analysis/find_output_range_deviation_days.py',
+             'benefit':'tools/collection/power_benefit/update_power_benefit.py',
+             'transaction':'tools/collection/transaction_info/update_transaction_info.py'}
     modules = {mode:{key:load_module(f'bench_update_{mode}_{key}', base/relative) for key,relative in files.items()}
                for mode,base in [('before',args.baseline_dir),('after',ROOT)]}
     modules['before']['deviation'].ReportBuilder = modules['before']['report'].ReportBuilder

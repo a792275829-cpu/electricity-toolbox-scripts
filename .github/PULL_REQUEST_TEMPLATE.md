@@ -24,4 +24,4 @@
 - [ ] 针对性单测：`PYTHONPATH=.. .venv/bin/python -m unittest ...`
 - [ ] 文档与工程守卫：`PYTHONPATH=. .venv/bin/python -m unittest tooling.tests.test_maintenance_next`
 - [ ] 完整测试套（如适用）：`.venv/bin/python tooling/run_tests.py --native --report logs/tests.json`
-- [ ] 启动自检（如适用）：`TOOLBOX_SMOKE=1 ./00_启动/电力工具箱.command`
+- [ ] 启动自检（如适用）：`TOOLBOX_SMOKE=1 ./scripts/start_toolbox.command`

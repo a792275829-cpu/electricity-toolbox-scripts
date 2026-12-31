@@ -16,7 +16,7 @@ from unittest.mock import patch
 from datetime import datetime
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT), str(ROOT / '电力工具箱')]
+sys.path[:0] = [str(ROOT), str(ROOT)]
 from toolbox.service import ToolboxService, RESULT_PREFIX
 from toolbox.runtime import ToolPaths
 from toolbox.service_catalog import desktop_catalog
@@ -132,11 +132,11 @@ class BusinessRoutesTests(unittest.TestCase):
     def test_uploader_preview_starts_without_optional_config_but_rejects_bad_custom_paths(self):
         from toolbox.runtime import node_executable
         empty=self.root/'empty-review';empty.mkdir()
-        command=[node_executable(),str(ROOT/'电力工具脚本/private-data-uploader-tool/scripts/upload-private-data.mjs'),'--plan','--source',str(empty)]
+        command=[node_executable(),str(ROOT/'tools/publishing/private_uploader/scripts/upload-private-data.mjs'),'--plan','--source',str(empty)]
         result=subprocess.run(command,capture_output=True,text=True,timeout=15)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn('当前为预览模式',result.stdout)
-        self.assertFalse((self.root/'data/电力工具脚本/private-data-uploader-tool/upload.config.json').exists())
+        self.assertFalse((self.root/'data/tools/publishing/private_uploader/upload.config.json').exists())
         result=subprocess.run([*command,'--config',str(self.root/'missing.json')],capture_output=True,text=True,timeout=15)
         self.assertNotEqual(result.returncode,0)
         self.assertIn('ENOENT',result.stderr)

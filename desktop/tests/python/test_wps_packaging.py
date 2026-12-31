@@ -12,13 +12,14 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT), str(ROOT / '电力工具箱'), str(ROOT / 'packaging/macos')]
+sys.path[:0] = [str(ROOT), str(ROOT), str(ROOT / 'packaging/macos')]
 import prepare_payload
 import prepare_workspace
 from toolbox.runtime import load_module
 
-SEED = Path('wps自动/wps_excel_to_kdocs_config.defaults.json')
-RUNTIME_CONFIG = Path('wps自动/wps_excel_to_kdocs_config.json')
+SEED = Path('tools/publishing/wps_writer/wps_excel_to_kdocs_config.defaults.json')
+RUNTIME_CONFIG = Path('tools/publishing/wps_writer/wps_excel_to_kdocs_config.json')
+DATA_CONFIG = Path('wps-writer/wps_excel_to_kdocs_config.json')
 
 
 class WpsPackagedConfigurationTests(unittest.TestCase):
@@ -51,7 +52,7 @@ class WpsPackagedConfigurationTests(unittest.TestCase):
         self.assertTrue(prepare_payload.runtime_source(SEED))
         self.assertFalse(prepare_payload.runtime_source(RUNTIME_CONFIG))
         for name in ('wps-browser-profile/Default/Cookies', 'wps-chrome.pid', 'wps-chrome-state.json'):
-            self.assertFalse(prepare_payload.runtime_source(Path('wps自动') / name))
+            self.assertFalse(prepare_payload.runtime_source(Path('tools/publishing/wps_writer') / name))
         self.assertEqual(len(self.seed['configs']), 3)
         self.assertEqual([len(item['regions']) for item in self.seed['configs']], [8, 15, 16])
         self.assertEqual(self.seed['recent_urls'], [])
@@ -71,11 +72,11 @@ class WpsPackagedConfigurationTests(unittest.TestCase):
 
     def test_fresh_install_receives_all_regions_and_updates_preserve_user_config(self):
         prepare_payload.prepare_defaults(self.app, self.payload / 'defaults')
-        self.assertEqual(json.loads((self.payload / 'defaults' / RUNTIME_CONFIG).read_text()), self.seed)
+        self.assertEqual(json.loads((self.payload / 'defaults' / DATA_CONFIG).read_text()), self.seed)
         self.install('first')
-        runtime = self.root / 'user/data' / RUNTIME_CONFIG
+        runtime = self.root / 'user/data' / DATA_CONFIG
         self.assertEqual(json.loads(runtime.read_text()), self.seed)
-        self.assertFalse((self.root / 'user/app' / RUNTIME_CONFIG).exists())
+        self.assertFalse((self.root / 'user/app' / DATA_CONFIG).exists())
         custom = {'configs': [], 'custom': '保留用户设置'}
         runtime.write_text(json.dumps(custom))
         self.install('updated')
@@ -88,14 +89,14 @@ class WpsPackagedConfigurationTests(unittest.TestCase):
 
         module = importlib.import_module('toolbox_shared.wps_service')
         data = self.root / 'local'
-        runtime = data / RUNTIME_CONFIG
+        runtime = data / DATA_CONFIG
         with mock.patch.dict(os.environ, TOOLBOX_DATA_ROOT=str(data), TOOLBOX_CODE_ROOT=str(ROOT)):
             service = ToolboxService(ROOT)
             with mock.patch.object(module, 'CONFIG_PATH', runtime):
                 self.assertEqual(module.load_config(), self.seed)
                 self.assertEqual(service.call('wps.get', {}), normalize_runtime_config(self.seed))
                 self.assertFalse(runtime.exists())
-                runtime.parent.mkdir(parents=True)
+                runtime.parent.mkdir(parents=True, exist_ok=True)
                 for content, expected in (('{"configs":[]}', {'configs': []}), ('invalid json', {}), ('[]', {})):
                     with self.subTest(content=content):
                         runtime.write_text(content, encoding='utf-8')

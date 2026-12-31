@@ -49,7 +49,7 @@ def build(
     if target:
         artifacts /= target
     binary = artifacts / "release/toolbox-price-xlsx"
-    destination = destination or ROOT / "500kV断面分析/bin/toolbox-price-xlsx"
+    destination = destination or ROOT / "tools/analysis/section_500kv/bin/toolbox-price-xlsx"
     destination.parent.mkdir(parents=True, exist_ok=True)
     # Replacing the inode keeps macOS code-signature validation coherent while
     # running readers retain a handle to the previous binary.

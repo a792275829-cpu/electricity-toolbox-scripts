@@ -25,7 +25,7 @@ def _make_synthetic_inputs(folder: Path) -> dict[str, Path]:
     import openpyxl
     import pandas as pd
 
-    sys.path[:0] = [str(ROOT), str(ROOT / "广东电价预测"), str(ROOT / "交易系统信息更新")]
+    sys.path[:0] = [str(ROOT), str(ROOT / "tools/analysis/guangdong_price"), str(ROOT / "tools/collection/transaction_info")]
     import update_gdfire_data as ug
     import update_transaction_info as uti
 
@@ -147,11 +147,11 @@ def run_worker(
 ):
     sys.path[:0] = [
         str(root),
-        str(root / "广东电价预测"),
-        str(root / "现货价格更新"),
-        str(root / "交易系统信息更新"),
-        str(root / "500kV断面分析"),
-        str(root / "500kV断面分析/src"),
+        str(root / "tools/analysis/guangdong_price"),
+        str(root / "tools/collection/spot_price"),
+        str(root / "tools/collection/transaction_info"),
+        str(root / "tools/analysis/section_500kv"),
+        str(root / "tools/analysis/section_500kv/src"),
     ]
     os.environ["TOOLBOX_XLSX_BACKEND"] = mode
     os.environ["TOOLBOX_500KV_BACKEND"] = mode
@@ -268,7 +268,7 @@ def compare(baseline: Path | None, repeats: int, real: bool):
         input_dir = Path(input_tmp)
         if real:
             samples = ROOT / ".toolbox/migration-sample-source"
-            master = ROOT / "广东电价预测/输出/广东电价数据总表.xlsx"
+            master = ROOT / "tools/analysis/guangdong_price/输出/广东电价数据总表.xlsx"
             spot = samples / "spot-price/2026年现货价格分析-海风.xlsx"
             tx = samples / "transaction-info/交易系统信息收集20260901.xlsx"
             topo = samples / "section-analysis/500kV节点拓扑.md"

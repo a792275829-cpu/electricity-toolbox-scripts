@@ -12,7 +12,7 @@ sys.path[:0] = [str(ROOT / "packaging/macos")]
 import prepare_payload
 import prepare_workspace
 
-TOPOLOGY = Path("500kV断面分析/500kV节点拓扑.md")
+TOPOLOGY = Path("tools/analysis/section_500kv/topology_500kv.md")
 
 
 class TopologyPackagingTests(unittest.TestCase):
@@ -29,18 +29,18 @@ class TopologyPackagingTests(unittest.TestCase):
             files = {p.relative_to(source).as_posix(): prepare_workspace.digest(p)
                      for p in source.rglob("*") if p.is_file()}
             self.assertIn(TOPOLOGY.as_posix(), files)
-            self.assertNotIn("电力工具箱/toolbox/topology_editor.py", files)
+            self.assertNotIn("toolbox/topology_editor.py", files)
             for resource in ('toolbox_shared/section_schema.py', 'toolbox_shared/section_topology.py',
                              'toolbox_shared/topology_web.py', 'toolbox_shared/section_basemap.py',
                              'toolbox_shared/section_prelabel.py', 'toolbox_shared/section_annotation_geometry.py',
                              'toolbox_shared/section_vision_review.py',
-                             '500kV断面分析/tools/layer_review_vision.swift',
-                             '500kV断面分析/tools/topology_editor/index.html',
-                             '500kV断面分析/tools/topology_editor/app.js',
-                             '500kV断面分析/tools/topology_editor/style.css'):
+                             'tools/analysis/section_500kv/tools/layer_review_vision.swift',
+                             'tools/analysis/section_500kv/tools/topology_editor/index.html',
+                             'tools/analysis/section_500kv/tools/topology_editor/app.js',
+                             'tools/analysis/section_500kv/tools/topology_editor/style.css'):
                 self.assertIn(resource, files)
             (payload / "manifest.json").write_text(json.dumps({
-                "layout": 2, "version": "test", "build": "topology-test", "files": files,
+                "layout": 3, "version": "test", "build": "topology-test", "files": files,
             }))
             installed = base / "installed/app"
             prepare_workspace.install(
@@ -52,7 +52,7 @@ class TopologyPackagingTests(unittest.TestCase):
             result = subprocess.run([
                 sys.executable, "-B", "-c",
                 "import sys; from pathlib import Path; "
-                "sys.path[:0] = ['.', '电力工具箱', '500kV断面分析']; "
+                "sys.path[:0] = ['.', 'tools/analysis/section_500kv']; "
                 "from toolbox.runtime import ToolPaths; "
                 "from src.analyze_500kv_section_gaps import parse_topology_edges; "
                 "path = ToolPaths(Path.cwd()).section_analysis_topology; "
@@ -74,7 +74,7 @@ class TopologyPackagingTests(unittest.TestCase):
                         path = source / TOPOLOGY
                         path.parent.mkdir(parents=True, exist_ok=True)
                         path.write_text(content, encoding="utf-8")
-                    with self.assertRaisesRegex(FileNotFoundError, "500kV节点拓扑"):
+                    with self.assertRaisesRegex(FileNotFoundError, "topology_500kv"):
                         prepare_payload.validate_runtime_assets(source)
 
 

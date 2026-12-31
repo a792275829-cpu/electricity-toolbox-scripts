@@ -16,7 +16,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(ROOT / 'desktop/python'), str(ROOT / 'packaging/macos'), str(ROOT), str(ROOT / '电力工具箱')]
+sys.path[:0] = [str(ROOT / 'desktop/python'), str(ROOT / 'packaging/macos'), str(ROOT), str(ROOT)]
 from auto_install import AutoInstall, app_version, run
 from github_update import GitHubUpdater, Release
 from service_bridge import DesktopService

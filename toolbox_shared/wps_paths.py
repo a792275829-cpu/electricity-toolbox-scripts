@@ -1,10 +1,10 @@
 """Shared WPS paths and runtime limits; profile remains isolated from other tools."""
 from pathlib import Path
 import threading
-from .storage import WORKSPACE_ROOT, data_path
+from .storage import tool_data_dir, tool_source_dir
 
-BASE_DIR = WORKSPACE_ROOT / "wps自动"
-DATA_DIR = data_path(BASE_DIR)
+BASE_DIR = tool_source_dir("wps-writer")
+DATA_DIR = tool_data_dir("wps-writer")
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_PATH = DATA_DIR / "wps_excel_to_kdocs_config.json"
 DEFAULT_CONFIG_PATH = BASE_DIR / "wps_excel_to_kdocs_config.defaults.json"

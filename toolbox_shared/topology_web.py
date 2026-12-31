@@ -13,9 +13,9 @@ from urllib.parse import unquote, urlparse
 
 from toolbox_shared import section_topology as model
 from toolbox_shared import section_basemap as basemap
-from toolbox_shared.storage import WORKSPACE_ROOT
+from toolbox_shared.storage import tool_source_dir
 
-WEB = WORKSPACE_ROOT / '500kV断面分析/tools/topology_editor'
+WEB = tool_source_dir('section-analysis') / 'tools/topology_editor'
 
 
 class BrowserEditor:

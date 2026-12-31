@@ -31,7 +31,7 @@ Apple 芯片原生构建机（需 `uv`、Node/npm、Rust 与根 `.venv`）执行
 ## 回滚与紧急修复
 
 - 增量处理失败时客户端回退完整 DMG。替换应用后，新进程须在 120 秒内完成桌面初始化，并通过 Python 服务回传相同版本。进程提前退出、结果无效或超时时恢复上一版，自动更新辅助进程重新打开旧应用。安装失败日志位于 `~/Applications/.toolbox-update/startup-*.log` 或自动更新结果记录给出的路径。
-- 更新成功后，上一版保留在 `~/Applications/.toolbox-update/previous.app`。若确认启动后出现崩溃，退出工具箱，将当前应用移到单独位置，再用保留的应用恢复原安装路径。业务数据按 [桌面端恢复说明](desktop.md#用户运行目录-v2) 处理。若涉及数据迁移，先单独备份现有业务数据，再用对应迁移前备份恢复。
+- 更新成功后，上一版保留在 `~/Applications/.toolbox-update/previous.app`。若确认启动后出现崩溃，退出工具箱，将当前应用移到单独位置，再用保留的应用恢复原安装路径。业务数据按 [桌面端恢复说明](desktop.md#用户运行目录-v3) 处理。若涉及数据迁移，先单独备份现有业务数据，再用对应迁移前备份恢复。
 - 已公开版本存在重大缺陷时，在 GitHub Releases 将上一稳定版设为 Latest，并确认公开 `releases/latest` 和应用内更新检查均返回稳定版。客户端只接受更高版本，已升级用户通过本地备份恢复，或安装更高版本的紧急修复。紧急修复可选择 `full` 跳过问题版本的补丁历史；保留原正式标签和附件用于追溯。
 - 当前应用采用临时签名验证应用完整性，正式来源由仓库、附件摘要和不可变发布约束。接入 Apple Developer ID 和公证时，先配置签名证书及公证凭据，再对签名后的应用生成补丁和 DMG，并在干净 Mac 上验证 Gatekeeper。
 
@@ -40,7 +40,7 @@ Apple 芯片原生构建机（需 `uv`、Node/npm、Rust 与根 `.venv`）执行
 | 文件 | 职责 |
 | --- | --- |
 | `build_support.py` / `prepare_payload.py` | 干净导出源码、隐私排除、锁定依赖构建运行环境与浏览器；`REQUIRED_RUNTIME_ASSETS` 校验必备模板、字体、日历与 [共用应用图标](../desktop/assets/README.md) |
-| `prepare_workspace.py` / `workspace_layout.py` | 托管 `app/` 安装升级与本地修改冲突保护；旧混合目录迁移至 v2（见 [desktop.md](desktop.md#用户运行目录-v2)） |
+| `prepare_workspace.py` / `workspace_layout.py` | 托管 `app/` 安装升级与本地修改冲突保护；旧混合目录迁移至 v2（见 [desktop.md](desktop.md#用户运行目录-v3)） |
 | `migrate_forecast_data.py` / `migrate_samples.py` | 迁入预测数据总表或独立测试样例（校验哈希、保留已有改动，不入源码发行包） |
 | `version.py` | 统一版本与 `CHANGELOG.md`；`check --release-notes` 仅导要点并拼接 `packaging/macos/release_notes.md` |
 | `build_gpui_app.py` | 使用锁定的 Rust 依赖构建原生界面，装配并验签 macOS 应用包 |
@@ -60,7 +60,7 @@ Apple 芯片原生构建机（需 `uv`、Node/npm、Rust 与根 `.venv`）执行
 用 `du -sk <应用路径.app>` 比较应用体积。DMG 分块压缩会引入波动。耗时和内存对比见[安装包性能对比](engineering.md#维护验证与清理tooling)。
 
 - **`prune_runtime.py`**：签名前移除独立 `runtime/node`（JS 复用 Playwright 轮子自带 `driver/node`）、`pip`/`setuptools`/`_distutils_hack`/`ensurepip`、Tcl/Tk、Python 头文件与明确列出的测试目录（保留 NumPy 测试树、许可证与元数据），硬链接 `python3`/`python` 到 `python3.11`，产出 `payload/runtime-pruning.json` 并由 `validate_runtime.py` 离线验签。
-- **运行依赖**同时保留 Chromium 和 `chromium_headless_shell`，避免无头任务改用完整浏览器后增加并发内存开销。保留 sklearn、scipy 和无损的 `500kV断面分析/接线图.png`。
+- **运行依赖**同时保留 Chromium 和 `chromium_headless_shell`，避免无头任务改用完整浏览器后增加并发内存开销。保留 sklearn、scipy 和无损的 `tools/analysis/section_500kv/wiring_diagram.png`。
 - **`subset_font.py`** 按 GB2312、模块源码非 ASCII 字符、ASCII 和 FreeType 参考字形裁剪兜底中文字体，保留可变字重轴。缺少 `fontTools` 或业务截图字形不一致时使用完整字体。
 - **`forecast_seed.py`** 仅在打包阶段将首次安装总表裁为近 12 个月、模型读取的 13 列并回读校验，保留仓库原表。
 - **镜像压缩**使用 `desktop/python/installer_image.py` 中的格式常量。发布 DMG 使用 `RELEASE_FORMAT`（LZMA，`ULMO`），应用内增量更新本地重建使用 `LOCAL_FORMAT`（`ULFO`）。

@@ -78,7 +78,8 @@ def load_login_module(
     copy_initial_state: bool = False,
 ) -> ModuleType:
     """Reuse the login implementation without sharing cookies, locks or profiles."""
-    script = workspace / "上网电量抓取" / "export_online_energy.py"
+    from .storage import tool_data_dir, tool_source_dir
+    script = tool_source_dir("online-energy", workspace=workspace) / "export_online_energy.py"
     if not script.is_file():
         raise FileNotFoundError(f"找不到工具箱登录脚本：{script}")
     spec = importlib.util.spec_from_file_location(module_name, script)
@@ -93,11 +94,11 @@ def load_login_module(
         sys.modules.pop(spec.name, None)
         raise
 
-    state_dir = data_path(state_dir)
+    state_dir = data_path(state_dir).resolve()
     state_dir.mkdir(parents=True, exist_ok=True)
     target_state = state_dir / "auth_state.json"
     if copy_initial_state:
-        source_state = module.AUTH_STATE_PATH
+        source_state = tool_data_dir('online-energy', 'auth_state.json', workspace=workspace)
         if not target_state.exists() and source_state.is_file():
             descriptor, temporary_name = tempfile.mkstemp(prefix=".auth_state.", dir=state_dir)
             temporary = Path(temporary_name)
@@ -112,8 +113,7 @@ def load_login_module(
     module.PROFILE_DIR = state_dir / ".browser-profile"
     module.AUTH_STATE_PATH = target_state
     module.AUTH_LOCK_PATH = Path(str(target_state) + ".lock")
-    if config_path is not None:
-        module.CONFIG_PATH = data_path(config_path)
+    module.CONFIG_PATH = data_path(config_path) if config_path is not None else state_dir / 'config.json'
     if app_url is not None:
         module.FIRE_APP_URL = app_url
     return module
