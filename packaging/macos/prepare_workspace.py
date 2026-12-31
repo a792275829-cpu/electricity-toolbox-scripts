@@ -29,6 +29,37 @@ def safe(root: Path, relative: str) -> Path:
     return target
 
 
+def _prune_empty_dirs(root: Path) -> None:
+    """Remove empty directories and orphaned bytecode caches left by moved sources."""
+    if not root.is_dir():
+        return
+    for current, _dirs, _files in os.walk(root, topdown=False):
+        folder = Path(current)
+        entries = list(folder.iterdir())
+        if not entries:
+            if folder != root:
+                folder.rmdir()
+            continue
+        non_cache = [
+            p for p in entries
+            if p.name != ".DS_Store"
+            and not (p.name == "__pycache__" and p.is_dir() and not p.is_symlink())
+        ]
+        if non_cache:
+            continue
+        for p in entries:
+            if p.name == ".DS_Store" and p.is_file() and not p.is_symlink():
+                p.unlink(missing_ok=True)
+            elif p.name == "__pycache__" and p.is_dir() and not p.is_symlink():
+                for child in p.iterdir():
+                    if child.is_file() and not child.is_symlink() and child.suffix == ".pyc":
+                        child.unlink(missing_ok=True)
+                if not any(p.iterdir()):
+                    p.rmdir()
+        if folder != root and not any(folder.iterdir()):
+            folder.rmdir()
+
+
 def install(payload: Path, root: Path, *, data_root: Path | None = None,
             state_root: Path | None = None, backup_root: Path | None = None):
     manifest = json.loads((payload / "manifest.json").read_text(encoding="utf-8"))
@@ -106,6 +137,7 @@ def install(payload: Path, root: Path, *, data_root: Path | None = None,
         temporary = state.with_suffix(".tmp")
         temporary.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
         os.replace(temporary, state)
+        _prune_empty_dirs(root)
     except BaseException:
         for name in reversed(completed):
             target = safe(root, name)

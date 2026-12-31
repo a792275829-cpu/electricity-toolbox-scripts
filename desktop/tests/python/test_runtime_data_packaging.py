@@ -67,6 +67,24 @@ class RuntimeDataPackagingTests(unittest.TestCase):
         self.assertEqual(installed.read_bytes(), b"users updated master")
         self.assertEqual(self.original.read_bytes(), before)
 
+    def test_defaults_are_written_under_tool_id_keys(self):
+        app = self.payload / "app"
+        for rel in ("tools/analysis/guangdong_price/config.example.json",
+                    "tools/reporting/morning_report/scripts/config.example.json"):
+            path = app / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('{"username":"u","password":"p","headless":true}')
+        wps_default = app / "tools/publishing/wps_writer/wps_excel_to_kdocs_config.defaults.json"
+        wps_default.parent.mkdir(parents=True, exist_ok=True)
+        wps_default.write_text('{"configs":[]}')
+        prepare_payload.prepare_defaults(app, self.payload / "defaults")
+        defaults = self.payload / "defaults"
+        self.assertTrue((defaults / "guangdong-price/config.json").is_file())
+        self.assertTrue((defaults / "report/config.json").is_file())
+        cfg = json.loads((defaults / "guangdong-price/config.json").read_text())
+        self.assertEqual(cfg["username"], "")
+        self.assertFalse((defaults / "tools").exists())
+
     def test_corrupt_seed_blocks_install_before_state_is_written(self):
         target = prepare_payload.prepare_forecast_seed(self.payload / "defaults", self.original)
         self.write_manifest("first")
@@ -109,6 +127,41 @@ class RuntimeDataPackagingTests(unittest.TestCase):
         self.assertFalse(
             (self.base / "user/data" / prepare_payload.FORECAST_SEED).exists()
         )
+
+    def test_upgrade_prunes_removed_legacy_directory_shells(self):
+        legacy_rel = "电力工具箱/legacy_module.py"
+        legacy = self.payload / "app" / legacy_rel
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text("VALUE = 1\n")
+        cache = legacy.parent / "__pycache__"
+        cache.mkdir()
+        (cache / "legacy_module.cpython-311.pyc").write_bytes(b"cache")
+        (legacy.parent / ".DS_Store").write_bytes(b"")
+        keep = self.payload / "app/tools/keep.py"
+        keep.parent.mkdir(parents=True)
+        keep.write_text("VALUE = 2\n")
+        first_files = {legacy_rel: prepare_workspace.digest(legacy),
+                       "tools/keep.py": prepare_workspace.digest(keep)}
+        (self.payload / "manifest.json").write_text(json.dumps({
+            "files": first_files, "build": "legacy-first", "defaults": [], "default_hashes": {},
+        }))
+        self.install()
+        installed = self.base / "user/app"
+        self.assertTrue((installed / legacy_rel).is_file())
+        (self.payload / "app" / legacy_rel).unlink()
+        (installed / "电力工具箱/.DS_Store").write_bytes(b"")
+        new_rel = "tools/legacy_module.py"
+        (self.payload / "app" / new_rel).write_text("VALUE = 1\n")
+        (self.payload / "manifest.json").write_text(json.dumps({
+            "files": {"tools/legacy_module.py": prepare_workspace.digest(self.payload / "app" / new_rel),
+                      "tools/keep.py": prepare_workspace.digest(keep)},
+            "build": "english-next", "defaults": [], "default_hashes": {},
+        }))
+        self.install()
+        self.assertFalse((installed / "电力工具箱").exists())
+        self.assertTrue((installed / new_rel).is_file())
+        self.assertTrue((installed / "tools/keep.py").is_file())
+        self.assertTrue(installed.is_dir())
 
     def test_each_required_runtime_asset_is_exported_and_enforced(self):
         source = self.base / "assets"

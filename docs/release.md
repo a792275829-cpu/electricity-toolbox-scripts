@@ -40,7 +40,7 @@ Apple 芯片原生构建机（需 `uv`、Node/npm、Rust 与根 `.venv`）执行
 | 文件 | 职责 |
 | --- | --- |
 | `build_support.py` / `prepare_payload.py` | 干净导出源码、隐私排除、锁定依赖构建运行环境与浏览器；`REQUIRED_RUNTIME_ASSETS` 校验必备模板、字体、日历与 [共用应用图标](../desktop/assets/README.md) |
-| `prepare_workspace.py` / `workspace_layout.py` | 托管 `app/` 安装升级与本地修改冲突保护；旧混合目录迁移至 v2（见 [desktop.md](desktop.md#用户运行目录-v3)） |
+| `prepare_workspace.py` / `workspace_layout.py` | 托管 `app/` 安装升级与本地修改冲突保护；旧混合目录与旧中文数据键迁移至 v3（按 `tool_id` 组织）（见 [desktop.md](desktop.md#用户运行目录-v3)） |
 | `migrate_forecast_data.py` / `migrate_samples.py` | 迁入预测数据总表或独立测试样例（校验哈希、保留已有改动，不入源码发行包） |
 | `version.py` | 统一版本与 `CHANGELOG.md`；`check --release-notes` 仅导要点并拼接 `packaging/macos/release_notes.md` |
 | `build_gpui_app.py` | 使用锁定的 Rust 依赖构建原生界面，装配并验签 macOS 应用包 |

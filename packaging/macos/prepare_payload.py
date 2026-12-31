@@ -149,7 +149,6 @@ def prepare_defaults(source: Path, defaults: Path) -> None:
     """Build first-install settings separately from mutable user configuration."""
     shutil.rmtree(defaults, ignore_errors=True)
     defaults.mkdir(parents=True)
-    source_root = source.resolve()
     for example in sorted(source.rglob("config.example.json")):
         raw = json.loads(example.read_text(encoding="utf-8"))
         for key in ("username", "password"):
@@ -158,9 +157,9 @@ def prepare_defaults(source: Path, defaults: Path) -> None:
         example.write_text(
             json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        parent_rel = example.relative_to(source_root).parent.as_posix()
+        parent_rel = example.relative_to(source).parent.as_posix()
         candidates = [
-            (len(sdir), tid) for tid, sdir in SOURCE_DIR_TO_TOOL_ID.items()
+            (len(sdir), tid) for tid, sdir in TOOL_SOURCE_DIRS.items()
             if parent_rel == sdir or parent_rel.startswith(sdir + "/")
         ]
         if not candidates:
